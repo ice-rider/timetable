@@ -28,3 +28,6 @@ npm-debug.log*
 graphify-out/
 .claude/
 tmp/
+
+# Local artifacts
+docs/dump.xml

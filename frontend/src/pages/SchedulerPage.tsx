@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, getCurrentUser, login, logout, type User } from '../api/client.ts'
 import {
   downloadSchedule,
@@ -20,6 +20,7 @@ import {
   listWeightProfiles,
   startGeneration,
   stopGeneration,
+  continueGeneration,
   updateWeightProfile,
   type GenerationPreview,
   type GenerationJob,
@@ -182,21 +183,61 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       void queryClient.invalidateQueries({ queryKey: ['schedules'] })
     }
   }, [job.data?.schedule_id, job.data?.status, queryClient])
+
+  const [unlimited, setUnlimited] = useState(
+    () => localStorage.getItem('timetable-generation-unlimited') === '1',
+  )
+  const continuedFrom = useRef('')
+
+  function changeUnlimited(value: boolean) {
+    setUnlimited(value)
+    localStorage.setItem('timetable-generation-unlimited', value ? '1' : '0')
+  }
+
   const start = useMutation({
     mutationFn: () =>
       startGeneration({
         name: scheduleName,
-        budget_seconds: budget,
+        budget_seconds: budget === 999 ? 300 : budget,
+        stop_when_zero: budget === 999,
         weight_profile_id: selectedWeightProfileID,
         weights,
       }),
     onSuccess: (created) => {
+      changeUnlimited(budget === 999)
       setJobID(created.id)
       setSelectedScheduleID(null)
       localStorage.setItem('timetable-generation-job', created.id)
       setNotice('')
     },
   })
+
+  const proceed = useMutation({
+    mutationFn: (id: string) =>
+      continueGeneration(id, { budget_seconds: 300, stop_when_zero: true }),
+    onSuccess: (created) => {
+      setJobID(created.id)
+      setSelectedScheduleID(null)
+      localStorage.setItem('timetable-generation-job', created.id)
+    },
+    onError: () => changeUnlimited(false),
+  })
+  const { mutate: continueJob } = proceed
+
+  useEffect(() => {
+    const done = job.data
+    if (!unlimited || !done || done.id !== jobID) return
+    if (done.status === 'queued' || done.status === 'running') return
+    const solved = done.hard_violations === 0 && done.soft_penalty === 0
+    if (done.status !== 'completed' || solved) {
+      queueMicrotask(() => changeUnlimited(false))
+      return
+    }
+    if (continuedFrom.current === done.id) return
+    continuedFrom.current = done.id
+    continueJob(done.id)
+  }, [unlimited, job.data, jobID, continueJob])
+
   const saveWeightProfile = useMutation({
     mutationFn: ({ name, weights }: { name: string; weights: Weights }) => {
       if (selectedWeightProfileID != null)
@@ -362,6 +403,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               <option value={60}>1 минута · тщательнее</option>
               <option value={120}>2 минуты · расширенный поиск</option>
               <option value={300}>5 минут · максимум</option>
+              <option value={999}>до завершения</option>
             </select>
           </label>
           <WeightProfileEditor
@@ -388,6 +430,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             <p className="error">{removeWeightProfile.error.message}</p>
           )}
           {startError && <p className="error">{startError}</p>}
+          {proceed.isError && <p className="error">{proceed.error.message}</p>}
           {notice && <p className="success-message">{notice}</p>}
           <button
             className="primary-button"
@@ -516,10 +559,13 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             {busy && (
               <button
                 className="danger-button"
-                onClick={() => stop.mutate()}
+                onClick={() => {
+                  changeUnlimited(false)
+                  stop.mutate()
+                }}
                 disabled={stop.isPending}
               >
-                {stop.isPending ? 'Останавливаем…' : 'Остановить и сохранить'}
+                {stop.isPending || proceed.isPending ? 'Останавливаем…' : 'Остановить и сохранить'}
               </button>
             )}
           </div>

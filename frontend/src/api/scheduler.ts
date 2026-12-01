@@ -193,3 +193,10 @@ export async function deleteWeightProfile(id: number): Promise<void> {
 export async function stopGeneration(id: string): Promise<GenerationJob> {
   return postJSON(`/api/schedule-jobs/${id}/stop`)
 }
+
+export async function continueGeneration(
+  id: string,
+  input: { budget_seconds: number; stop_when_zero: boolean },
+): Promise<GenerationJob> {
+  return postJSON(`/api/schedule-jobs/${id}/continue`, input)
+}

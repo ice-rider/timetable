@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -173,7 +174,7 @@ type jobManager struct {
 
 func newJobManager(st *store.Store) *jobManager {
 	return &jobManager{
-		jobs: make(map[string]*generationJob), workers: make(chan struct{}, 1),
+		jobs: make(map[string]*generationJob), workers: make(chan struct{}, max(1, runtime.NumCPU()-1)),
 		service: generation.New(st), st: st,
 	}
 }

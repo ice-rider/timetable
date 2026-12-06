@@ -1,0 +1,13 @@
+/* Keep the order of the global cascade across the scheduling and review screens. */
+@import './base.css';
+@import '../../pages/review/styles.css';
+@import '../../pages/status/styles.css';
+@import './layout.css';
+@import '../../pages/scheduler/styles.css';
+@import '../../widgets/dataset-editor/base.css';
+@import './scheduler-responsive.css';
+@import '../../widgets/dataset-editor/styles.css';
+@import './scheduler-theme.css';
+@import '../../features/edit-weight-profile/styles.css';
+@import './theme.css';
+@import '../../pages/timetable/styles.css';

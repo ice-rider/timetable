@@ -1,0 +1,45 @@
+import type { Schedule } from '@/entities/schedule/@x/generation-job'
+
+export interface GenerationResult {
+  schedule_id: number
+  name: string
+  lessons: number
+  placed: number
+  hard_violations: number
+  soft_penalty: number
+  steps: number
+  duration: string
+  cancelled: boolean
+  violations: { rule: string; message: string; lesson_ids: number[]; strictness: string }[]
+  weight_profile_id?: number
+  weights_snapshot?: Record<string, number>
+}
+
+export interface GenerationJob {
+  id: string
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+  stage: string
+  progress: number
+  lessons: number
+  placed: number
+  hard_violations: number
+  soft_penalty: number
+  steps: number
+  elapsed: string
+  budget_seconds: number
+  preview?: GenerationPreview
+  schedule_id?: number
+  result?: GenerationResult
+  error?: string
+  weight_profile_id?: number
+  weights_snapshot?: Record<string, number>
+}
+
+export interface GenerationPreview {
+  days: number
+  periods_per_day: number
+  lessons: Schedule['lessons']
+  placed: number
+  hard_violations: number
+  soft_penalty: number
+}

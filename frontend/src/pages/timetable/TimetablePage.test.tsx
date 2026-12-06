@@ -1,0 +1,118 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ReviewReport } from '@/entities/review-report'
+import type { Schedule } from '@/entities/schedule'
+import { PENDING_TTX_STORAGE_KEY } from '@/shared/lib/timetable-handoff'
+import { serializeSchedule } from '@/features/export-schedule'
+import { TimetablePage } from './index.ts'
+
+const schedule: Schedule = {
+  id: 3,
+  name: 'План весна',
+  created_at: '2026-01-01T00:00:00Z',
+  days: 1,
+  periods_per_day: 1,
+  periods: [{ number: 1, starts_at: '08:30', ends_at: '10:00' }],
+  lessons: [
+    {
+      id: 12,
+      placed: true,
+      day: 'MO',
+      period: 1,
+      parity: 'every',
+      discipline: 'Алгебра',
+      kind: 'lecture',
+      teacher: 'А. Примеров',
+      audience: ['ГР-1'],
+      room: 'А-101',
+    },
+  ],
+  placed: 1,
+  hard_violations: 0,
+  soft_penalty: 12,
+}
+
+const report: ReviewReport = {
+  source: { id: 'schedule-3', adapter: 'timetable-generator', file: 'schedule-3.ttx' },
+  periods: [{ n: 1, start: '08:30', end: '10:00' }],
+  stats: { lessons: 1, groups: 1, teachers: 1, rooms: 1, disciplines: 1, hard: 0 },
+  lessons: [
+    {
+      id: 12,
+      refs: [],
+      audience: [{ group: 'ГР-1', subgroup: null }],
+      day: 'mon',
+      period: 1,
+      parity: 'every',
+      lesson_type: 'lecture',
+      discipline: 'Алгебра',
+      teachers: ['А. Примеров'],
+      room: 'А-101',
+    },
+  ],
+  rooms: [],
+  violations: [],
+  soft: [],
+  soft_total: 0,
+  groups: [],
+  teachers: [],
+  issues: [],
+  notes: [],
+}
+
+function renderTimetable(path = '/vizualize-timetable') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <TimetablePage />
+    </MemoryRouter>,
+  )
+}
+
+describe('TimetablePage', () => {
+  afterEach(() => {
+    sessionStorage.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('loads the generated schedule through the shared TTX review flow', async () => {
+    sessionStorage.setItem(PENDING_TTX_STORAGE_KEY, serializeSchedule(schedule))
+    const fetchMock = vi.fn(() => Promise.resolve(Response.json(report)))
+    vi.stubGlobal('fetch', fetchMock)
+    renderTimetable('/vizualize-timetable?generated=1')
+
+    expect(await screen.findAllByText('Алгебра')).not.toHaveLength(0)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/review',
+      expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
+    )
+    expect(sessionStorage.getItem(PENDING_TTX_STORAGE_KEY)).toBeNull()
+  })
+
+  it('keeps successfully uploaded lessons available when another file fails', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(report))
+      .mockResolvedValueOnce(
+        Response.json({ error: { message: 'Файл повреждён' } }, { status: 422 }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    const { container } = renderTimetable()
+    const input = container.querySelector('input[type=file]') as HTMLInputElement
+
+    fireEvent.change(input, {
+      target: {
+        files: [new File(['ok'], 'first.ttx'), new File(['broken'], 'broken.ttx')],
+      },
+    })
+
+    expect(await screen.findByText('Файл повреждён')).toBeInTheDocument()
+    expect(screen.getAllByText('Алгебра').length).toBeGreaterThan(0)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Группа' }))
+    expect(screen.getByRole('button', { name: 'Группа' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByText('Алгебра').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить ещё' }))
+    expect(screen.getByRole('heading', { name: 'Визуализация расписания' })).toBeInTheDocument()
+  })
+})

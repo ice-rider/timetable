@@ -67,11 +67,12 @@ Project: **Self-hosted system for automatic generation and editing of university
 │       └── workload/                synthetic workload aggregation from observed timetables
 ├── frontend/
 │   └── src/
-│       ├── api/                    REST clients + schedule export/serialize
-│       ├── pages/                   SchedulerPage, TimetablePage, ReviewPage, WeightProfileEditor, DatasetEditor
-│       ├── visualizer/             visualizer app: VisualizerApp, api/{types,review}, components/*, lib/*
-│       ├── App.tsx, main.tsx, router.tsx, schedulerWeights.ts, index.css, scheduler.css
-│       └── test/, ...
+│       ├── app/                    entry point, route table, providers, layout and global cascade
+│       ├── pages/                  scheduler, timetable, status, legacy review
+│       ├── widgets/                dataset editor and its forms
+│       ├── features/               weight profile editing and schedule export
+│       ├── entities/               datasets, jobs, schedules, sessions, weights, review reports
+│       └── shared/                 HTTP client, TTX handoff contract and test setup
 ├── deploy/                         docker-compose.yml, Caddyfile, .env.example
 ├── docs/                            design docs (see §11)
 ├── Makefile, go.work, go.work.sum
@@ -186,13 +187,33 @@ reports the best schedule across solvers and sums steps attempted in the current
 
 ### 4.1 Frontend module map
 
-| Area | Files | Purpose |
+| Area | Location under `frontend/src` | Purpose |
 |---|---|---|
-| App/routing | `src/main.tsx`, `src/App.tsx`, `src/router.tsx` | Route table: `/` = SchedulerPage, `/make-timetable` = SchedulerPage, `/vizualize-timetable` = TimetablePage, `/review` → redirect, `/status` = HomePage |
-| API clients | `src/api/client.ts` (fetch + refresh retry + `ApiError`), `scheduler.ts`, `dataset.ts`, `health.ts`, `review.ts`, `scheduleExport.ts`, `scheduleExcelExport.ts` | REST calls, auth session handling, TTX/schedule serialization |
-| Pages | `src/pages/SchedulerPage.tsx` (generation workspace: load dataset, start/stop/continue generation job, saved schedules, weights UI), `src/pages/TimetablePage.tsx` (visualizer), `src/pages/ReviewPage.tsx` (upload + review report), `src/pages/WeightProfileEditor.tsx`, `src/pages/DatasetEditor.tsx` | Feature screens |
-| Visualizer | `src/visualizer/VisualizerApp.tsx`, `src/visualizer/api/types.ts`, `src/visualizer/api/review.ts`, `src/visualizer/components/*` (ScheduleGrid, MultiGrid, MultiTeacherGrid, RoomGrid, LessonCard, ViolationsPage/Badge, Pickers, ParityTabs, OrientationToggle, DensityToggle, Dropzone, Loader, CommonFreeSlots, FilterChips, ComparePanel), `src/visualizer/lib/*` (`schedule`, `parity`, `merge`, `labels`, `ttx`, `storage`, `viewPreferences`) | Timetable grid rendering, parity handling, merge of multiple reports, TTX download |
-| Weights | `src/schedulerWeights.ts` | weight → criterion mapping UI logic |
+| App | `app/main.tsx`, `app/router/`, `app/ui/`, `app/styles/` | Startup, query provider, navigation, and stylesheet order. Routes are `/` and `/make-timetable` for generation, `/vizualize-timetable` for visualization, `/review` as a redirect, and `/status` for API status. |
+| Scheduler | `pages/scheduler/` | Authenticated workspace, data status, generation job lifecycle, live preview and saved schedules. |
+| Timetable | `pages/timetable/` | File import and TTX handoff, selection and view preferences, timetable grids, comparisons and violations. |
+| Review | `pages/review/`, `entities/review-report/` | Legacy review screen and the report contract used by both review and timetable. |
+| Dataset editor | `widgets/dataset-editor/`, `entities/dataset/` | Dataset forms, JSON import, validation and dataset API. |
+| Weights and export | `features/edit-weight-profile/`, `features/export-schedule/` | Weight profile editor, TTX serialization and Excel download. |
+| HTTP and domain APIs | `shared/api/`, `entities/` | Common HTTP transport with session refresh and domain-specific endpoints and models. |
+
+The frontend follows [Feature-Sliced Design](https://feature-sliced.design/docs/reference/layers).
+Across slices, import from the lower layer's public `index.ts` using `@/`. Within a slice, use
+relative imports. The schedule exposes its lesson type to generation jobs through the entity
+reference `entities/schedule/@x/generation-job.ts`. Keep page-specific UI and state in the page's `ui` and `model` segments.
+The app stylesheet entry imports slice styles in cascade order.
+
+#### Frontend migration plan
+
+1. Establish the app entry point, route table, aliases and shared HTTP transport. Map existing
+   endpoints to domain slices and keep the route and storage contracts.
+2. Decompose the generation workspace into session, job and result flows. Split the dataset editor
+   into draft state, JSON import, per-step forms and workload summary. Extract the weight profile
+   workflow and export code.
+3. Decompose timetable visualization into file loading, selection state and individual screens.
+   Share the report contract with the legacy review screen and split its upload and result UI.
+4. Integrate the slice APIs and styles. Verify route behavior, import direction, type checking,
+   lint, the frontend tests and the production build.
 
 ---
 
@@ -388,13 +409,16 @@ Base: `/api`. Spec: `backend/api/openapi.yaml` (+ test `backend/api/openapi_test
 
 ## 9. Frontend ↔ backend integration points (where to look)
 
-- Session: `frontend/src/api/client.ts` (cookie-based `tt_access`/`tt_refresh`, Bearer fallback, refresh retry).
-- Generation client: `frontend/src/api/scheduler.ts`, `frontend/src/pages/SchedulerPage.tsx`.
-- Visualizer: `frontend/src/visualizer/VisualizerApp.tsx` + `frontend/src/pages/TimetablePage.tsx`.
-- Review upload: `frontend/src/pages/ReviewPage.tsx`, `frontend/src/api/review.ts`, `frontend/src/visualizer/api/review.ts`.
-- Dataset: `frontend/src/pages/DatasetEditor.tsx`, `frontend/src/api/dataset.ts`.
-- Weights: `frontend/src/schedulerWeights.ts`, `frontend/src/pages/WeightProfileEditor.tsx`.
-- Exports: `frontend/src/api/scheduleExport.ts` (TTX), `frontend/src/api/scheduleExcelExport.ts`.
+- Session and refresh retry use `frontend/src/entities/session/` and `frontend/src/shared/api/`.
+- Generation uses `frontend/src/pages/scheduler/`, `frontend/src/entities/generation-job/`
+  and `frontend/src/entities/schedule/`.
+- Review upload and visualization use `frontend/src/entities/review-report/`,
+  `frontend/src/pages/timetable/` and `frontend/src/pages/review/`.
+- Dataset import and summary use `frontend/src/widgets/dataset-editor/` and
+  `frontend/src/entities/dataset/`.
+- Weight settings use `frontend/src/features/edit-weight-profile/` and
+  `frontend/src/entities/weight-profile/`.
+- TTX and Excel export use `frontend/src/features/export-schedule/`.
 
 ---
 
@@ -450,9 +474,9 @@ Base: `/api`. Spec: `backend/api/openapi.yaml` (+ test `backend/api/openapi_test
 | File ingest adapters | `backend/internal/ingest/*.go`, `backend/internal/ingest/*/*.go` |
 | Review analysis | `backend/internal/review/review.go` |
 | Snapshot format | `backend/internal/snapshot/doc.go`, design doc §11 of `docs/timetabling-algorithms-architecture.md` |
-| Frontend generation UI | `frontend/src/pages/SchedulerPage.tsx`, `frontend/src/api/scheduler.ts` |
-| Frontend visualizer | `frontend/src/visualizer/VisualizerApp.tsx`, `frontend/src/visualizer/lib/*.ts`, `frontend/src/visualizer/components/*.tsx` |
-| Frontend review UI | `frontend/src/pages/ReviewPage.tsx`, `frontend/src/visualizer/components/Violations*.tsx`, `frontend/src/visualizer/lib/merge.ts` |
+| Frontend generation UI | `frontend/src/pages/scheduler/`, `frontend/src/entities/generation-job/` |
+| Frontend visualizer | `frontend/src/pages/timetable/` |
+| Frontend review UI | `frontend/src/pages/review/`, `frontend/src/entities/review-report/` |
 | Tests / benchmarks | `backend/internal/engine/itc/` (ITC-2007), `backend/internal/solver/*_test.go`, `backend/internal/engine/*_test.go`, `frontend/src/**/*.test.ts(x)` |
 
 ---

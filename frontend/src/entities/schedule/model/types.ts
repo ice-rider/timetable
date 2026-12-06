@@ -1,0 +1,41 @@
+export interface ScheduleCriterion {
+  key: string
+  title: string
+  value: number
+  weight: number
+  weighted: number
+  available: boolean
+}
+
+export interface ScheduleSummary {
+  id: number
+  name: string
+  created_at: string
+}
+
+export interface Schedule {
+  id: number
+  name: string
+  created_at: string
+  days: number
+  periods_per_day: number
+  periods: { number: number; starts_at: string; ends_at: string }[]
+  lessons: {
+    id: number
+    placed: boolean
+    day?: string
+    period?: number
+    parity?: 'every' | 'odd' | 'even'
+    discipline: string
+    kind: string
+    teacher: string
+    audience: string[]
+    room?: string
+  }[]
+  placed: number
+  hard_violations: number
+  soft_penalty: number
+  weight_profile_id?: number
+  weights_snapshot?: Record<string, number>
+  soft?: ScheduleCriterion[]
+}

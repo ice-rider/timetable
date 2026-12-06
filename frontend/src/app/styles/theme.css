@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --schedule-brand: #164acf;
+  --schedule-brand-soft: #e8eefc;
+  --schedule-brand-dark: #0f3a9e;
+  --schedule-bg: #f5f6fa;
+  --schedule-surface: #fff;
+  --schedule-border: #e3e6ef;
+  --schedule-text: #14171f;
+  --schedule-secondary: #5c6478;
+  --schedule-muted: #9199ad;
+  --schedule-ok: #059669;
+  --schedule-ok-bg: #ecfdf5;
+  --schedule-ok-border: #10b981;
+  --schedule-warn: #d97706;
+  --schedule-warn-bg: #fffbeb;
+  --schedule-error: #dc2626;
+  --schedule-error-bg: #fef2f2;
+  --schedule-lecture: #0ea5e9;
+  --schedule-practice: #10b981;
+  --schedule-lab: #f59e0b;
+  --schedule-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --schedule-shadow-hover: 0 3px 10px rgba(0, 0, 0, 0.08);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  background: var(--schedule-bg);
+  color: var(--schedule-text);
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}

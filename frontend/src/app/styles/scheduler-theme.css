@@ -32,24 +32,6 @@
   }
 }
 
-.app-header nav a {
-  color: var(--schedule-secondary);
-}
-
-.app-header,
-.app-title {
-  color: var(--schedule-text);
-}
-
-.app-title {
-  color: var(--schedule-brand);
-}
-
-.app-header nav a.active {
-  color: var(--schedule-brand);
-  box-shadow: inset 0 -2px var(--schedule-brand);
-}
-
 .workspace .eyebrow,
 .dataset-editor .eyebrow {
   color: var(--schedule-secondary);
@@ -78,13 +60,6 @@
   color: var(--schedule-brand);
 }
 
-.workspace .workflow-step.done b,
-.workspace .workflow-step.active b {
-  border-color: var(--schedule-brand);
-  background: var(--schedule-brand);
-}
-
-.workspace .workflow-step.active,
 .workspace .data-status,
 .workspace .metric strong,
 .dataset-editor .dataset-summary-card strong {

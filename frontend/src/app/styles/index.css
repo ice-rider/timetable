@@ -1,4 +1,3 @@
-/* Keep the order of the global cascade across the scheduling and review screens. */
 @import './base.css';
 @import '../../pages/review/styles.css';
 @import '../../pages/status/styles.css';
@@ -11,3 +10,4 @@
 @import '../../features/edit-weight-profile/styles.css';
 @import './theme.css';
 @import '../../pages/timetable/styles.css';
+@import '../../shared/ui/lesson-card/styles.css';

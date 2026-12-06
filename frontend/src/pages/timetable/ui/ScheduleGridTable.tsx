@@ -115,7 +115,13 @@ export function GridTable({
 
   return (
     <div className={`schedule-responsive layout-${layout} density-${dense ? 'compact' : 'wide'}`}>
-      <ScheduleGridDesktop week={week} cellClass={cellClass} cellContent={cellContent} />
+      <ScheduleGridDesktop
+        week={week}
+        cellClass={cellClass}
+        cellContent={cellContent}
+        layout={layout}
+        dense={dense}
+      />
       <ScheduleGridMobile
         week={week}
         activeDay={activeDay}

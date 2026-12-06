@@ -2,22 +2,6 @@
   background: var(--schedule-bg);
 }
 
-.app-main {
-  max-width: 1440px;
-  padding: 0 24px 48px;
-}
-
-.app-header {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  margin: 0 -24px 18px;
-  padding: 12px 28px;
-  border-bottom: 1px solid var(--schedule-border);
-  background: rgba(255, 255, 255, 0.97);
-  box-shadow: var(--schedule-shadow);
-}
-
 .visualizer-summary {
   border: 1px solid var(--schedule-border);
   border-radius: 12px;
@@ -291,17 +275,6 @@
   text-transform: none;
 }
 
-.schedule-desktop-horizontal .schedule-table th:first-child {
-  width: 72px;
-  min-width: 72px;
-}
-
-.schedule-table-vertical .schedule-corner,
-.schedule-table-vertical .schedule-vertical-day {
-  width: 72px;
-  min-width: 72px;
-}
-
 .schedule-period-number {
   display: block;
   color: var(--schedule-text);
@@ -329,128 +302,11 @@
   background: repeating-linear-gradient(-45deg, #fafbfc, #fafbfc 5px, #eef0f5 5px, #eef0f5 6px);
 }
 
-.schedule-table-vertical .schedule-cell {
-  min-width: 126px;
-}
-
 .schedule-table-vertical .schedule-vertical-day {
   min-width: 120px;
   background: #f8f9fc;
   color: var(--schedule-text);
   font-weight: 700;
-}
-
-.schedule-table-vertical tbody tr + tr {
-  border-top: 6px solid #eef0f5;
-}
-
-.schedule-table-vertical tbody tr + tr th,
-.schedule-table-vertical tbody tr + tr td {
-  border-top: 0;
-}
-
-.lesson-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto minmax(0, 1fr);
-  column-gap: 6px;
-  row-gap: 2px;
-  position: relative;
-  min-height: 70px;
-  overflow: visible;
-  border: 1px solid #e4e7f0;
-  border-radius: 7px;
-  padding: 7px 9px 6px;
-  box-shadow: none;
-  transition:
-    transform 120ms ease,
-    box-shadow 120ms ease;
-}
-
-.schedule-responsive .lesson-card {
-  margin-bottom: 2px;
-}
-
-.lesson-card::before {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 5px;
-  border-radius: 7px 0 0 7px;
-  background: #94a3b8;
-  content: '';
-}
-
-.lesson-card.border-sky-500::before {
-  background: #0ea5e9;
-}
-.lesson-card.border-emerald-500::before {
-  background: #10b981;
-}
-.lesson-card.border-amber-500::before {
-  background: #f59e0b;
-}
-.lesson-card.border-orange-500::before {
-  background: #f97316;
-}
-.lesson-card.border-teal-500::before {
-  background: #14b8a6;
-}
-.lesson-card.border-rose-500::before {
-  background: #f43f5e;
-}
-.lesson-card.border-indigo-500::before {
-  background: #6366f1;
-}
-.lesson-card.border-slate-400::before {
-  background: #94a3b8;
-}
-
-.lesson-card.bg-sky-50 {
-  background: #f0f9ff;
-}
-.lesson-card.bg-emerald-50 {
-  background: #ecfdf5;
-}
-.lesson-card.bg-amber-50 {
-  background: #fffbeb;
-}
-.lesson-card.bg-orange-50 {
-  background: #fff7ed;
-}
-.lesson-card.bg-teal-50 {
-  background: #f0fdfa;
-}
-.lesson-card.bg-rose-50 {
-  background: #fff1f2;
-}
-.lesson-card.bg-indigo-50 {
-  background: #eef2ff;
-}
-.lesson-card.bg-slate-50 {
-  background: #f8fafc;
-}
-.lesson-card.bg-white {
-  background: #fff;
-}
-
-.lesson-card:not(.lesson-card-compact):hover {
-  z-index: 1;
-  transform: translateY(-1px);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
-}
-
-.lesson-card.is-violated {
-  border-color: #ef4444;
-  background: var(--schedule-error-bg);
-}
-
-.lesson-card.is-violated::before {
-  background: var(--schedule-error);
-}
-
-.lesson-card.is-highlighted {
-  outline: 2px solid #164acf;
-  outline-offset: 1px;
 }
 
 .lesson-card__corner {
@@ -495,14 +351,6 @@
   padding-top: 2px;
 }
 
-.lesson-card--has-corner .lesson-card__subject {
-  grid-column: 1;
-}
-
-.lesson-card:not(.lesson-card--has-corner) .lesson-card__subject {
-  grid-column: 1 / -1;
-}
-
 .lesson-card__details {
   overflow: hidden;
   color: var(--schedule-secondary);
@@ -519,16 +367,6 @@
   color: var(--schedule-muted);
   font-size: 10px;
   font-weight: 600;
-}
-
-.lesson-card--dense-preview {
-  display: block;
-  z-index: 1;
-  min-height: 60px;
-  gap: 0;
-  overflow: visible;
-  padding: 4px 6px 4px 10px;
-  cursor: default;
 }
 
 .lesson-card__dense-summary {
@@ -582,22 +420,6 @@
   pointer-events: none;
 }
 
-.lesson-card--dense-preview:hover,
-.lesson-card--dense-preview:focus {
-  z-index: 10;
-  outline: none;
-}
-
-.lesson-card--dense-preview:hover::before,
-.lesson-card--dense-preview:focus::before {
-  opacity: 0;
-}
-
-.lesson-card--dense-preview:hover .lesson-card__hover-detail,
-.lesson-card--dense-preview:focus .lesson-card__hover-detail {
-  display: flex;
-}
-
 .lesson-card__hover-detail .lesson-card__subject {
   display: none;
 }
@@ -638,44 +460,6 @@
   overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 550;
-}
-
-.lesson-card:not(.lesson-card--dense-preview) > .lesson-card__full-details {
-  position: absolute;
-  z-index: 30;
-  top: 50%;
-  left: 50%;
-  display: none;
-  width: 380px;
-  max-width: calc(100vw - 32px);
-  max-height: min(70vh, 500px);
-  overflow-y: auto;
-  border: 1px solid var(--schedule-border);
-  border-radius: 12px;
-  background: var(--schedule-surface);
-  box-shadow: 0 12px 32px rgba(20, 23, 31, 0.22);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-.lesson-card:not(.lesson-card--dense-preview):hover,
-.lesson-card:not(.lesson-card--dense-preview):focus-within {
-  z-index: 30;
-}
-
-.lesson-card:not(.lesson-card--dense-preview):hover > .lesson-card__full-details,
-.lesson-card:not(.lesson-card--dense-preview):focus-within > .lesson-card__full-details {
-  display: flex;
-}
-
-.lesson-card-compact {
-  min-height: 32px;
-  padding-left: 10px;
-  text-overflow: ellipsis;
-}
-
-.lesson-card-compact::before {
-  width: 4px;
 }
 
 .schedule-mobile-agenda {
@@ -768,24 +552,6 @@
 
 .schedule-pair-row.is-gap .schedule-pair-content {
   box-shadow: inset 0 0 0 1px #fbbf24;
-}
-
-.schedule-pair-content .lesson-card {
-  min-height: 52px;
-  border: 0;
-  border-radius: 0;
-  padding: 10px 12px;
-  margin: 0;
-  box-shadow: none;
-}
-
-.schedule-pair-content .lesson-card + .lesson-card {
-  border-top: 1px solid var(--schedule-border);
-}
-
-.schedule-pair-content .lesson-card::before {
-  width: 5px;
-  border-radius: 0;
 }
 
 .schedule-pair-content .lesson-card__subject {
@@ -942,12 +708,6 @@
   min-width: 60px;
 }
 
-.schedule-responsive.layout-horizontal
-  .schedule-table:not(.schedule-table-vertical)
-  th:not(:first-child) {
-  min-width: 170px;
-}
-
 .schedule-responsive.layout-vertical .schedule-table:not(.schedule-table-vertical) {
   table-layout: fixed;
 }
@@ -977,12 +737,6 @@
 
 .schedule-responsive.density-compact .schedule-pair-content {
   padding: 3px 5px;
-}
-
-.schedule-responsive.density-compact .schedule-pair-content .lesson-card {
-  min-height: 60px;
-  padding-top: 5px;
-  padding-bottom: 5px;
 }
 
 .schedule-responsive.density-compact .schedule-pair-content .lesson-card__subject {
@@ -1117,25 +871,6 @@
 
 .schedule-mobile-pair-card.is-empty .schedule-mobile-pair-content {
   background: repeating-linear-gradient(-45deg, #fafbfc, #fafbfc 4px, #eef0f5 4px, #eef0f5 5px);
-}
-
-.schedule-mobile-pair-content .lesson-card {
-  min-height: 52px;
-  border: 0;
-  border-radius: 0;
-  padding: 10px 14px;
-  margin: 0;
-  box-shadow: none;
-}
-
-.schedule-mobile-pair-content .lesson-card + .lesson-card {
-  border-top: 1px solid var(--schedule-border);
-}
-
-.schedule-responsive.density-compact .schedule-mobile-pair-content .lesson-card {
-  min-height: 60px;
-  padding-top: 6px;
-  padding-bottom: 6px;
 }
 
 .schedule-responsive.density-compact .schedule-mobile-pair-content .lesson-card__subject {
@@ -1382,16 +1117,6 @@
 }
 
 @media (max-width: 767px) {
-  .app-main {
-    padding: 0 12px 32px;
-  }
-
-  .app-header {
-    margin: 0 -12px 12px;
-    padding: 10px 12px;
-    gap: 8px;
-  }
-
   .app-header-brand {
     width: 100%;
   }
@@ -1526,10 +1251,6 @@
     grid-template-columns: 48px minmax(0, 1fr);
   }
 
-  .lesson-card:not(.lesson-card-compact):hover {
-    transform: none;
-  }
-
   .upload-screen {
     padding-top: 48px;
   }
@@ -1641,5 +1362,222 @@
     background: white !important;
     color: black !important;
     border: 1px solid black !important;
+  }
+}
+
+.timetable-workspace,
+.comparison-workspace {
+  min-width: 0;
+}
+
+.comparison-workspace,
+.comparison-weeks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.comparison-selectors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.schedule-table-fixed {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.schedule-axis-col {
+  width: 94px;
+}
+
+.schedule-axis-col-wide {
+  width: 124px;
+}
+
+.schedule-table-fixed .schedule-cell {
+  min-width: 0;
+  height: 62px;
+  padding: 5px;
+}
+
+.schedule-table-fixed .schedule-day-head {
+  color: #334359;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.schedule-table-fixed .schedule-period-time {
+  color: #506078;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-table-fixed .schedule-cell-empty:not(.cell-free):not([class*='gap-cell']) {
+  background: #f8f9fc;
+}
+
+.comparison-table {
+  border-collapse: collapse;
+}
+
+.comparison-table th,
+.comparison-table td {
+  border: 1px solid var(--schedule-border);
+  overflow-wrap: anywhere;
+}
+
+.comparison-table th {
+  padding: 8px;
+  text-align: center;
+}
+
+.comparison-table td {
+  height: 60px;
+  padding: 0;
+  vertical-align: top;
+}
+
+.comparison-table .schedule-axis {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #f8f9fc;
+  color: #334359;
+  text-align: left;
+}
+
+.comparison-empty-slot {
+  display: block;
+  padding: 5px;
+  color: #687890;
+  text-align: center;
+}
+
+.comparison-table .comparison-common-free {
+  background: #eaf6f2;
+  color: #17685a;
+  text-align: center;
+  vertical-align: middle;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.comparison-empty {
+  padding: 14px;
+  color: var(--schedule-secondary);
+}
+
+@media (max-width: 560px) {
+  .comparison-selectors {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media print {
+  .schedule-table-fixed {
+    min-width: 0 !important;
+    table-layout: fixed;
+  }
+
+  .comparison-table .schedule-axis {
+    position: static;
+  }
+}
+
+.comparison-controls,
+.comparison-range,
+.comparison-days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.comparison-controls {
+  gap: 12px;
+}
+
+.comparison-range {
+  padding: 3px;
+  border: 1px solid var(--schedule-border);
+  border-radius: 8px;
+  background: #edf0f5;
+}
+
+.comparison-controls button {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  color: #44536a;
+  font-weight: 600;
+  transition:
+    background-color 120ms,
+    color 120ms;
+}
+
+.comparison-controls button:hover {
+  color: var(--schedule-brand);
+  background: var(--schedule-brand-soft);
+}
+
+.comparison-days button[aria-pressed='true'] {
+  background: var(--schedule-brand);
+  color: white;
+}
+
+.comparison-range button[aria-pressed='true'] {
+  background: white;
+  color: var(--schedule-brand);
+  box-shadow: var(--schedule-shadow);
+}
+
+.comparison-week-label {
+  display: inline-block;
+  margin-bottom: 6px;
+}
+
+.comparison-column-label {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--schedule-secondary);
+}
+
+.comparison-table thead th {
+  text-align: left;
+  padding-inline: 12px;
+  color: var(--schedule-text);
+  font-size: 13px;
+}
+
+.comparison-table .comparison-side {
+  padding: 6px;
+}
+
+.comparison-side + .comparison-side {
+  background: #f8f9fc;
+}
+
+.comparison-table .comparison-day-heading {
+  text-align: left;
+  background: #edf1f9;
+  color: #314562;
+}
+
+@media (max-width: 560px) {
+  .comparison-table .schedule-axis-col {
+    width: 58px;
+  }
+
+  .comparison-table .schedule-period-time {
+    white-space: normal;
+    font-size: 10px;
+  }
+
+  .comparison-controls button {
+    min-height: 44px;
   }
 }

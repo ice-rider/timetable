@@ -117,16 +117,11 @@ function buildWeek(lessons: Lesson[], model: MergedModel, days: Day[]): EntityWe
   return { days, periods: effectivePeriods(model), grid, lessons, violations }
 }
 
-function usedDays(lessons: Lesson[]): Day[] {
-  const used = new Set(lessons.map((lesson) => lesson.day))
-  return WEEKDAYS.filter((day) => used.has(day))
-}
-
 export function teacherWeek(model: MergedModel, teacher: string, tab: ParityTab): EntityWeek {
   const lessons = model.lessons.filter(
     (lesson) => lesson.teachers.includes(teacher) && matchesParity(lesson, tab),
   )
-  return buildWeek(lessons, model, usedDays(lessons))
+  return buildWeek(lessons, model, daysWithLessons(model))
 }
 
 export function groupWeek(model: MergedModel, group: string, tab: ParityTab): EntityWeek {
@@ -134,14 +129,14 @@ export function groupWeek(model: MergedModel, group: string, tab: ParityTab): En
     (lesson) =>
       lesson.audience.some((audience) => audience.group === group) && matchesParity(lesson, tab),
   )
-  return buildWeek(lessons, model, usedDays(lessons))
+  return buildWeek(lessons, model, daysWithLessons(model))
 }
 
 export function roomWeek(model: MergedModel, room: string, tab: ParityTab): EntityWeek {
   const lessons = model.lessons.filter(
     (lesson) => lesson.room === room && matchesParity(lesson, tab),
   )
-  return buildWeek(lessons, model, usedDays(lessons))
+  return buildWeek(lessons, model, daysWithLessons(model))
 }
 
 export interface MultiWeek {

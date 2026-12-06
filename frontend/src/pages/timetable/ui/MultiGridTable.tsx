@@ -62,7 +62,14 @@ export function MultiGridTable({
     return (
       <div className={`schedule-responsive layout-vertical density-${dense ? 'compact' : 'wide'}`}>
         <div className="multi-grid-vertical schedule-table-wrap overflow-auto rounded border border-slate-200 bg-white">
-          <table className="schedule-table w-full border-collapse text-sm">
+          <table
+            className="schedule-table schedule-table-fixed w-full border-collapse text-sm"
+            style={{ minWidth: 124 + week.periods.length * (dense ? 106 : 132) }}
+          >
+            <colgroup>
+              <col className="schedule-axis-col schedule-axis-col-wide" />
+              <col span={week.periods.length} />
+            </colgroup>
             <thead>
               <tr>
                 <th className="schedule-corner sticky left-0 top-0 z-30 border border-slate-200 bg-slate-100 p-2 text-left text-xs font-medium text-slate-600">
@@ -144,7 +151,14 @@ export function MultiGridTable({
   return (
     <div className={`schedule-responsive layout-${layout} density-${dense ? 'compact' : 'wide'}`}>
       <div className="schedule-table-wrap overflow-auto rounded border border-slate-200 bg-white">
-        <table className="schedule-table w-full border-collapse text-sm">
+        <table
+          className="schedule-table schedule-table-fixed w-full border-collapse text-sm"
+          style={{ minWidth: 94 + week.entities.length * (dense ? 120 : 150) }}
+        >
+          <colgroup>
+            <col className="schedule-axis-col" />
+            <col span={week.entities.length} />
+          </colgroup>
           <thead>
             <tr>
               <th className="sticky left-0 top-0 z-30 w-24 border border-slate-200 bg-slate-100 p-2 text-left text-xs font-medium text-slate-600">

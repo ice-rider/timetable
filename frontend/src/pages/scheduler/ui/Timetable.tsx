@@ -90,12 +90,18 @@ export function Timetable({
         </div>
       </div>
       <div className="timetable-scroll">
-        <table className="timetable-grid">
+        <table className="timetable-grid" style={{ minWidth: 94 + days.length * 132 }}>
+          <colgroup>
+            <col className="timetable-period-col" />
+            {days.length > 0 && <col span={days.length} />}
+          </colgroup>
           <thead>
             <tr>
-              <th className="period-column">Пара</th>
+              <th scope="col">Пара</th>
               {days.map((day) => (
-                <th key={day}>{DAY_LABELS[day]}</th>
+                <th key={day} scope="col">
+                  {DAY_LABELS[day]}
+                </th>
               ))}
             </tr>
           </thead>
@@ -104,7 +110,7 @@ export function Timetable({
               const time = periodTimes.get(period)
               return (
                 <tr key={period}>
-                  <th className="period-cell">
+                  <th className="period-cell" scope="row">
                     <b>{period}</b>
                     <span>{time ? `${time.starts_at}–${time.ends_at}` : ''}</span>
                   </th>

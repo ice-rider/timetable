@@ -44,7 +44,7 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
   const selected = schedule.data
 
   return (
-    <section className="schedule-section">
+    <section className="schedule-section" id="saved-schedules">
       <div className="section-heading">
         <div>
           <span className="eyebrow">СОХРАНЁННЫЕ ВАРИАНТЫ</span>
@@ -91,7 +91,7 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
       </div>
       {exportError && <p className="error">{exportError}</p>}
       {schedules.isError && <p className="error">{schedules.error.message}</p>}
-      {schedules.isPending || schedule.isPending ? (
+      {schedules.isPending || (scheduleID !== null && schedule.isPending) ? (
         <div className="panel empty-schedule">Загружаем расписание…</div>
       ) : !schedules.data?.length ? (
         <div className="panel empty-schedule">

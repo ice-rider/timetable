@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react'
 import type { MergedModel } from '../model/types.ts'
 import { dayLong, parityLabel } from '../model/labels'
 import {
+  daysWithLessons,
+  effectivePeriods,
   findCommonFreeSlotsMixed,
   groupWeek,
   roomWeek,
@@ -11,15 +13,13 @@ import {
   type EntityWeek,
   type ParityTab,
 } from '../model/schedule'
-import type { ScheduleOrientation } from '../model/viewPreferences'
 import type { LessonCardVariant } from './LessonCard'
-import { ScheduleGrid } from './ScheduleGrid'
+import { ComparisonGrid } from './ComparisonGrid.tsx'
 
 interface Props {
   model: MergedModel
   tab: ParityTab
   dense: boolean
-  layout: ScheduleOrientation
 }
 
 interface SideSelection extends EntityRef {
@@ -72,7 +72,10 @@ function SidePicker({ label, model, value, onChange }: SidePickerProps) {
           <button
             key={kind}
             type="button"
-            onClick={() => onChange({ kind, name: '' })}
+            onClick={() => {
+              if (kind !== value.kind) onChange({ kind, name: '' })
+            }}
+            aria-pressed={value.kind === kind}
             className={
               'rounded px-2 py-1 text-xs ' +
               (value.kind === kind
@@ -86,6 +89,7 @@ function SidePicker({ label, model, value, onChange }: SidePickerProps) {
       </div>
       <select
         className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-sm focus:border-blue-500 focus:outline-none"
+        aria-label={label}
         value={value.name}
         onChange={(event) => onChange({ ...value, name: event.target.value })}
       >
@@ -100,7 +104,7 @@ function SidePicker({ label, model, value, onChange }: SidePickerProps) {
   )
 }
 
-export function ComparePanel({ model, tab, dense, layout }: Props) {
+export function ComparePanel({ model, tab, dense }: Props) {
   const [left, setLeft] = useState<SideSelection>({ kind: 'teacher', name: '' })
   const [right, setRight] = useState<SideSelection>({ kind: 'teacher', name: '' })
 
@@ -130,52 +134,32 @@ export function ComparePanel({ model, tab, dense, layout }: Props) {
   )
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-2">
-        <SidePicker label="Слева:" model={model} value={left} onChange={setLeft} />
-        <SidePicker label="Справа:" model={model} value={right} onChange={setRight} />
+    <div className="comparison-workspace">
+      <div className="comparison-selectors">
+        <SidePicker label="Расписание слева" model={model} value={left} onChange={setLeft} />
+        <SidePicker label="Расписание справа" model={model} value={right} onChange={setRight} />
       </div>
 
       {!both && (
         <p className="rounded border border-slate-200 bg-white p-4 text-sm text-slate-600">
-          Выберите по одной сущности с каждой стороны.
+          Выберите два расписания для сравнения.
         </p>
       )}
 
       {both && leftWeek && rightWeek && (
         <>
-          <div className="compare-schedules grid gap-4 lg:grid-cols-2">
-            <section>
-              <h3 className="mb-1.5 text-sm font-semibold text-slate-700">
-                {KIND_LABEL[left.kind]}: <span className="font-normal">{left.name}</span>
-              </h3>
-              <ScheduleGrid
-                week={leftWeek}
-                violated={model.violatedLessons}
-                variant={KIND_VARIANT[left.kind]}
-                tab={tab}
-                highlightFree={highlightSet}
-                showGaps={false}
-                dense={dense}
-                layout={layout}
-              />
-            </section>
-            <section>
-              <h3 className="mb-1.5 text-sm font-semibold text-slate-700">
-                {KIND_LABEL[right.kind]}: <span className="font-normal">{right.name}</span>
-              </h3>
-              <ScheduleGrid
-                week={rightWeek}
-                violated={model.violatedLessons}
-                variant={KIND_VARIANT[right.kind]}
-                tab={tab}
-                highlightFree={highlightSet}
-                showGaps={false}
-                dense={dense}
-                layout={layout}
-              />
-            </section>
-          </div>
+          <ComparisonGrid
+            days={daysWithLessons(model)}
+            periods={effectivePeriods(model)}
+            sides={[
+              { name: left.name, week: leftWeek, variant: KIND_VARIANT[left.kind] },
+              { name: right.name, week: rightWeek, variant: KIND_VARIANT[right.kind] },
+            ]}
+            violated={model.violatedLessons}
+            sharedFree={highlightSet}
+            tab={tab}
+            dense={dense}
+          />
 
           <section>
             <h3 className="mb-2 text-base font-semibold">Общие окна</h3>

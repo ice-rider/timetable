@@ -37,7 +37,7 @@ export function GenerationForm({
   }
 
   return (
-    <div className="panel generation-panel">
+    <div className="panel generation-panel" id="generation-settings">
       <div className="panel-heading">
         <div>
           <span className="eyebrow">НОВЫЙ РАСЧЁТ</span>
@@ -67,9 +67,6 @@ export function GenerationForm({
         </select>
       </label>
 
-      <WeightProfileEditor {...profiles.editorProps} />
-      {profiles.saveError && <p className="error">{profiles.saveError.message}</p>}
-      {profiles.removeError && <p className="error">{profiles.removeError.message}</p>}
       {startError && <p className="error">{startError}</p>}
       {continueError && <p className="error">{continueError}</p>}
       {notice && <p className="success-message">{notice}</p>}
@@ -81,6 +78,12 @@ export function GenerationForm({
         {starting ? 'Запускаем…' : busy ? 'Генерация уже выполняется' : 'Запустить генерацию'}
         {!busy && !starting && <span aria-hidden="true"> →</span>}
       </button>
+      <details className="generation-weights">
+        <summary>Критерии и профили весов</summary>
+        <WeightProfileEditor {...profiles.editorProps} />
+        {profiles.saveError && <p className="error">{profiles.saveError.message}</p>}
+        {profiles.removeError && <p className="error">{profiles.removeError.message}</p>}
+      </details>
       {lessonCount === 0 && (
         <div className="empty-data">
           <strong>Учебный план пока пуст</strong>

@@ -1,21 +1,14 @@
 import type { Schedule } from '@/entities/schedule'
+import { LessonCard as SlotLesson } from '@/shared/ui/lesson-card'
 
 export function LessonCard({ lesson }: { lesson: Schedule['lessons'][number] }) {
   return (
-    <article className={`timetable-lesson type-${lesson.kind}`}>
-      <div className="lesson-card-title">{lesson.discipline}</div>
-      <div>{lesson.audience.join(', ')}</div>
-      <div className="lesson-card-meta">
-        {lesson.teacher}
-        {lesson.room ? ` · ${lesson.room}` : ''}
-      </div>
-      <span className="lesson-parity">
-        {lesson.parity === 'every'
-          ? 'каждую неделю'
-          : lesson.parity === 'odd'
-            ? 'числитель'
-            : 'знаменатель'}
-      </span>
-    </article>
+    <SlotLesson
+      subject={lesson.discipline}
+      kind={lesson.kind}
+      room={lesson.room}
+      people={[lesson.audience.join(', '), lesson.teacher].filter(Boolean).join(' · ')}
+      parity={lesson.parity}
+    />
   )
 }

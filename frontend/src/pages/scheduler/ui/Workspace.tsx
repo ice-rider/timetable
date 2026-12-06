@@ -51,7 +51,6 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
           busy={busy}
         />
       </section>
-      <DatasetEditor onImported={onImported} />
 
       {job.isError && (
         <p className="error">Не удалось восстановить задачу генерации: {job.error.message}</p>
@@ -70,6 +69,9 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
       {busy && currentJob?.preview && (
         <SchedulePreview preview={currentJob.preview} filters={filters} />
       )}
+      <div id="dataset-editor">
+        <DatasetEditor onImported={onImported} />
+      </div>
       <SavedSchedule {...saved} filters={filters} onSelect={setSelectedScheduleID} />
     </div>
   )

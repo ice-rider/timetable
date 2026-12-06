@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReviewReport } from '@/entities/review-report'
@@ -114,5 +114,49 @@ describe('TimetablePage', () => {
     expect(screen.getAllByText('Алгебра').length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button', { name: 'Загрузить ещё' }))
     expect(screen.getByRole('heading', { name: 'Визуализация расписания' })).toBeInTheDocument()
+  })
+  it('aligns both schedules on the same day and period axes with unequal lesson counts', async () => {
+    const monday = report.lessons[0]!
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          ...report,
+          lessons: [
+            monday,
+            { ...monday, id: 13, discipline: 'Вторая пара в том же слоте', parity: 'odd' },
+            { ...monday, id: 14, day: 'fri', discipline: 'Физика', teachers: ['Б. Примерова'] },
+          ],
+        }),
+      ),
+    )
+    const { container } = renderTimetable()
+    fireEvent.change(container.querySelector('input[type=file]')!, {
+      target: { files: [new File(['demo'], 'demo.ttx')] },
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Сравнение' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Расписание слева' }), {
+      target: { value: 'А. Примеров' },
+    })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Расписание справа' }), {
+      target: { value: 'Б. Примерова' },
+    })
+
+    const odd = within(screen.getByRole('region', { name: 'Сравнение расписаний — над чертой' }))
+    expect(odd.getAllByRole('table')).toHaveLength(1)
+    expect(odd.getByRole('columnheader', { name: 'Слева А. Примеров' })).toBeInTheDocument()
+    expect(odd.getByRole('columnheader', { name: 'Справа Б. Примерова' })).toBeInTheDocument()
+    expect(odd.getByText('Вторая пара в том же слоте')).toBeInTheDocument()
+    expect(odd.queryByText('Физика')).toBeNull()
+
+    const even = within(screen.getByRole('region', { name: 'Сравнение расписаний — под чертой' }))
+    expect(even.getByText('Алгебра')).toBeInTheDocument()
+    expect(even.queryByText('Вторая пара в том же слоте')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Пятница' }))
+    expect(odd.getByText('Физика')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Вся неделя' }))
+    expect(odd.getByRole('rowheader', { name: 'Пятница' })).toBeInTheDocument()
+    expect(odd.getByText('Вторая пара в том же слоте')).toBeInTheDocument()
   })
 })

@@ -31,22 +31,11 @@ export function WorkspaceHeader({ user, onLogout }: { user: User; onLogout: () =
       </div>
       {signOut.isError && <p className="error">{signOut.error.message}</p>}
 
-      <div className="workflow-steps" aria-label="Этапы работы">
-        <div className="workflow-step done">
-          <b>01</b>
-          <span>Исходные данные</span>
-        </div>
-        <div className="workflow-line" />
-        <div className="workflow-step active">
-          <b>02</b>
-          <span>Генерация</span>
-        </div>
-        <div className="workflow-line" />
-        <div className="workflow-step">
-          <b>03</b>
-          <span>Расписание</span>
-        </div>
-      </div>
+      <nav className="workspace-links" aria-label="Разделы планировщика">
+        <a href="#generation-settings">Параметры генерации</a>
+        <a href="#dataset-editor">Редактор данных</a>
+        <a href="#saved-schedules">Сохранённые расписания</a>
+      </nav>
     </>
   )
 }

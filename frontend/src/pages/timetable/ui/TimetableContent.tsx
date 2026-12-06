@@ -111,9 +111,7 @@ export function TimetableContent({ model, view, viewPreferences, compactTeachers
           <p className="text-slate-600">Выберите хотя бы один кабинет.</p>
         ))}
 
-      {screen === 'compare' && (
-        <ComparePanel model={model} tab={tab} dense={dense} layout={layout} />
-      )}
+      {screen === 'compare' && <ComparePanel model={model} tab={tab} dense={dense} />}
 
       {screen === 'violations' && (
         <ViolationsPage

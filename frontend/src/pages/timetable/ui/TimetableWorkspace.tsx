@@ -32,7 +32,7 @@ export function TimetableWorkspace({
   const view = useTimetableView(model)
 
   return (
-    <div className="app-main mx-auto max-w-[1600px] px-4 py-4">
+    <div className="timetable-workspace">
       {errors.length > 0 && <UploadWarning errors={errors} />}
       <TimetableSummary
         model={model}

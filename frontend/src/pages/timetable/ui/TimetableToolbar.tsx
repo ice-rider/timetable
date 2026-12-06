@@ -52,12 +52,14 @@ export function TimetableToolbar({
 
       {screen !== 'violations' && (
         <>
-          <OrientationToggle
-            value={viewPreferences.orientation}
-            onChange={(orientation) =>
-              setViewPreferences((current) => ({ ...current, orientation }))
-            }
-          />
+          {screen !== 'compare' && (
+            <OrientationToggle
+              value={viewPreferences.orientation}
+              onChange={(orientation) =>
+                setViewPreferences((current) => ({ ...current, orientation }))
+              }
+            />
+          )}
           <DensityToggle
             value={viewPreferences.density}
             onChange={(density) => setViewPreferences((current) => ({ ...current, density }))}

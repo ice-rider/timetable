@@ -46,7 +46,7 @@ type Options struct {
 	Resume *State
 	// StopWhenZero stops as soon as no hard conflicts and no weighted soft penalty remain.
 	StopWhenZero bool
-	// OnProgress receives the current best schedule periodically while Run is active.
+	// OnProgress receives the best schedule and steps attempted in the current Run.
 	OnProgress func(Snapshot)
 }
 
@@ -242,7 +242,7 @@ func (o *Optimizer) try(m move.Move) (delta, move.Move, bool) {
 func (o *Optimizer) Run(ctx context.Context) Stats {
 	start := time.Now()
 	st := Stats{Initial: *o.Best(), HardBefore: o.hardCount()}
-	reportProgress := func(elapsed time.Duration) {
+	reportProgress := func(steps int64, elapsed time.Duration) {
 		if o.opt.OnProgress == nil {
 			return
 		}
@@ -252,14 +252,14 @@ func (o *Optimizer) Run(ctx context.Context) Stats {
 		}
 		snapshot := *best
 		snapshot.Assignments = slices.Clone(best.Assignments)
-		snapshot.Elapsed = elapsed
+		snapshot.Step, snapshot.Elapsed = steps, elapsed
 		o.opt.OnProgress(snapshot)
 	}
 	if len(o.moves) == 0 {
 		o.saveBest(0, 0)
 		o.state = State{RNG: mustRNG(o.pcg), Current: o.s.Assignments(), Best: o.Best()}
 		st.Final, st.HardAfter = st.Initial, st.HardBefore
-		reportProgress(0)
+		reportProgress(0, 0)
 		return st
 	}
 	t0, tEnd := o.opt.T0, o.opt.TEnd
@@ -267,7 +267,7 @@ func (o *Optimizer) Run(ctx context.Context) Stats {
 	if r := o.opt.Resume; r != nil {
 		t0, tEnd, step, elapsed0 = r.T0, r.TEnd, r.Step, r.Elapsed
 	}
-	if t0 == 0 {
+	if t0 == 0 && ctx.Err() == nil {
 		t0 = o.calibrate()
 	}
 	if tEnd == 0 {
@@ -275,8 +275,8 @@ func (o *Optimizer) Run(ctx context.Context) Stats {
 	}
 	temp := t0
 	firstStep := step
-	for o.opt.MaxSteps == 0 || step < o.opt.MaxSteps {
-		if step&255 == 0 {
+	for ctx.Err() == nil && (o.opt.MaxSteps == 0 || step < o.opt.MaxSteps) {
+		if step == firstStep || step&255 == 0 {
 			elapsed := elapsed0 + time.Since(start)
 			frac := elapsed.Seconds() / o.opt.Budget.Seconds()
 			if o.opt.MaxSteps > 0 {
@@ -286,7 +286,10 @@ func (o *Optimizer) Run(ctx context.Context) Stats {
 				break
 			}
 			temp = t0 * math.Pow(tEnd/t0, frac)
-			reportProgress(elapsed)
+			reportProgress(step-firstStep, elapsed)
+			if ctx.Err() != nil {
+				break
+			}
 		}
 		step++
 		m, ok := o.propose()
@@ -335,7 +338,7 @@ func (o *Optimizer) Run(ctx context.Context) Stats {
 	st.Duration = time.Since(start)
 	st.Final = *best
 	st.HardAfter = o.hardCount()
-	reportProgress(elapsed0 + st.Duration)
+	reportProgress(st.Steps, elapsed0+st.Duration)
 	return st
 }
 

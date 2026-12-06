@@ -108,7 +108,7 @@ func TestColouringCountersRoundTrip(t *testing.T) {
 	g := NewGraph(p)
 	s := engine.NewSchedule(p)
 	c := newColouring(g, s, rand.New(rand.NewPCG(1, 1)))
-	c.dsatur()
+	c.dsatur(t.Context())
 	for l := range p.Lessons {
 		c.unplace(int32(l))
 	}

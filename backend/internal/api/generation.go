@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -174,7 +173,7 @@ type jobManager struct {
 
 func newJobManager(st *store.Store) *jobManager {
 	return &jobManager{
-		jobs: make(map[string]*generationJob), workers: make(chan struct{}, max(1, runtime.NumCPU()-1)),
+		jobs: make(map[string]*generationJob), workers: make(chan struct{}, 1),
 		service: generation.New(st), st: st,
 	}
 }
@@ -274,12 +273,15 @@ func (m *jobManager) run(ctx context.Context, actor store.Actor, in generateInpu
 		job.mu.Unlock()
 	}()
 	switch {
+	case errors.Is(err, context.Canceled):
+		job.status = "cancelled"
 	case err != nil:
 		job.status = "failed"
 		job.err = err.Error()
 	case result.Cancelled || ctx.Err() != nil:
 		result.Cancelled = true
 		job.status = "cancelled"
+		job.scheduleID = result.ScheduleID
 		job.result = &result
 		job.weightsSnapshot = result.WeightsSnapshot
 		job.weightProfileID = result.WeightProfileID
@@ -357,7 +359,7 @@ func (m *jobManager) persistJob(ctx context.Context, job *generationJob) {
 	if job.totalBudgetSeconds > 0 {
 		totalBudget = pgtype.Int4{Int32: int32(job.totalBudgetSeconds), Valid: true}
 	}
-	_, _ = m.st.Queries.UpsertScheduleJob(ctx, db.UpsertScheduleJobParams{
+	_, _ = m.st.UpsertScheduleJob(ctx, db.UpsertScheduleJobParams{
 		ID: job.id, Name: job.name, Status: status, Stage: job.progress.Stage,
 		Progress: int32(job.progress.Percent), Lessons: int32(job.progress.Lessons), Placed: int32(job.progress.Placed),
 		HardViolations: int32(job.progress.HardViolations), SoftPenalty: job.progress.SoftPenalty,
@@ -404,7 +406,7 @@ func jobFromDBRow(row db.ScheduleJob) *generationJob {
 			Placed: int(row.Placed), HardViolations: int(row.HardViolations), SoftPenalty: row.SoftPenalty,
 			Steps: row.Steps, Elapsed: row.Elapsed},
 		err:             textFromPgtype(row.Error),
-		scheduleID:      int64(pInt8(row.ScheduleID)),
+		scheduleID:      pInt8(row.ScheduleID),
 		weightProfileID: int64Ptr(row.WeightProfileID),
 		weightsSnapshot: mapFromJSON(row.WeightsSnapshot),
 		attempt:         int(row.Attempt), totalBudgetSeconds: pInt4ToInt(row.TotalBudgetSeconds),
@@ -565,24 +567,11 @@ func (m *jobManager) sourceJob(ctx context.Context, id string) (*generationJob, 
 	if job, ok := m.getJob(id); ok {
 		return job, nil
 	}
-	row, err := m.st.Queries.GetScheduleJob(ctx, id)
+	row, err := m.st.GetScheduleJob(ctx, id)
 	if err != nil {
 		return nil, orNotFound(err, "schedule job")
 	}
 	return jobFromDBRow(row), nil
-}
-
-// listJobs returns the persisted schedule_jobs history, newest first.
-func (m *jobManager) listJobs(ctx context.Context) ([]jobView, error) {
-	rows, err := m.st.Queries.ListScheduleJobs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]jobView, 0, len(rows))
-	for i := range rows {
-		out = append(out, scheduleJobFromDB(rows[i]))
-	}
-	return out, nil
 }
 
 // continueJob starts a new generation job that resumes the stage B checkpoint of the source job.
@@ -594,6 +583,7 @@ func (m *jobManager) continueJob(ctx context.Context, actor store.Actor, id stri
 	if src == nil {
 		return jobView{}, notFound("schedule job")
 	}
+	src.mu.RLock()
 	weights := weightsFromSnapshot(src.weightsSnapshot)
 	if in.Weights != nil {
 		weights = weightsFromSnapshot(in.Weights)
@@ -615,6 +605,11 @@ func (m *jobManager) continueJob(ctx context.Context, actor store.Actor, id stri
 		ContinueFromScheduleID: src.continueFromScheduleID,
 		Attempt:                src.attempt + 1,
 	}
+	if src.scheduleID > 0 {
+		scheduleID := src.scheduleID
+		next.ContinueFromScheduleID = &scheduleID
+	}
+	src.mu.RUnlock()
 	job, err := m.start(actor, next)
 	if err != nil {
 		return jobView{}, err

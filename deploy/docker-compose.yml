@@ -27,6 +27,8 @@ services:
     environment:
       HTTP_ADDR: ":8080"
       DATABASE_URL: postgres://${POSTGRES_USER:-timetable}:${POSTGRES_PASSWORD:-timetable}@postgres:5432/${POSTGRES_DB:-timetable}?sslmode=disable
+      # Multistart: independent solvers per job; empty => max(1, GOMAXPROCS-1). Pool of jobs = 1.
+      SOLVER_PARALLELISM: ${SOLVER_PARALLELISM:-}
       # APP_ENV=dev allows running without JWT_SECRET (insecure development secret).
       # For a real deployment set APP_ENV=production and a JWT_SECRET of at least 32 bytes.
       APP_ENV: ${APP_ENV:-dev}

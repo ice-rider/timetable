@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 // StageAOptions configures BuildFeasible.
 type StageAOptions struct {
 	Seed uint64
+	// Context stops the search and keeps placements already made. Nil uses context.Background.
+	Context context.Context
 	// RepairTime bounds the repair search; zero means 10 seconds.
 	RepairTime time.Duration
 	// Policy is the strictness of hard rules used for the final report.
@@ -49,14 +52,22 @@ func BuildFeasible(g *Graph, s *engine.Schedule, opt StageAOptions) StageAResult
 	}
 	res := StageAResult{Schedule: s}
 
-	leftovers := DSatur(g, s, opt.Seed)
-	res.DSaturUnplaced = len(leftovers)
-	if len(leftovers) > 0 {
-		leftovers = Repair(g, s, leftovers, RepairOptions{Seed: opt.Seed, Deadline: time.Now().Add(opt.RepairTime)})
+	ctx := opt.Context
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	AssignRooms(s)
+	leftovers := dsatur(ctx, g, s, opt.Seed)
+	res.DSaturUnplaced = len(leftovers)
+	if len(leftovers) > 0 && ctx.Err() == nil {
+		leftovers = Repair(g, s, leftovers, RepairOptions{Context: ctx, Seed: opt.Seed, Deadline: time.Now().Add(opt.RepairTime)})
+	}
+	assignRooms(ctx, s)
 
-	for _, l := range leftovers {
+	for i, l := range leftovers {
+		if ctx.Err() != nil {
+			res.Unplaced = append(res.Unplaced, leftovers[i:]...)
+			break
+		}
 		if forcePlace(g, s, l) {
 			res.Forced = append(res.Forced, l)
 		} else {

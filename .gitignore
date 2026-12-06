@@ -97,3 +97,9 @@ tmp/
 
 # Local artifacts
 docs/dump.xml
+
+# Local workload data and spreadsheets
+/docs/work_data/*
+!/docs/work_data/workload_to_dataset.py
+*.[xX][lL][sS]
+*.[xX][lL][sS][xXmMbB]

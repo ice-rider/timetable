@@ -8,6 +8,12 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"math/rand/v2"
+	"os"
+	"runtime"
+	"slices"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -38,6 +44,15 @@ type Options struct {
 	Resume *stageb.State
 	// StopWhenZero stops when hard violations and weighted soft penalty are both zero.
 	StopWhenZero bool
+	// Parallelism is the number of independent solvers (multistart) run in one job; N goroutines
+	// share one read-only Problem and Graph, each with its own Schedule and seed (Seed + index).
+	// Zero means SOLVER_PARALLELISM, else max(1, runtime.GOMAXPROCS(0)-1). One (N=1) reproduces
+	// the single-solver result on the same seed.
+	Parallelism int
+	// MaxSteps bounds the number of attempted moves per solver; zero means no limit. With a step
+	// limit (and no time pressure) a run is reproducible on the same seed; steps are summed over
+	// all solvers in the result.
+	MaxSteps int64
 }
 
 // Progress is a point-in-time view of the anytime search.
@@ -151,7 +166,7 @@ func (s *Service) Generate(
 	if opt.WeightProfileID != nil && *opt.WeightProfileID > 0 {
 		weightProfileID = opt.WeightProfileID
 		if opt.Weights == nil {
-			prof, err := s.st.Queries.GetWeightProfile(ctx, *opt.WeightProfileID)
+			prof, err := s.st.GetWeightProfile(ctx, *opt.WeightProfileID)
 			if err != nil {
 				// A missing profile falls back to defaults; the schedule stores no dangling reference.
 				slog.Warn("weight profile not found for generation, using defaults", "id", *opt.WeightProfileID, "error", err)
@@ -185,6 +200,17 @@ func (s *Service) Generate(
 }
 
 // Solve runs feasibility and optimization stages in memory, reporting the best-so-far result.
+//
+// Multistart: one job launches N independent solvers in goroutines (N = Options.Parallelism,
+// else SOLVER_PARALLELISM, else max(1, runtime.GOMAXPROCS(0)-1)). Each solver has its own
+// Schedule and seed (Seed + solver number); stages A and B run fully per solver. The shared
+// Problem and conflict Graph are read-only. N solvers share one time budget; at the end the
+// best result is chosen (fewest unplaced lessons, then fewest hard violations, then lowest
+// soft penalty, then lowest solver number) and exactly one schedule is returned. With
+// StopWhenZero the first solver reaching zero hard violations and zero soft penalty cancels
+// the rest. Cancellation or /stop stops every goroutine and keeps the best schedule so far;
+// Result.Cancelled reflects cancellation of the caller's context, not internal early stop.
+// Steps are summed across all solvers. With N=1 the result equals the single-solver output.
 func Solve(ctx context.Context, p *engine.Problem, opt Options, report func(Progress)) (*Solved, error) {
 	if len(p.Lessons) == 0 {
 		return nil, ErrEmptyCurriculum
@@ -197,7 +223,6 @@ func Solve(ctx context.Context, p *engine.Problem, opt Options, report func(Prog
 	}
 
 	started := time.Now()
-	sch := engine.NewSchedule(p)
 	weights := soft.DefaultWeights()
 	if opt.Weights != nil {
 		weights = *opt.Weights
@@ -205,56 +230,267 @@ func Solve(ctx context.Context, p *engine.Problem, opt Options, report func(Prog
 	if report != nil {
 		report(Progress{Stage: "feasibility", Percent: 5, Lessons: len(p.Lessons)})
 	}
-	var stageViolations []hard.Violation
-	if opt.Resume == nil {
-		stageA := solver.BuildFeasible(solver.NewGraph(p), sch, solver.StageAOptions{
-			Seed: opt.Seed, RepairTime: min(opt.Budget/3, 10*time.Second),
-		})
-		stageViolations = stageA.Violations
+
+	parallelism := resolveParallelism(opt.Parallelism)
+	graph := solver.NewGraph(p) // shared read-only across solvers
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	agg := &progressAggregator{
+		p: p, weights: weights, started: started, budget: opt.Budget,
+		report: report, last: make([]*stageb.Snapshot, parallelism),
+		steps: make([]int64, parallelism),
 	}
 
-	var steps int64
-	var stageBState *stageb.State
-	optimizationBudget := opt.Budget - time.Since(started)
-	if ctx.Err() == nil && optimizationBudget > 0 && len(p.Lessons) > 0 {
-		optimizer := stageb.New(solver.NewGraph(p), sch, stageb.Options{
-			Weights: &weights, Budget: optimizationBudget, Seed: opt.Seed,
-			Resume: opt.Resume, StopWhenZero: opt.StopWhenZero,
-			OnProgress: func(snapshot stageb.Snapshot) {
-				if report != nil {
-					report(progressForAssignments(
-						p, snapshot.Assignments, "optimization",
-						min(99, 25+int(75*snapshot.Elapsed.Seconds()/optimizationBudget.Seconds())),
-						snapshot.HardViolations, snapshot.Soft.Total(weights),
-						snapshot.Step, time.Since(started),
-					))
-				}
-			},
-		})
-		stats := optimizer.Run(ctx)
-		steps = stats.Steps
-		stageBState = &stageb.State{}
-		*stageBState = optimizer.State()
+	onSnapshot := func(i int, snap stageb.Snapshot) {
+		if opt.StopWhenZero && snapshotZero(snap, weights, len(p.Lessons)) {
+			cancel()
+		}
+		agg.update(i, snap)
 	}
-	if report != nil {
-		initialPenalty := soft.New(p).Full(sch).Total(weights)
-		report(progressFor(
-			sch, stageViolations, p, "optimization", 25, 0, initialPenalty, time.Since(started),
-		))
+
+	outcomes := make([]solverOutcome, parallelism)
+	preCancelled := ctx.Err() != nil
+	var wg sync.WaitGroup
+	for i := range parallelism {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			stageACtx := runCtx
+			// Preserve the feasible fallback for callers that enter Solve already cancelled.
+			if preCancelled && i == 0 {
+				stageACtx = context.WithoutCancel(runCtx)
+			}
+			outcomes[i] = runSolver(runCtx, stageACtx, p, graph, opt, weights, opt.Seed+uint64(i), i, started, resumeFor(opt.Resume, opt.Seed, i), onSnapshot)
+		}(i)
 	}
+	wg.Wait()
+
+	best := outcomes[0]
+	for _, o := range outcomes[1:] {
+		if better(o, best) {
+			best = o
+		}
+	}
+	sch := best.sch
+	if sch == nil {
+		sch = engine.NewSchedule(p)
+	}
+
+	var totalSteps int64
+	for _, o := range outcomes {
+		totalSteps += o.steps
+	}
+
 	violations := hard.Check(sch, nil)
 	hardViolations, _ := hard.Split(violations)
 	breakdown := soft.New(p).Full(sch)
 	result := Result{
 		Name: opt.Name, Lessons: len(p.Lessons), Placed: placedCount(sch.Assignments()),
 		HardViolations: len(hardViolations), SoftPenalty: breakdown.Total(weights),
-		Steps: steps, Duration: time.Since(started).Round(time.Millisecond).String(),
+		Steps: totalSteps, Duration: time.Since(started).Round(time.Millisecond).String(),
 		Cancelled: ctx.Err() != nil, Violations: convertViolations(p, violations),
 		Soft:            SoftCriterias(p, sch, weights),
 		WeightsSnapshot: weightsSnapshot(weights),
-		StageBState:     stageBState,
+		StageBState:     best.stageBState,
 	}
 	return &Solved{Problem: p, Schedule: sch, Result: result}, nil
+}
+
+// solverOutcome is one independent solver's finished result.
+type solverOutcome struct {
+	solver      int
+	sch         *engine.Schedule
+	stageBState *stageb.State
+	steps       int64
+	hardViol    int
+	softPenalty float64
+	unplaced    int
+}
+
+// runSolver runs one full multistart branch: stage A (skipped when resuming) + stage B.
+// seed is already the per-solver seed (base + solver number). It never mutates p, graph or resume.
+func runSolver(
+	ctx, stageACtx context.Context, p *engine.Problem, graph *solver.Graph, opt Options,
+	weights soft.Weights, seed uint64, solverNo int, started time.Time,
+	resume *stageb.State, onSnapshot func(int, stageb.Snapshot),
+) solverOutcome {
+	sch := engine.NewSchedule(p)
+	if resume == nil {
+		solver.BuildFeasible(graph, sch, solver.StageAOptions{
+			Context: stageACtx, Seed: seed, RepairTime: min(opt.Budget/3, 10*time.Second),
+		})
+	}
+	out := solverOutcome{solver: solverNo, sch: sch}
+	optimizationBudget := opt.Budget - time.Since(started)
+	if resume != nil || ctx.Err() == nil && optimizationBudget > 0 {
+		// Hydrate a resumed schedule even if stopped before optimization starts.
+		optCtx, cancel := context.WithDeadline(ctx, started.Add(opt.Budget))
+		defer cancel()
+		optimizer := stageb.New(graph, sch, stageb.Options{
+			Weights: &weights, Budget: max(optimizationBudget, time.Nanosecond), Seed: seed, MaxSteps: opt.MaxSteps,
+			Resume: resume, StopWhenZero: opt.StopWhenZero,
+			OnProgress: func(snapshot stageb.Snapshot) {
+				if onSnapshot != nil {
+					onSnapshot(solverNo, snapshot)
+				}
+			},
+		})
+		stats := optimizer.Run(optCtx)
+		out.steps = stats.Steps
+		state := optimizer.State()
+		out.stageBState = &state
+	}
+	// score the final schedule with the same hard check used everywhere else
+	violations := hard.Check(sch, nil)
+	hardOnes, _ := hard.Split(violations)
+	out.hardViol = len(hardOnes)
+	out.softPenalty = soft.New(p).Full(sch).Total(weights)
+	out.unplaced = len(p.Lessons) - placedCount(sch.Assignments())
+	return out
+}
+
+// better reports whether a ranks ahead of b: fewer unplaced lessons, then fewer hard
+// violations, then lower soft penalty, then lower solver number.
+func better(a, b solverOutcome) bool { return less(score(a), score(b)) }
+
+type rank struct {
+	unplaced int
+	hard     int
+	soft     float64
+	solver   int
+}
+
+func score(o solverOutcome) rank {
+	return rank{unplaced: o.unplaced, hard: o.hardViol, soft: o.softPenalty, solver: o.solver}
+}
+
+func less(a, b rank) bool {
+	if a.unplaced != b.unplaced {
+		return a.unplaced < b.unplaced
+	}
+	if a.hard != b.hard {
+		return a.hard < b.hard
+	}
+	if a.soft != b.soft {
+		return a.soft < b.soft
+	}
+	return a.solver < b.solver
+}
+
+// snapshotZero reports a stage-B snapshot with no hard violations, no soft penalty and every
+// lesson placed (zero violations AND zero penalty) — the StopWhenZero target.
+func snapshotZero(s stageb.Snapshot, w soft.Weights, lessons int) bool {
+	return s.HardViolations == 0 && s.Soft.Total(w) == 0 && placedCount(s.Assignments) == lessons
+}
+
+// resumeFor returns solver i's own deep copy of the checkpoint. Solver 0 keeps the saved RNG
+// state for exact continuation; solver i>0 re-seeds its generator so solvers diverge while
+// sharing the best assignments and step index. Each job gets a fresh time budget and scores
+// the checkpoint with its effective weights. Old checkpoints without RNG use a fresh seed.
+func resumeFor(base *stageb.State, seed uint64, i int) *stageb.State {
+	if base == nil {
+		return nil
+	}
+	c := *base
+	c.Elapsed = 0
+	if c.Best != nil {
+		c.Current = c.Best.Assignments
+		c.Best = nil
+	}
+	c.Current = slices.Clone(c.Current)
+	c.RNG = slices.Clone(c.RNG)
+	if i == 0 {
+		return &c
+	}
+	si := seed + uint64(i)
+	pcg := rand.NewPCG(si, si^0x9E3779B97F4A7C15)
+	if rng, err := pcg.MarshalBinary(); err == nil {
+		c.RNG = rng
+	} else {
+		c.RNG = nil
+	}
+	return &c
+}
+
+// resolveParallelism picks N: explicit option, else SOLVER_PARALLELISM, else
+// max(1, runtime.GOMAXPROCS(0)-1). Invalid values fall back; N is at least 1.
+func resolveParallelism(opt int) int {
+	if opt > 0 {
+		return opt
+	}
+	if v := os.Getenv("SOLVER_PARALLELISM"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return max(1, n)
+		}
+	}
+	return DefaultParallelism()
+}
+
+// DefaultParallelism is the multistart width when nothing is configured.
+func DefaultParallelism() int { return max(1, runtime.GOMAXPROCS(0)-1) }
+
+// progressAggregator merges per-solver stage-B progress: best-so-far across all solvers and
+// steps summed over all solvers. Safe for concurrent use.
+type progressAggregator struct {
+	mu         sync.Mutex
+	p          *engine.Problem
+	weights    soft.Weights
+	started    time.Time
+	budget     time.Duration
+	report     func(Progress)
+	reportedAt time.Time
+	last       []*stageb.Snapshot
+	steps      []int64
+}
+
+func (a *progressAggregator) update(i int, snap stageb.Snapshot) {
+	if a.report == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// Stage B supplies its own immutable copy of the best assignments.
+	a.last[i] = &snap
+	a.steps[i] = snap.Step
+	now := time.Now()
+	if now.Sub(a.reportedAt) < 250*time.Millisecond {
+		return
+	}
+	a.reportedAt = now
+	// recompute global best-so-far across solvers (same order as final selection)
+	var best *stageb.Snapshot
+	bestIdx := -1
+	for i, c := range a.last {
+		if c == nil {
+			continue
+		}
+		if best == nil || less(snapRank(i, *c, a.weights, len(a.p.Lessons)), snapRank(bestIdx, *best, a.weights, len(a.p.Lessons))) {
+			best = c
+			bestIdx = i
+		}
+	}
+	var total int64
+	for _, st := range a.steps {
+		total += st
+	}
+	if best == nil {
+		return
+	}
+	percent := 99
+	if a.budget > 0 {
+		percent = min(99, 25+int(75*time.Since(a.started).Seconds()/a.budget.Seconds()))
+	}
+	// report under the lock so concurrent solvers cannot race the caller's callback
+	a.report(progressForAssignments(
+		a.p, best.Assignments, "optimization", percent,
+		best.HardViolations, best.Soft.Total(a.weights), total, time.Since(a.started),
+	))
+}
+
+func snapRank(solver int, s stageb.Snapshot, w soft.Weights, lessons int) rank {
+	return rank{unplaced: lessons - placedCount(s.Assignments), hard: s.HardViolations, soft: s.Soft.Total(w), solver: solver}
 }
 
 // SoftCriterias lists every soft criterion with its raw value, the effective weight and the
@@ -383,24 +619,6 @@ func weightsSnapshot(w soft.Weights) map[string]float64 {
 		out[c.Key()] = w[c]
 	}
 	return out
-}
-
-func progressFor(
-	sch *engine.Schedule,
-	violations []hard.Violation,
-	p *engine.Problem,
-	stage string,
-	percent int,
-	steps int64,
-	softPenalty float64,
-	elapsed time.Duration,
-) Progress {
-	hardOnes, _ := hard.Split(violations)
-	return Progress{
-		Stage: stage, Percent: percent, Lessons: len(p.Lessons), Placed: placedCount(sch.Assignments()),
-		HardViolations: len(hardOnes), SoftPenalty: softPenalty, Steps: steps, Elapsed: elapsed.Round(time.Millisecond).String(),
-		Preview: previewFor(p, sch.Assignments(), len(hardOnes), softPenalty),
-	}
 }
 
 func progressForAssignments(

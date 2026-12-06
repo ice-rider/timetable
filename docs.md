@@ -136,7 +136,7 @@ in-memory `engine.Problem`; all constraint logic stays pure and unit-testable.
 
 ### 3.3 Runtime composition (`backend/cmd/server/main.go`)
 
-- Reads env: `DATABASE_URL` (optional — without DB, data endpoints answer 503), `HTTP_ADDR` (default `:8080`),
+- Reads env: `DATABASE_URL` (optional — without DB, data endpoints answer 503), `HTTP_ADDR` (default `:8080`), `SOLVER_PARALLELISM` (multistart width per job; default `max(1, GOMAXPROCS-1)`),
   auth config (`APP_ENV`, `JWT_SECRET`, `COOKIE_SECURE`, `TRUST_PROXY`, `ADMIN_LOGIN`, `ADMIN_PASSWORD`).
 - `store.Open` + `store.Migrate` (goose) if DB is set.
 - `auth.NewService(...).Bootstrap(...)` creates the first admin from env credentials.
@@ -147,9 +147,17 @@ in-memory `engine.Problem`; all constraint logic stays pure and unit-testable.
 
 The design (and `code-layout.md`) says the API binary contains "API + solver workers". In the current
 code the solver runs as in-process components driven by the **job manager** in `backend/internal/api/generation.go`
-(`jobManager`: jobs map, worker pool, start/stop/continue/get/list). Solver stage components
-(`stageb.Optimizer`, `solver.BuildFeasible`) are plain Go types that run in goroutines inside the API
-process (design mentions goroutines per worker, `atomic.Pointer` for the best snapshot).
+(`jobManager`: jobs map, worker pool = **1**, start/stop/continue/get/list — one generation job
+runs at a time, the rest queue). Solver stage components
+(`stageb.Optimizer`, `solver.BuildFeasible`) are plain Go types run in goroutines inside the API
+process. **Multistart:** `generation.Solve` launches `SOLVER_PARALLELISM` (default
+`max(1, runtime.GOMAXPROCS(0)-1)`) independent solvers per job in goroutines; each runs stage A+B
+on its own `engine.Schedule` with seed `base + index`, sharing the read-only `engine.Problem` and
+`solver.Graph`; best is chosen by fewer unplaced → fewer hard → lower soft → lower solver number;
+`stop_when_zero` cancels the rest; cancellation/`/stop` stops all and saves best-so-far; progress
+reports the best schedule across solvers and sums steps attempted in the current job; exactly one schedule is saved per job;
+`/continue` starts N solvers from the best checkpoint with a fresh time budget and rescored weights. Job pool = 1 so jobs don't share cores.
+`stageb.Optimizer.Best` uses `atomic.Pointer` for the best snapshot.
 
 ---
 

@@ -62,7 +62,7 @@ func (s *server) postReview(w http.ResponseWriter, r *http.Request) {
 	if pid := r.FormValue("weight_profile_id"); pid != "" && s.store != nil {
 		id, err := strconv.ParseInt(pid, 10, 64)
 		if err == nil && id > 0 {
-			prof, err := s.store.Queries.GetWeightProfile(r.Context(), id)
+			prof, err := s.store.GetWeightProfile(r.Context(), id)
 			if err != nil {
 				s.logger.Warn("weight profile not found, using defaults", "id", id, "error", err)
 			} else if len(prof.Weights) > 0 {

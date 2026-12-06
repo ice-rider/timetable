@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"context"
 	"math/rand/v2"
 	"slices"
 	"time"
@@ -12,6 +13,8 @@ import (
 // RepairOptions bounds the repair search.
 type RepairOptions struct {
 	Seed uint64
+	// Context cancels repair. Nil uses context.Background.
+	Context context.Context
 	// Deadline stops the search; zero means no time limit.
 	Deadline time.Time
 	// MaxSteps bounds the number of placements; zero means 200 × the number of lessons.
@@ -59,12 +62,16 @@ func (c *colouring) repair(queue []int32, opt RepairOptions) []int32 {
 	if opt.TabuTenure == 0 {
 		opt.TabuTenure = 10
 	}
+	ctx := opt.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	c.indexRooms()
 	queue = slices.Clone(queue)
 	evictions := make([]int, n)
 	tabu := map[tabuKey]int{}
 
-	for step := 0; len(queue) > 0 && step < opt.MaxSteps; step++ {
+	for step := 0; len(queue) > 0 && step < opt.MaxSteps && ctx.Err() == nil; step++ {
 		if !opt.Deadline.IsZero() && step%32 == 0 && time.Now().After(opt.Deadline) {
 			break
 		}

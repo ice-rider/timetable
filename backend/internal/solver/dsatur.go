@@ -2,6 +2,7 @@ package solver
 
 import (
 	"container/heap"
+	"context"
 	"math/rand/v2"
 	"slices"
 
@@ -244,12 +245,16 @@ func (c *colouring) choose(l int32) bool {
 //
 // It returns the lessons that could not be placed. The result is deterministic for a seed.
 func DSatur(g *Graph, s *engine.Schedule, seed uint64) []int32 {
-	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
-	c := newColouring(g, s, r)
-	return c.dsatur()
+	return dsatur(context.Background(), g, s, seed)
 }
 
-func (c *colouring) dsatur() []int32 {
+func dsatur(ctx context.Context, g *Graph, s *engine.Schedule, seed uint64) []int32 {
+	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	c := newColouring(g, s, r)
+	return c.dsatur(ctx)
+}
+
+func (c *colouring) dsatur(ctx context.Context) []int32 {
 	n := len(c.g.P.Lessons)
 	tie := c.r.Perm(n)
 	h := &satHeap{}
@@ -262,7 +267,7 @@ func (c *colouring) dsatur() []int32 {
 
 	var unplaced []int32
 	done := make([]bool, n)
-	for h.Len() > 0 {
+	for h.Len() > 0 && ctx.Err() == nil {
 		it := heap.Pop(h).(satItem)
 		l := it.lesson
 		if done[l] || it.free != len(c.g.Domain[l])-c.sat[l] {
@@ -281,6 +286,14 @@ func (c *colouring) dsatur() []int32 {
 		for _, v := range c.g.Siblings[l] {
 			if !done[v] && !c.s.Assignment(v).Placed {
 				heap.Push(h, c.entry(v, tie))
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		unplaced = unplaced[:0]
+		for l := range n {
+			if !c.s.Assignment(int32(l)).Placed {
+				unplaced = append(unplaced, int32(l))
 			}
 		}
 	}

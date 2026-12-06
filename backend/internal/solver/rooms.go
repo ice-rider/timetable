@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"context"
 	"math"
 	"slices"
 
@@ -19,6 +20,10 @@ import (
 //
 // It returns the placed lessons that are still without a room.
 func AssignRooms(s *engine.Schedule) []int32 {
+	return assignRooms(context.Background(), s)
+}
+
+func assignRooms(ctx context.Context, s *engine.Schedule) []int32 {
 	p := s.P
 	byTime := make([][]int32, p.Grid.TimeCount())
 	for l := range p.Lessons {
@@ -29,6 +34,9 @@ func AssignRooms(s *engine.Schedule) []int32 {
 	}
 	var roomless []int32
 	for _, lessons := range byTime {
+		if ctx.Err() != nil {
+			break
+		}
 		if len(lessons) > 0 {
 			roomless = append(roomless, assignTime(s, lessons)...)
 		}

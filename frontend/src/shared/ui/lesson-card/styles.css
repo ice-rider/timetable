@@ -80,6 +80,23 @@
   display: none;
 }
 
+.slot-lesson-markers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 6px;
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+.slot-lesson-subgroup {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #e0eaf7;
+  color: #234571;
+  font-weight: 700;
+}
+
 .slot-lesson-week {
   color: #475d78;
   font-weight: 600;
@@ -113,4 +130,56 @@
 
 .slot-lesson-dense .slot-lesson-subject {
   font-size: 12px;
+}
+
+.subgroup-view {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  margin-block: 4px 8px;
+  max-width: 100%;
+  border: 1px solid #dbe3eb;
+  border-radius: 8px;
+  background: #f1f5f9;
+}
+
+.subgroup-view button {
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 5px 9px;
+  color: #405168;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.subgroup-view button[aria-pressed='true'] {
+  color: #19395f;
+  border-color: #c6d4e4;
+  background: white;
+}
+
+.slot-lesson[data-subgroup='first'] {
+  --subgroup-ink: #61338d;
+  --subgroup-surface: #e9dcfa;
+}
+
+.slot-lesson[data-subgroup='second'] {
+  --subgroup-ink: #8b3060;
+  --subgroup-surface: #f8deed;
+}
+
+.slot-lesson[data-subgroup='mixed'] {
+  --subgroup-ink: #39435a;
+  --subgroup-surface: #e9edf3;
+}
+
+.slot-lesson[data-subgroup] {
+  background: var(--subgroup-surface);
+}
+
+.slot-lesson[data-subgroup] .slot-lesson-subgroup {
+  color: white;
+  background: var(--subgroup-ink);
 }

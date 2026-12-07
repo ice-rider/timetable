@@ -1,6 +1,8 @@
-import { useMemo } from 'react'
-import type { Schedule } from '@/entities/schedule'
+import { useMemo, useState } from 'react'
+import { lessonAudience, type Schedule } from '@/entities/schedule'
 import type { useScheduleFilters } from '../model/useScheduleFilters.ts'
+import { SubgroupView } from '@/shared/ui/subgroup-view'
+import { matchesSubgroupMode, type SubgroupMode } from '@/shared/ui/subgroup-view/model.ts'
 import { LessonCard } from './LessonCard.tsx'
 
 const DAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']
@@ -26,23 +28,52 @@ type Props = {
 
 export function Timetable({
   schedule,
-  filters: { kind, name, options, week, changeKind, setName, setWeek },
+  filters: { kind, name, week, changeKind, setName, setWeek },
 }: Props) {
   const days = DAYS.slice(0, schedule.days)
+  const options = useMemo(() => {
+    if (kind === 'group') {
+      return [
+        ...new Set(
+          schedule.lessons.flatMap((lesson) => lessonAudience(lesson).map(({ group }) => group)),
+        ),
+      ].sort()
+    }
+    if (kind === 'teacher') {
+      return [...new Set(schedule.lessons.map((lesson) => lesson.teacher))].sort()
+    }
+    return [
+      ...new Set(schedule.lessons.flatMap((lesson) => (lesson.room ? [lesson.room] : []))),
+    ].sort()
+  }, [kind, schedule.lessons])
+  const selected = options.includes(name) ? name : ''
+  const group = kind === 'group' ? selected : ''
+  const [subgroups, setSubgroups] = useState<{ group: string; mode: SubgroupMode }>()
+  const hasSubgroups = useMemo(
+    () =>
+      Boolean(group) &&
+      schedule.lessons.some((lesson) =>
+        lessonAudience(lesson).some(
+          (member) => member.group === group && (member.part === 1 || member.part === 2),
+        ),
+      ),
+    [group, schedule.lessons],
+  )
+  const subgroupMode = hasSubgroups && subgroups?.group === group ? subgroups.mode : 'standard'
   const lessonsBySlot = useMemo(() => {
     const slots = new Map<string, Schedule['lessons']>()
     for (const lesson of schedule.lessons) {
       if (!lesson.placed || (lesson.parity !== 'every' && lesson.parity !== week)) continue
-      if (name && kind === 'group' && !lesson.audience.includes(name)) continue
-      if (name && kind === 'teacher' && lesson.teacher !== name) continue
-      if (name && kind === 'room' && lesson.room !== name) continue
+      if (group && !matchesSubgroupMode(lessonAudience(lesson), group, subgroupMode)) continue
+      if (selected && kind === 'teacher' && lesson.teacher !== selected) continue
+      if (selected && kind === 'room' && lesson.room !== selected) continue
       const slot = String(lesson.day) + ':' + String(lesson.period)
       const current = slots.get(slot)
       if (current) current.push(lesson)
       else slots.set(slot, [lesson])
     }
     return slots
-  }, [kind, name, schedule.lessons, week])
+  }, [group, kind, selected, schedule.lessons, subgroupMode, week])
   const periods = Array.from({ length: schedule.periods_per_day }, (_, index) => index + 1)
   const periodTimes = new Map((schedule.periods ?? []).map((period) => [period.number, period]))
 
@@ -61,7 +92,7 @@ export function Timetable({
           </select>
           <select
             aria-label="Фильтр расписания"
-            value={name}
+            value={selected}
             onChange={(event) => setName(event.target.value)}
           >
             <option value="">Все</option>
@@ -89,6 +120,9 @@ export function Timetable({
           <span>Штраф {Math.round(schedule.soft_penalty)}</span>
         </div>
       </div>
+      {hasSubgroups && (
+        <SubgroupView mode={subgroupMode} onChange={(mode) => setSubgroups({ group, mode })} />
+      )}
       <div className="timetable-scroll">
         <table className="timetable-grid" style={{ minWidth: 94 + days.length * 132 }}>
           <colgroup>
@@ -117,7 +151,12 @@ export function Timetable({
                   {days.map((day) => (
                     <td key={day}>
                       {lessonsBySlot.get(day + ':' + period)?.map((lesson) => (
-                        <LessonCard key={lesson.id} lesson={lesson} />
+                        <LessonCard
+                          key={lesson.id}
+                          lesson={lesson}
+                          group={group}
+                          emphasizeSubgroups={subgroupMode === 'emphasis'}
+                        />
                       ))}
                     </td>
                   ))}

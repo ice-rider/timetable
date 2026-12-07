@@ -1,4 +1,5 @@
 import type { Day, Lesson, Period, Violation } from '@/entities/review-report'
+import { matchesSubgroupMode, type SubgroupMode } from '@/shared/ui/subgroup-view/model.ts'
 import type { MergedModel } from './types.ts'
 import {
   halvesFor,
@@ -13,6 +14,8 @@ export type { ParityTab } from './parity'
 export { matchesParity } from './parity'
 
 export interface EntityWeek {
+  group?: string
+  emphasizeSubgroups?: boolean
   days: Day[]
   periods: Period[]
   grid: Map<string, Lesson[]>
@@ -124,12 +127,26 @@ export function teacherWeek(model: MergedModel, teacher: string, tab: ParityTab)
   return buildWeek(lessons, model, daysWithLessons(model))
 }
 
-export function groupWeek(model: MergedModel, group: string, tab: ParityTab): EntityWeek {
+export function groupWeek(
+  model: MergedModel,
+  group: string,
+  tab: ParityTab,
+  mode: SubgroupMode = 'standard',
+): EntityWeek {
   const lessons = model.lessons.filter(
     (lesson) =>
-      lesson.audience.some((audience) => audience.group === group) && matchesParity(lesson, tab),
+      matchesParity(lesson, tab) &&
+      matchesSubgroupMode(
+        lesson.audience.map(({ group, subgroup }) => ({ group, part: subgroup })),
+        group,
+        mode,
+      ),
   )
-  return buildWeek(lessons, model, daysWithLessons(model))
+  return {
+    ...buildWeek(lessons, model, daysWithLessons(model)),
+    group,
+    emphasizeSubgroups: mode === 'emphasis',
+  }
 }
 
 export function roomWeek(model: MergedModel, room: string, tab: ParityTab): EntityWeek {

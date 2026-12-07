@@ -83,6 +83,26 @@ describe('scheduleExcelExport', () => {
     expect(sheet!.pageSetup.orientation).toBe('landscape')
   })
 
+  it('keeps whole-group and parallel subgroup lessons on the same sheet', () => {
+    const lab = schedule.lessons[2]!
+    const workbook = createStudentScheduleWorkbook({
+      ...schedule,
+      lessons: [
+        schedule.lessons[0]!,
+        {
+          ...lab,
+          audience: ['ГР-1 · п/г 1'],
+          audience_members: [{ group: 'ГР-1', division: 'lab', part: 1 }],
+        },
+        { ...lab, id: 15, discipline: 'Химия', audience: ['ГР-1 · п/г 2'] },
+      ],
+    })
+
+    expect(workbook.worksheets.map(({ name }) => name)).toEqual(['ГР-1'])
+    expect(workbook.worksheets[0]!.getCell('F4').value).toBe('1 н. Алгебра')
+    expect(workbook.worksheets[0]!.getCell('F6').value).toBe('Физика (п/г 1)\nХимия (п/г 2)')
+  })
+
   it('produces an XLSX workbook that can be reopened', async () => {
     const data = await serializeScheduleExcel(schedule)
     const reopened = new ExcelJS.Workbook()

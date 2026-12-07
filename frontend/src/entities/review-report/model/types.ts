@@ -9,6 +9,7 @@ export interface SourceRef {
 export interface AudienceMember {
   group: string
   subgroup: number | null
+  division?: string
 }
 export interface Period {
   n: number

@@ -19,7 +19,7 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
   const { job, busy } = generation
   const currentJob = job.data
   const saved = useSavedSchedule(currentJob, selectedScheduleID)
-  const filters = useScheduleFilters(saved.schedule.data)
+  const filters = useScheduleFilters()
   const { dataset, demoStatus, loadDemo, onImported } = useWorkspaceDataset((message) => {
     generation.resetJob()
     setSelectedScheduleID(null)

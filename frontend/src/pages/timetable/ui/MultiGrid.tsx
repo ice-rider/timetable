@@ -62,6 +62,7 @@ function HalfSection({
         highlightCommonFree={highlightCommonFree}
         dense={dense}
         layout={layout}
+        showWeek
       />
     </section>
   )

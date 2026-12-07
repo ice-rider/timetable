@@ -80,16 +80,24 @@ type Preview struct {
 
 // PreviewLesson is one lesson and its current solver assignment.
 type PreviewLesson struct {
-	ID         int64    `json:"id"`
-	Placed     bool     `json:"placed"`
-	Day        string   `json:"day,omitempty"`
-	Period     int      `json:"period,omitempty"`
-	Parity     string   `json:"parity,omitempty"`
-	Discipline string   `json:"discipline"`
-	Kind       string   `json:"kind"`
-	Teacher    string   `json:"teacher"`
-	Audience   []string `json:"audience"`
-	Room       string   `json:"room,omitempty"`
+	ID              int64            `json:"id"`
+	Placed          bool             `json:"placed"`
+	Day             string           `json:"day,omitempty"`
+	Period          int              `json:"period,omitempty"`
+	Parity          string           `json:"parity,omitempty"`
+	Discipline      string           `json:"discipline"`
+	Kind            string           `json:"kind"`
+	Teacher         string           `json:"teacher"`
+	Audience        []string         `json:"audience"`
+	AudienceMembers []AudienceMember `json:"audience_members,omitempty"`
+	Room            string           `json:"room,omitempty"`
+}
+
+// AudienceMember identifies a whole group or one part of a subgroup division.
+type AudienceMember struct {
+	Group    string `json:"group"`
+	Division string `json:"division,omitempty"`
+	Part     uint8  `json:"part,omitempty"`
 }
 
 // Violation is a solver constraint issue.
@@ -646,31 +654,40 @@ func previewFor(p *engine.Problem, assignments []engine.Assignment, hardViolatio
 		Placed:  placedCount(assignments), HardViolations: hardViolations, SoftPenalty: softPenalty,
 	}
 	for i, lesson := range p.Lessons {
-		assignment := assignments[i]
-		item := PreviewLesson{
-			ID: int64(lesson.ID), Discipline: p.Disciplines[lesson.Discipline].Name,
-			Kind: lesson.Kind, Teacher: p.Teachers[lesson.Teacher].Name,
-			Audience: make([]string, 0, len(lesson.Units)), Placed: assignment.Placed,
-		}
-		for _, unitIndex := range lesson.Units {
-			unit := p.Units[unitIndex]
-			label := p.Groups[unit.Group].Name
-			if unit.Division != engine.None {
-				label += " · п/г " + fmt.Sprint(unit.Part)
-			}
-			item.Audience = append(item.Audience, label)
-		}
-		if assignment.Placed {
-			item.Day = assignment.Slot.Day.String()
-			item.Period = int(assignment.Slot.Period)
-			item.Parity = assignment.Slot.Parity.String()
-			if assignment.Room != engine.None {
-				item.Room = p.Rooms[assignment.Room].Name
-			}
-		}
-		preview.Lessons = append(preview.Lessons, item)
+		preview.Lessons = append(preview.Lessons, DescribeLesson(p, lesson, assignments[i]))
 	}
 	return preview
+}
+
+// DescribeLesson builds the lesson representation shared by saved and live schedules.
+func DescribeLesson(p *engine.Problem, lesson engine.Lesson, assignment engine.Assignment) PreviewLesson {
+	item := PreviewLesson{
+		ID: int64(lesson.ID), Discipline: p.Disciplines[lesson.Discipline].Name,
+		Kind: lesson.Kind, Teacher: p.Teachers[lesson.Teacher].Name, Placed: assignment.Placed,
+		Audience:        make([]string, 0, len(lesson.Units)),
+		AudienceMembers: make([]AudienceMember, 0, len(lesson.Units)),
+	}
+	for _, unitIndex := range lesson.Units {
+		unit := p.Units[unitIndex]
+		member := AudienceMember{Group: p.Groups[unit.Group].Name}
+		label := member.Group
+		if unit.Division != engine.None {
+			member.Division = p.DivisionName(unit.Division)
+			member.Part = unit.Part
+			label += " · п/г " + strconv.Itoa(int(unit.Part))
+		}
+		item.Audience = append(item.Audience, label)
+		item.AudienceMembers = append(item.AudienceMembers, member)
+	}
+	if assignment.Placed {
+		item.Day = assignment.Slot.Day.String()
+		item.Period = int(assignment.Slot.Period)
+		item.Parity = assignment.Slot.Parity.String()
+		if assignment.Room != engine.None {
+			item.Room = p.Rooms[assignment.Room].Name
+		}
+	}
+	return item
 }
 
 func placedCount(assignments []engine.Assignment) int {

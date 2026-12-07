@@ -18,6 +18,7 @@ export interface GridProps {
   layout: ScheduleOrientation
   half?: HalfWeek
   showGaps: boolean
+  showWeek?: boolean
 }
 
 function shouldHighlight(
@@ -55,6 +56,7 @@ export function GridTable({
   layout,
   half,
   showGaps,
+  showWeek,
 }: GridProps) {
   const [selectedDay, setSelectedDay] = useState<Day | undefined>(week.days[0])
   const activeDay = selectedDay && week.days.includes(selectedDay) ? selectedDay : week.days[0]
@@ -88,6 +90,9 @@ export function GridTable({
             lesson={lesson}
             violated={violated.has(lesson.id)}
             variant={variant}
+            group={week.group}
+            emphasizeSubgroups={week.emphasizeSubgroups}
+            showWeek={showWeek}
             dense={dense}
             highlighted={highlightedIds?.has(lesson.id)}
           />

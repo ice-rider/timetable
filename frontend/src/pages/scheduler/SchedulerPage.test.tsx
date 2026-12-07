@@ -77,11 +77,36 @@ function workspaceResponse(path: string): Response {
           discipline: 'История',
           kind: 'seminar',
           teacher: 'И. Примеров',
-          audience: ['ГР-1'],
+          audience: ['ГР-1 · п/г 1'],
+          audience_members: [{ group: 'ГР-1', division: 'seminar', part: 1 }],
+          room: 'А-102',
+        },
+        {
+          id: 3,
+          placed: true,
+          day: 'TU',
+          period: 1,
+          parity: 'odd',
+          discipline: 'Практикум',
+          kind: 'seminar',
+          teacher: 'У. Примеров',
+          audience: ['ГР-1 · п/г 2'],
+          room: 'А-103',
+        },
+        {
+          id: 4,
+          placed: true,
+          day: 'TU',
+          period: 2,
+          parity: 'every',
+          discipline: 'География',
+          kind: 'seminar',
+          teacher: 'И. Примеров',
+          audience: ['ГР-2'],
           room: 'А-102',
         },
       ],
-      placed: 2,
+      placed: 4,
       hard_violations: 0,
       soft_penalty: 12,
     })
@@ -118,7 +143,7 @@ describe('SchedulerPage', () => {
     expect(await screen.findByText('занятие в плане')).toBeInTheDocument()
   })
 
-  it('shows the saved timetable and applies odd/even week filtering', async () => {
+  it('filters a saved timetable by group, including its subgroups, and week', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => Promise.resolve(workspaceResponse(String(input)))),
@@ -126,7 +151,35 @@ describe('SchedulerPage', () => {
     renderPage()
 
     expect(await screen.findByText('Алгебра')).toBeInTheDocument()
+    const groupFilter = screen.getByRole('combobox', { name: 'Фильтр расписания' })
+    expect(screen.getAllByRole('option', { name: 'ГР-1' })).toHaveLength(1)
+    expect(screen.queryByRole('option', { name: /п\/г/ })).not.toBeInTheDocument()
+    fireEvent.change(groupFilter, { target: { value: 'ГР-1' } })
+    expect(screen.getByText('Алгебра')).toBeInTheDocument()
     expect(screen.getByText('История')).toBeInTheDocument()
+    expect(screen.getByText('Практикум')).toBeInTheDocument()
+    expect(screen.getByText('П/г 1')).toBeVisible()
+    expect(screen.getByText('П/г 2')).toBeVisible()
+    expect(
+      screen.queryByText('Над чертой', { selector: '.slot-lesson-week' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('География')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Подгруппа 1' }))
+    expect(screen.getByText('Алгебра')).toBeVisible()
+    expect(screen.queryByText('Практикум')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Подгруппа 2' }))
+    expect(screen.getByText('Практикум')).toBeVisible()
+    expect(screen.queryByText('История')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Обе с выделением' }))
+    expect(screen.getByText('История').closest('.slot-lesson')).toHaveAttribute(
+      'data-subgroup',
+      'first',
+    )
+    expect(screen.getByText('Практикум').closest('.slot-lesson')).toHaveAttribute(
+      'data-subgroup',
+      'second',
+    )
+    expect(screen.getByText('Алгебра').closest('.slot-lesson')).not.toHaveAttribute('data-subgroup')
     fireEvent.click(screen.getByRole('button', { name: 'Скачать Excel' }))
     await waitFor(() => expect(downloadScheduleExcel).toHaveBeenCalledOnce())
     fireEvent.click(screen.getByRole('button', { name: 'Под чертой' }))
@@ -198,7 +251,7 @@ describe('SchedulerPage', () => {
                     discipline: 'Алгебра',
                     kind: 'lecture',
                     teacher: 'А. Примеров',
-                    audience: ['ГР-1'],
+                    audience: ['ГР-3 · п/г 1'],
                     room: 'А-101',
                   },
                   {
@@ -233,6 +286,8 @@ describe('SchedulerPage', () => {
       ),
     ).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Промежуточное расписание' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'ГР-3' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /п\/г/ })).not.toBeInTheDocument()
   })
   it('continues an unfinished unlimited job and remembers the next checkpoint', async () => {
     const checkpoint: GenerationJob = {

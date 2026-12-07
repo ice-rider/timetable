@@ -3,6 +3,7 @@ package generation
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ func testProblem(t *testing.T) *engine.Problem {
 		},
 		Lessons: []engine.LessonInput{
 			{ID: 1, Item: 1, Discipline: 1, Kind: "seminar", Teacher: 1, RoomType: "seminar", Audience: domain.Audience{domain.WholeGroup(1)}},
-			{ID: 2, Item: 2, Discipline: 1, Kind: "seminar", Teacher: 1, RoomType: "seminar", Audience: domain.Audience{domain.WholeGroup(1)}},
+			{ID: 2, Item: 2, Discipline: 1, Kind: "seminar", Teacher: 1, RoomType: "seminar", Audience: domain.Audience{domain.Subgroup(1, "lab", 2)}},
 		},
 	})
 	if err != nil {
@@ -67,6 +68,12 @@ func TestSolvePlacesLessonsAndReportsProgress(t *testing.T) {
 	}
 	if preview.Lessons[0].Discipline != "Математика" || preview.Lessons[0].Audience[0] != "ГР-1" {
 		t.Fatalf("preview lesson details = %+v", preview.Lessons[0])
+	}
+	if got := preview.Lessons[0].AudienceMembers; !slices.Equal(got, []AudienceMember{{Group: "ГР-1"}}) {
+		t.Errorf("whole group audience = %+v", got)
+	}
+	if got := preview.Lessons[1].AudienceMembers; !slices.Equal(got, []AudienceMember{{Group: "ГР-1", Division: "lab", Part: 2}}) {
+		t.Errorf("subgroup audience = %+v", got)
 	}
 }
 

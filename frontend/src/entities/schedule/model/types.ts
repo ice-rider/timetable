@@ -13,6 +13,12 @@ export interface ScheduleSummary {
   created_at: string
 }
 
+export interface ScheduleAudienceMember {
+  group: string
+  division?: string
+  part?: number
+}
+
 export interface Schedule {
   id: number
   name: string
@@ -30,6 +36,7 @@ export interface Schedule {
     kind: string
     teacher: string
     audience: string[]
+    audience_members?: ScheduleAudienceMember[]
     room?: string
   }[]
   placed: number

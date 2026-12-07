@@ -1,5 +1,6 @@
+import { GroupSchedule } from './GroupSchedule.tsx'
 import { filterTeacherWeek } from '../model/filterTeacherWeek.ts'
-import { groupWeek, roomsWeek, teacherWeek, teachersWeek } from '../model/schedule.ts'
+import { roomsWeek, teacherWeek, teachersWeek } from '../model/schedule.ts'
 import type { MergedModel } from '../model/types.ts'
 import type { TimetableView } from '../model/useTimetableView.ts'
 import type { ScheduleViewPreferences } from '../model/viewPreferences.ts'
@@ -70,10 +71,10 @@ export function TimetableContent({ model, view, viewPreferences, compactTeachers
 
       {screen === 'single-group' &&
         (group ? (
-          <ScheduleGrid
-            week={groupWeek(model, group, tab)}
-            violated={model.violatedLessons}
-            variant="group"
+          <GroupSchedule
+            key={group}
+            model={model}
+            group={group}
             tab={tab}
             dense={dense}
             layout={layout}

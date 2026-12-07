@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
-	"strconv"
 	"time"
 
-	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
 	"github.com/istu-pro-dev/timetable/backend/internal/generation"
@@ -22,30 +20,17 @@ type scheduleSummary struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-type scheduledLesson struct {
-	ID         int64    `json:"id"`
-	Placed     bool     `json:"placed"`
-	Day        string   `json:"day,omitempty"`
-	Period     int      `json:"period,omitempty"`
-	Parity     string   `json:"parity,omitempty"`
-	Discipline string   `json:"discipline"`
-	Kind       string   `json:"kind"`
-	Teacher    string   `json:"teacher"`
-	Audience   []string `json:"audience"`
-	Room       string   `json:"room,omitempty"`
-}
-
 type scheduleDetail struct {
-	ID             int64             `json:"id"`
-	Name           string            `json:"name"`
-	CreatedAt      time.Time         `json:"created_at"`
-	Days           int               `json:"days"`
-	PeriodsPerDay  int               `json:"periods_per_day"`
-	Periods        []period          `json:"periods"`
-	Lessons        []scheduledLesson `json:"lessons"`
-	Placed         int               `json:"placed"`
-	HardViolations int               `json:"hard_violations"`
-	SoftPenalty    float64           `json:"soft_penalty"`
+	ID             int64                      `json:"id"`
+	Name           string                     `json:"name"`
+	CreatedAt      time.Time                  `json:"created_at"`
+	Days           int                        `json:"days"`
+	PeriodsPerDay  int                        `json:"periods_per_day"`
+	Periods        []period                   `json:"periods"`
+	Lessons        []generation.PreviewLesson `json:"lessons"`
+	Placed         int                        `json:"placed"`
+	HardViolations int                        `json:"hard_violations"`
+	SoftPenalty    float64                    `json:"soft_penalty"`
 	// WeightsSnapshot is the effective soft-criterion weights used to generate this schedule.
 	WeightsSnapshot map[string]float64 `json:"weights_snapshot,omitempty"`
 	WeightProfileID *int64             `json:"weight_profile_id,omitempty"`
@@ -93,33 +78,14 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		assignments := sch.Assignments()
-		lessons := make([]scheduledLesson, 0, len(p.Lessons))
+		lessons := make([]generation.PreviewLesson, 0, len(p.Lessons))
 		placed := 0
 		for i, lesson := range p.Lessons {
 			a := assignments[i]
-			item := scheduledLesson{
-				ID: int64(lesson.ID), Discipline: p.Disciplines[lesson.Discipline].Name,
-				Kind: lesson.Kind, Teacher: p.Teachers[lesson.Teacher].Name, Audience: []string{},
-				Placed: a.Placed,
-			}
-			for _, unitIndex := range lesson.Units {
-				unit := p.Units[unitIndex]
-				label := p.Groups[unit.Group].Name
-				if unit.Division != engine.None {
-					label += " · п/г " + strconv.Itoa(int(unit.Part))
-				}
-				item.Audience = append(item.Audience, label)
-			}
 			if a.Placed {
 				placed++
-				item.Day = a.Slot.Day.String()
-				item.Period = int(a.Slot.Period)
-				item.Parity = a.Slot.Parity.String()
-				if a.Room != engine.None {
-					item.Room = p.Rooms[a.Room].Name
-				}
 			}
-			lessons = append(lessons, item)
+			lessons = append(lessons, generation.DescribeLesson(p, lesson, a))
 		}
 		hardViolations, _ := hard.Split(hard.Check(sch, nil))
 		weights := weightsForSchedule(row)

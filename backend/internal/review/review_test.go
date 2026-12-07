@@ -78,6 +78,14 @@ func TestSubgroupsInParallelAreNotAConflict(t *testing.T) {
 	}
 }
 
+func TestSubgroupsFromDifferentDivisionsConflict(t *testing.T) {
+	r := analyzeTTX(t, `{"kind":"lesson","id":1,"audience":[{"group":"G","division":"lab","subgroup":1}],"day":"mon","period":1,"lesson_type":"lab","discipline":"A","teachers":["T1"],"room":"1"}
+{"kind":"lesson","id":2,"audience":[{"group":"G","division":"language","subgroup":2}],"day":"mon","period":1,"lesson_type":"seminar","discipline":"B","teachers":["T2"],"room":"2"}`)
+	if got := rules(r); !slices.Equal(got, []string{"H2 G"}) {
+		t.Errorf("violations = %v", got)
+	}
+}
+
 func TestGroupConflictAcrossParities(t *testing.T) {
 	r := analyzeTTX(t, `{"kind":"lesson","id":1,"audience":[{"group":"G"}],"day":"tue","period":2,"parity":"every","lesson_type":"lecture","discipline":"A","teachers":["T1"],"room":"1"}
 {"kind":"lesson","id":2,"audience":[{"group":"G","subgroup":1}],"day":"tue","period":2,"parity":"even","lesson_type":"lab","discipline":"B","teachers":["T2"],"place":"online"}`)

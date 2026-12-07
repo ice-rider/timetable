@@ -91,6 +91,7 @@ function HalfBlock({
         layout={layout}
         half={half}
         showGaps={showGaps}
+        showWeek
       />
     </section>
   )

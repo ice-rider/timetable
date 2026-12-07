@@ -3,7 +3,6 @@ package workload
 
 import (
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,6 +19,19 @@ const (
 )
 
 var intakePattern = regexp.MustCompile(`^[БСМГ](\d{2})`)
+
+type subgroupDivision struct {
+	group string
+	name  string
+}
+
+func divisionForAudience(member ttx.Member) subgroupDivision {
+	name := member.Division
+	if name == "" {
+		name = "subgroup"
+	}
+	return subgroupDivision{group: member.Group, name: name}
+}
 
 type memberKey struct {
 	group    string
@@ -70,10 +82,9 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 	rooms := map[string]ttx.Room{}
 	buildings := map[string]bool{}
 	roomTypes := map[string]bool{}
-	subgroupParts := map[string]map[int]bool{}
+	subgroupParts := map[subgroupDivision]map[int]bool{}
 	roomAttendance := map[string]int{}
 	selectedGroupSizes := make(map[string]int, len(selected))
-	totalSubgroupParts := make(map[string]int)
 	for _, key := range groupKeys {
 		size := defaultGroupSize
 		if group, ok := groupsByKey[key]; ok && group.Size != nil && *group.Size > 0 {
@@ -84,15 +95,13 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 	for _, lesson := range batch.Lessons {
 		for _, audience := range lesson.Audience {
 			if audience.Subgroup != nil && selected[audience.Group] {
-				if subgroupParts[audience.Group] == nil {
-					subgroupParts[audience.Group] = map[int]bool{}
+				division := divisionForAudience(audience)
+				if subgroupParts[division] == nil {
+					subgroupParts[division] = map[int]bool{}
 				}
-				subgroupParts[audience.Group][*audience.Subgroup] = true
+				subgroupParts[division][*audience.Subgroup] = true
 			}
 		}
-	}
-	for group, parts := range subgroupParts {
-		totalSubgroupParts[group] = len(parts)
 	}
 	for _, lesson := range batch.Lessons {
 		kind, ok := workloadKind(lesson.LessonType)
@@ -100,7 +109,7 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 			continue
 		}
 		members := make([]memberKey, 0, len(lesson.Audience))
-		attendanceByGroup := map[string]map[int]bool{}
+		attendanceByDivision := map[subgroupDivision]map[int]bool{}
 		wholeGroups := map[string]bool{}
 		for _, audience := range lesson.Audience {
 			if !selected[audience.Group] {
@@ -108,12 +117,13 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 			}
 			member := memberKey{group: audience.Group}
 			if audience.Subgroup != nil {
-				member.division = "subgroup"
+				division := divisionForAudience(audience)
+				member.division = division.name
 				member.part = *audience.Subgroup
-				if attendanceByGroup[member.group] == nil {
-					attendanceByGroup[member.group] = map[int]bool{}
+				if attendanceByDivision[division] == nil {
+					attendanceByDivision[division] = map[int]bool{}
 				}
-				attendanceByGroup[member.group][member.part] = true
+				attendanceByDivision[division][member.part] = true
 			} else {
 				wholeGroups[member.group] = true
 			}
@@ -128,12 +138,18 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 		for group := range wholeGroups {
 			attendingStudents += selectedGroupSizes[group]
 		}
-		for group, parts := range attendanceByGroup {
-			if wholeGroups[group] {
+		subgroupAttendance := map[string]int{}
+		for division, parts := range attendanceByDivision {
+			if wholeGroups[division.group] {
 				continue
 			}
-			totalParts := max(totalSubgroupParts[group], 1)
-			attendingStudents += (selectedGroupSizes[group]*len(parts) + totalParts - 1) / totalParts
+			totalParts := len(subgroupParts[division])
+			size := selectedGroupSizes[division.group]
+			subgroupAttendance[division.group] += (size*len(parts) + totalParts - 1) / totalParts
+		}
+		for group, attendance := range subgroupAttendance {
+			// Different divisions may contain some of the same students.
+			attendingStudents += min(attendance, selectedGroupSizes[group])
 		}
 		slices.SortFunc(members, func(a, b memberKey) int {
 			return strings.Compare(memberString(a), memberString(b))
@@ -282,18 +298,25 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 		}
 		d.Groups = append(d.Groups, seed.PortableGroup{Key: key, Course: course, Size: size})
 		groupIDs[key] = true
-		parts := make([]int, 0, len(subgroupParts[key]))
-		for part := range subgroupParts[key] {
-			parts = append(parts, part)
-		}
-		slices.Sort(parts)
-		for _, part := range parts {
-			subgroupSize := int(math.Ceil(float64(size) / float64(len(parts))))
+	}
+	for division, parts := range subgroupParts {
+		size := selectedGroupSizes[division.group]
+		subgroupSize := (size + len(parts) - 1) / len(parts)
+		for part := range parts {
 			d.Subgroups = append(d.Subgroups, seed.PortableSubgroup{
-				Group: key, Division: "subgroup", Part: part, Size: subgroupSize,
+				Group: division.group, Division: division.name, Part: part, Size: subgroupSize,
 			})
 		}
 	}
+	slices.SortFunc(d.Subgroups, func(a, b seed.PortableSubgroup) int {
+		if order := strings.Compare(a.Group, b.Group); order != 0 {
+			return order
+		}
+		if order := strings.Compare(a.Division, b.Division); order != 0 {
+			return order
+		}
+		return a.Part - b.Part
+	})
 
 	teacherKeys := sortedMapKeys(teachers)
 	teacherIDs := make(map[string]string, len(teacherKeys))

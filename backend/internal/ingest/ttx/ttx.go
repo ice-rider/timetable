@@ -87,6 +87,7 @@ func (r Ref) String() string { return fmt.Sprintf("лист %s, %s%d", r.Sheet, 
 type Member struct {
 	Group    string `json:"group"`
 	Subgroup *int   `json:"subgroup"`
+	Division string `json:"division,omitempty"`
 }
 
 // Lesson is one observed lesson: one audience in one slot.
@@ -313,6 +314,9 @@ func (b *Batch) Validate() error {
 		for _, m := range l.Audience {
 			if m.Subgroup != nil && (*m.Subgroup < 1 || *m.Subgroup > 255) {
 				return fmt.Errorf("%w: %s: subgroup out of range", ErrFormat, at)
+			}
+			if m.Subgroup == nil && m.Division != "" {
+				return fmt.Errorf("%w: %s: division requires a subgroup", ErrFormat, at)
 			}
 			if !groups[m.Group] {
 				groups[m.Group] = true

@@ -56,6 +56,37 @@ describe('serializeSchedule', () => {
     })
   })
 
+  it('exports one group and preserves subgroup numbers and divisions', () => {
+    const base = schedule.lessons[0]!
+    const records = serializeSchedule({
+      ...schedule,
+      lessons: [
+        base,
+        {
+          ...base,
+          id: 13,
+          audience: ['ГР-1 · п/г 1'],
+          audience_members: [{ group: 'ГР-1', division: 'lab', part: 1 }],
+        },
+        { ...base, id: 14, audience: ['ГР-1 · п/г 2'] },
+      ],
+    })
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+
+    expect(records.filter(({ kind }) => kind === 'group')).toEqual([
+      { kind: 'group', key: 'ГР-1', size: null },
+    ])
+    expect(records.filter(({ kind }) => kind === 'lesson').map(({ audience }) => audience)).toEqual(
+      [
+        [{ group: 'ГР-1', subgroup: null }],
+        [{ group: 'ГР-1', subgroup: 1, division: 'lab' }],
+        [{ group: 'ГР-1', subgroup: 2 }],
+      ],
+    )
+  })
+
   it('refuses to export unplaced lessons as a complete timetable', () => {
     expect(() =>
       serializeSchedule({

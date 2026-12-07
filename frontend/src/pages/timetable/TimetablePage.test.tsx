@@ -115,6 +115,60 @@ describe('TimetablePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Загрузить ещё' }))
     expect(screen.getByRole('heading', { name: 'Визуализация расписания' })).toBeInTheDocument()
   })
+  it('keeps subgroup labels visible and shows card week labels only for consecutive tables', async () => {
+    const lesson = report.lessons[0]!
+    const lessons = [
+      {
+        ...lesson,
+        id: 13,
+        parity: 'odd',
+        audience: [
+          { group: 'ГР-1', subgroup: 1 },
+          { group: 'ГР-2', subgroup: 3 },
+        ],
+      },
+      { ...lesson, id: 14, parity: 'even', audience: [{ group: 'ГР-1', subgroup: 2 }] },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ ...report, lessons })),
+    )
+    sessionStorage.setItem(PENDING_TTX_STORAGE_KEY, serializeSchedule(schedule))
+    const { container } = renderTimetable('/vizualize-timetable?generated=1')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Группа' }))
+    const subgroup = (label: string) =>
+      screen.queryAllByText(label, { selector: '.slot-lesson-subgroup' })
+    const weekLabels = () =>
+      [...container.querySelectorAll('.slot-lesson-week')].map((element) => element.textContent)
+
+    expect(subgroup('П/г 1').length).toBeGreaterThan(0)
+    expect(subgroup('П/г 2').length).toBeGreaterThan(0)
+    expect(subgroup('П/г 3')).toHaveLength(0)
+    expect(new Set(weekLabels())).toEqual(new Set(['Над чертой', 'Под чертой']))
+    fireEvent.click(screen.getByRole('button', { name: 'Подгруппа 1' }))
+    expect(subgroup('П/г 1').length).toBeGreaterThan(0)
+    expect(subgroup('П/г 2')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Обе с выделением' }))
+    expect(subgroup('П/г 1')[0]?.closest('.slot-lesson')).toHaveAttribute('data-subgroup', 'first')
+    expect(subgroup('П/г 2')[0]?.closest('.slot-lesson')).toHaveAttribute('data-subgroup', 'second')
+    fireEvent.click(screen.getByRole('button', { name: 'Обычный' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Над чертой' }))
+    expect(subgroup('П/г 1').length).toBeGreaterThan(0)
+    expect(subgroup('П/г 2')).toHaveLength(0)
+    expect(weekLabels()).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Под чертой' }))
+    expect(subgroup('П/г 2').length).toBeGreaterThan(0)
+    expect(weekLabels()).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Всё вместе' }))
+    expect(subgroup('П/г 1').length).toBeGreaterThan(0)
+    expect(subgroup('П/г 2').length).toBeGreaterThan(0)
+    expect(weekLabels()).toHaveLength(0)
+  })
+
   it('aligns both schedules on the same day and period axes with unequal lesson counts', async () => {
     const monday = report.lessons[0]!
     vi.stubGlobal(

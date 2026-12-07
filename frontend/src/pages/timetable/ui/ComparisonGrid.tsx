@@ -154,6 +154,8 @@ function ComparisonWeek({
                                 key={lesson.id}
                                 lesson={lesson}
                                 variant={side.variant}
+                                group={side.week.group}
+                                showWeek={Boolean(caption)}
                                 violated={violated.has(lesson.id)}
                                 dense={dense}
                               />

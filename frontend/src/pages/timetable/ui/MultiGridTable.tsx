@@ -14,6 +14,7 @@ export interface MultiGridTableProps {
   highlightCommonFree: boolean
   dense: boolean
   layout: ScheduleOrientation
+  showWeek?: boolean
 }
 
 function computeGaps(cells: Lesson[][]): boolean[] {
@@ -35,6 +36,7 @@ export function MultiGridTable({
   highlightCommonFree,
   dense,
   layout,
+  showWeek,
 }: MultiGridTableProps) {
   const gaps = useMemo(() => {
     const result = new Map<string, boolean[]>()
@@ -129,6 +131,8 @@ export function MultiGridTable({
                                   lesson={lesson}
                                   violated={violated.has(lesson.id)}
                                   variant={variant}
+                                  group={variant === 'group' ? entity : undefined}
+                                  showWeek={showWeek}
                                   compact={compact}
                                   dense={dense}
                                 />
@@ -193,7 +197,7 @@ export function MultiGridTable({
                       <div className="text-[10px] text-slate-500">{period.start}</div>
                     )}
                   </th>
-                  {week.entities.map((_, entityIndex) => {
+                  {week.entities.map((entity, entityIndex) => {
                     const cell = cellOf(week, entityIndex, day, period.n)
                     const isGap = gaps.get(`${entityIndex}|${day}`)?.[periodIndex] ?? false
                     const free = cell.length === 0
@@ -212,6 +216,8 @@ export function MultiGridTable({
                             lesson={lesson}
                             violated={violated.has(lesson.id)}
                             variant={variant}
+                            group={variant === 'group' ? entity : undefined}
+                            showWeek={showWeek}
                             compact={compact}
                             dense={dense}
                           />

@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs'
-import type { Schedule } from '@/entities/schedule'
+import { lessonAudience, type Schedule } from '@/entities/schedule'
 
 const DAYS = [
   { code: 'MO', label: 'ПОНЕДЕЛЬНИК' },
@@ -10,6 +10,8 @@ const DAYS = [
   { code: 'SA', label: 'СУББОТА' },
   { code: 'SU', label: 'ВОСКРЕСЕНЬЕ' },
 ] as const
+
+type GroupLesson = { lesson: Schedule['lessons'][number]; parts: number[] }
 
 const GROUP_HEADERS = ['Дисциплина', 'Вид занятий', 'ФИО преподавателя', '№ ауд.', 'Ссылка']
 const GROUP_COLUMN_COUNT = GROUP_HEADERS.length
@@ -60,9 +62,23 @@ function checkExportable(schedule: Schedule): void {
 export function createStudentScheduleWorkbook(schedule: Schedule): ExcelJS.Workbook {
   checkExportable(schedule)
 
-  const groupNames = [...new Set(schedule.lessons.flatMap((lesson) => lesson.audience))].sort(
-    (a, b) => a.localeCompare(b, 'ru'),
-  )
+  const lessonsByGroup = new Map<string, GroupLesson[]>()
+  for (const lesson of schedule.lessons) {
+    const audience = lessonAudience(lesson)
+    for (const group of new Set(audience.map((member) => member.group))) {
+      const members = audience.filter((member) => member.group === group)
+      const parts = members.some((member) => member.part === undefined)
+        ? []
+        : [...new Set(members.map(({ part }) => part).filter((part) => part !== undefined))].sort(
+            (a, b) => a - b,
+          )
+      const entry = { lesson, parts }
+      const lessons = lessonsByGroup.get(group)
+      if (lessons) lessons.push(entry)
+      else lessonsByGroup.set(group, [entry])
+    }
+  }
+  const groups = [...lessonsByGroup].sort(([a], [b]) => a.localeCompare(b, 'ru'))
   const workbook = new ExcelJS.Workbook()
   workbook.creator = 'Расписание'
   workbook.subject = 'Расписание занятий'
@@ -70,10 +86,10 @@ export function createStudentScheduleWorkbook(schedule: Schedule): ExcelJS.Workb
   workbook.created = new Date(schedule.created_at)
 
   const sheetNames = new Set<string>()
-  for (const [groupIndex, group] of groupNames.entries()) {
+  for (const [groupIndex, [group, lessons]] of groups.entries()) {
     const sheetName = createUniqueSheetName(group, groupIndex, sheetNames)
     sheetNames.add(sheetName.toLocaleLowerCase('en-US'))
-    addGroupWorksheet(workbook, schedule, group, sheetName)
+    addGroupWorksheet(workbook, schedule, group, sheetName, lessons)
   }
 
   return workbook
@@ -98,6 +114,7 @@ function addGroupWorksheet(
   schedule: Schedule,
   group: string,
   sheetName: string,
+  lessons: GroupLesson[],
 ): void {
   const lastColumn = 5 + GROUP_COLUMN_COUNT
   const sheet = workbook.addWorksheet(sheetName, {
@@ -174,9 +191,8 @@ function addGroupWorksheet(
         row.getCell(5).value = week.label
         row.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' }
 
-        const groupLessons = schedule.lessons.filter(
-          (lesson) =>
-            lesson.audience.includes(group) &&
+        const groupLessons = lessons.filter(
+          ({ lesson }) =>
             lesson.day === day.code &&
             lesson.period === period &&
             (lesson.parity === 'every' ||
@@ -184,10 +200,13 @@ function addGroupWorksheet(
               lesson.parity === week.parity),
         )
         const values = [
-          groupLessons.map((lesson) => `${parityLabel(lesson.parity)}${lesson.discipline}`),
-          groupLessons.map((lesson) => lessonKindLabel(lesson.kind)),
-          groupLessons.map((lesson) => lesson.teacher),
-          groupLessons.map((lesson) => lesson.room ?? ''),
+          groupLessons.map(({ lesson, parts }) => {
+            const subgroup = parts.length > 0 ? ` (п/г ${parts.join(', ')})` : ''
+            return `${parityLabel(lesson.parity)}${lesson.discipline}${subgroup}`
+          }),
+          groupLessons.map(({ lesson }) => lessonKindLabel(lesson.kind)),
+          groupLessons.map(({ lesson }) => lesson.teacher),
+          groupLessons.map(({ lesson }) => lesson.room ?? ''),
           groupLessons.map(() => ''),
         ]
         values.forEach((items, offset) => {

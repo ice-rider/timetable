@@ -284,10 +284,14 @@ func build(b *ttx.Batch) (*model, error) {
 			g := m.groupID[mem.Group]
 			if mem.Subgroup == nil {
 				aud = append(aud, domain.WholeGroup(g))
-				audKey = append(audKey, mem.Group)
+				audKey = append(audKey, fmt.Sprintf("%q", mem.Group))
 			} else {
-				aud = append(aud, domain.Subgroup(g, subgroupDivision, uint8(*mem.Subgroup)))
-				audKey = append(audKey, fmt.Sprintf("%s/%d", mem.Group, *mem.Subgroup))
+				division := mem.Division
+				if division == "" {
+					division = subgroupDivision
+				}
+				aud = append(aud, domain.Subgroup(g, division, uint8(*mem.Subgroup)))
+				audKey = append(audKey, fmt.Sprintf("%q/%q/%d", mem.Group, division, *mem.Subgroup))
 			}
 		}
 		itemKey := strings.Join([]string{l.Discipline, l.LessonType, strings.Join(audKey, ",")}, "|")

@@ -44,6 +44,7 @@ type Problem struct {
 
 	// divisionGroup maps a division index to its group index.
 	divisionGroup []int32
+	divisionNames []string
 	lessonIndex   map[domain.LessonID]int32
 	roomIndex     map[domain.RoomID]int32
 }
@@ -52,6 +53,11 @@ type Problem struct {
 func (p *Problem) LessonIndex(id domain.LessonID) (int32, bool) {
 	i, ok := p.lessonIndex[id]
 	return i, ok
+}
+
+// DivisionName returns the source name of a subgroup division.
+func (p *Problem) DivisionName(division int32) string {
+	return p.divisionNames[division]
 }
 
 // RoomIndex returns the index of the room with the given database ID.
@@ -382,6 +388,7 @@ func (b *problemBuilder) unit(m domain.Member) (int32, error) {
 			b.divisions[key] = d
 			b.p.Divisions++
 			b.p.divisionGroup = append(b.p.divisionGroup, gi)
+			b.p.divisionNames = append(b.p.divisionNames, m.Division)
 		}
 		u.Division = d
 		u.Part = m.Part

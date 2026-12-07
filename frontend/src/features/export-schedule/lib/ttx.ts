@@ -1,4 +1,4 @@
-import type { Schedule } from '@/entities/schedule'
+import { lessonAudience, type Schedule } from '@/entities/schedule'
 
 const DAYS: Record<string, string> = {
   MO: 'mon',
@@ -16,7 +16,9 @@ export function serializeSchedule(schedule: Schedule): string {
     throw new Error(`Нельзя экспортировать TTX/1: не размещено занятий — ${unplaced.length}.`)
   }
 
-  const groups = new Set(schedule.lessons.flatMap((lesson) => lesson.audience))
+  const groups = new Set(
+    schedule.lessons.flatMap((lesson) => lessonAudience(lesson).map(({ group }) => group)),
+  )
   const teachers = new Set(
     schedule.lessons.flatMap((lesson) => (lesson.teacher ? [lesson.teacher] : [])),
   )
@@ -56,7 +58,11 @@ export function serializeSchedule(schedule: Schedule): string {
         kind: 'lesson',
         id: lesson.id,
         refs: [],
-        audience: lesson.audience.map((group) => ({ group, subgroup: null })),
+        audience: lessonAudience(lesson).map(({ group, part, division }) => ({
+          group,
+          subgroup: part ?? null,
+          ...(division ? { division } : {}),
+        })),
         day,
         period: lesson.period,
         parity: lesson.parity ?? 'every',

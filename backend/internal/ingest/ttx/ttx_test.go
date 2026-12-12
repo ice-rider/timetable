@@ -81,3 +81,27 @@ func TestReadErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestTeachingWeeksRoundTrip(t *testing.T) {
+	const input = `{"kind":"source","id":"exact","format":"ttx/2","adapter":"test","teaching_weeks":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]}
+{"kind":"lesson","id":1,"refs":[],"audience":[{"group":"G","division":"lab","subgroup":1}],"day":"mon","period":1,"parity":"odd","lesson_type":"lab","discipline":"Course","teachers":["T"],"room":"R","duration":2,"weeks":[1,5,9,13],"alternating_with":2}
+{"kind":"lesson","id":2,"refs":[],"audience":[{"group":"G","division":"lab","subgroup":2}],"day":"mon","period":1,"parity":"even","lesson_type":"lab","discipline":"Course","teachers":["T"],"room":"R","duration":2,"weeks":[2,6,10,14],"alternating_with":1}
+`
+	b, err := Read(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := Write(&buf, b); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Read(&buf)
+	if err != nil || !reflect.DeepEqual(b.Source, reopened.Source) || !reflect.DeepEqual(b.Lessons, reopened.Lessons) {
+		t.Fatalf("round-trip failed: %v", err)
+	}
+
+	if len(b.Source.TeachingWeeks) != 16 || len(b.Lessons) != 2 || b.Lessons[0].Duration != 2 ||
+		b.Lessons[0].AlternatingWith != 2 || b.Lessons[1].Weeks[3] != 14 {
+		t.Fatalf("teaching fields lost: %+v", b)
+	}
+}

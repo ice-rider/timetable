@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,6 +64,9 @@ type Relocation struct {
 // lesson costs ChangePenalty, so the result is a short list of changes worth making. Hard
 // conflicts of the draft are removed first where possible.
 func Improve(ctx context.Context, b *ttx.Batch, opt ImproveOptions) (*Improvement, error) {
+	if b.Source.Format == ttx.TeachingFormat {
+		return nil, fmt.Errorf("edit exact-week schedules in the scheduler to preserve semester rules and linked subgroups")
+	}
 	if opt.ChangePenalty == 0 {
 		opt.ChangePenalty = 30
 	}

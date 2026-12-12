@@ -63,7 +63,7 @@ paths:
       summary: Check an uploaded timetable
       description: |
         Parses a timetable file and runs the hard and soft checks on it as it is (every lesson
-        pinned). Accepts a Тандем weekly timetable (.xls/.xlsx) or a ttx/1 file (JSON Lines,
+        pinned). Accepts a Тандем weekly timetable (.xls/.xlsx) or a ttx/1 or ttx/2 file (JSON Lines,
         docs/istu-data-format.md §4). Nothing is stored and no account is needed; at most two
         reviews run at once (429 `busy` otherwise), files are limited to 20 MB (413 `too_large`).
       security: []
@@ -1250,6 +1250,49 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/NoDatabase" }
 
+  /api/schedules/{id}/move:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      tags: [schedules]
+      operationId: moveScheduleLessons
+      summary: Relocate saved assignments and their linked subgroups atomically
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [changes]
+              properties:
+                changes:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  items:
+                    type: object
+                    required: [lesson_id]
+                    properties:
+                      lesson_id: { type: integer, format: int64 }
+                      slot:
+                        type: object
+                        required: [day, period]
+                        properties:
+                          day: { type: string, enum: [MO, TU, WE, TH, FR, SA, SU] }
+                          period: { type: integer, minimum: 1, maximum: 16 }
+                          parity: { type: string, enum: [every, odd, even] }
+                      room_id: { type: integer, format: int64 }
+                      pinned: { type: boolean }
+                      unplace: { type: boolean }
+      responses:
+        "200": { description: Changes applied to the saved schedule. }
+        "400": { description: Invalid move request. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: A fixed lesson or a hard constraint blocked the change. }
+        "422": { description: A slot or resource could not be used. }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -1488,6 +1531,7 @@ components:
           properties:
             days: { type: integer }
             periods_per_day: { type: integer }
+            teaching_weeks: { type: array, items: { type: integer, minimum: 1, maximum: 52 } }
             lessons:
               type: array
               items:
@@ -1498,6 +1542,9 @@ components:
                   placed: { type: boolean }
                   day: { type: string, enum: [MO, TU, WE, TH, FR, SA, SU] }
                   period: { type: integer, minimum: 1 }
+                  weeks: { type: array, items: { type: integer, minimum: 1, maximum: 52 } }
+                  duration: { type: integer, minimum: 1, maximum: 16 }
+                  alternating_with: { type: integer, format: int64 }
                   parity: { type: string, enum: [every, odd, even] }
                   discipline: { type: string }
                   kind: { type: string }
@@ -1517,6 +1564,10 @@ components:
           type: object
           properties:
             schedule_id: { type: integer, format: int64 }
+            ready: { type: boolean }
+            missing_hours: { type: integer, minimum: 0 }
+            saturday_pairs: { type: integer, minimum: 0 }
+            optional_saturday_pairs: { type: integer, minimum: 0 }
             name: { type: string }
             lessons: { type: integer }
             placed: { type: integer }
@@ -1582,6 +1633,12 @@ components:
               number: { type: integer }
               starts_at: { type: string }
               ends_at: { type: string }
+        teaching_weeks: { type: array, items: { type: integer, minimum: 1, maximum: 52 } }
+        ready: { type: boolean }
+        missing_hours: { type: integer, minimum: 0 }
+        violations:
+          type: array
+          items: { type: object }
         lessons:
           type: array
           items:
@@ -1592,6 +1649,9 @@ components:
               placed: { type: boolean }
               day: { type: string, enum: [MO, TU, WE, TH, FR, SA, SU] }
               period: { type: integer }
+              weeks: { type: array, items: { type: integer, minimum: 1, maximum: 52 } }
+              duration: { type: integer, minimum: 1, maximum: 16 }
+              alternating_with: { type: integer, format: int64 }
               parity: { type: string, enum: [every, odd, even] }
               discipline: { type: string }
               kind: { type: string }
@@ -1613,6 +1673,7 @@ components:
             adapter: { type: string, examples: [tandem-xls-t1] }
             file: { type: string }
             sha256: { type: string }
+            teaching_weeks: { type: array, items: { type: integer, minimum: 1, maximum: 52 } }
             title: { type: string }
         periods:
           type: array
@@ -1697,7 +1758,7 @@ components:
         notes: { type: array, items: { type: string } }
     ReviewLesson:
       type: object
-      description: An observed lesson in ttx/1 form.
+      description: An observed lesson in TTX format.
       required: [id, refs, audience, day, period, parity, lesson_type, discipline, teachers]
       properties:
         id: { type: integer }
@@ -1712,6 +1773,9 @@ components:
               subgroup: { type: [integer, "null"] }
         day: { type: string, enum: [mon, tue, wed, thu, fri, sat, sun] }
         period: { type: integer }
+        weeks: { type: array, items: { type: integer, minimum: 1, maximum: 52 } }
+        duration: { type: integer, minimum: 1, maximum: 16 }
+        alternating_with: { type: integer, format: int64 }
         parity: { type: string, enum: [every, odd, even] }
         lesson_type: { type: string, examples: [lecture, practice, lab, curator, internship] }
         discipline: { type: string }

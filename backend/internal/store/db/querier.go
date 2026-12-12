@@ -66,6 +66,7 @@ type Querier interface {
 	GetUserByLogin(ctx context.Context, login string) (User, error)
 	GetWeightProfile(ctx context.Context, id int64) (WeightProfile, error)
 	InsertAudit(ctx context.Context, arg InsertAuditParams) (AuditLog, error)
+	InsertTeachingAssignment(ctx context.Context, arg InsertTeachingAssignmentParams) error
 	ListAssignments(ctx context.Context, scheduleID int64) ([]Assignment, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	ListBuildings(ctx context.Context) ([]Building, error)
@@ -96,8 +97,10 @@ type Querier interface {
 	ResetSeedGroupIDs(ctx context.Context) error
 	ResetSeedSubgroupIDs(ctx context.Context) error
 	ResetSeedTeacherIDs(ctx context.Context) error
+	SetCurriculumSemesterHours(ctx context.Context, arg SetCurriculumSemesterHoursParams) error
 	SetRoomAvailability(ctx context.Context, arg SetRoomAvailabilityParams) error
 	SetTeacherAvailability(ctx context.Context, arg SetTeacherAvailabilityParams) error
+	SetTeachingCalendar(ctx context.Context, arg SetTeachingCalendarParams) error
 	TruncateSeedData(ctx context.Context) error
 	UpdateBuilding(ctx context.Context, arg UpdateBuildingParams) (Building, error)
 	UpdateCurriculumItem(ctx context.Context, arg UpdateCurriculumItemParams) (CurriculumItem, error)

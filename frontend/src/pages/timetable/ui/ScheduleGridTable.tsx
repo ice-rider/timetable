@@ -4,6 +4,7 @@ import { pluralPairs } from '../model/labels.ts'
 import type { HalfWeek } from '../model/parity.ts'
 import { findGaps, type EntityWeek } from '../model/schedule.ts'
 import type { ScheduleOrientation } from '../model/viewPreferences.ts'
+import { alternatingCards } from '@/shared/ui/lesson-card/alternating'
 import { LessonCard, type LessonCardVariant } from './LessonCard.tsx'
 import { ScheduleGridDesktop } from './ScheduleGridDesktop.tsx'
 import { ScheduleGridMobile } from './ScheduleGridMobile.tsx'
@@ -84,19 +85,23 @@ export function GridTable({
     const { cell, gap } = getCell(day, period)
     return (
       <>
-        {cell.map((lesson) => (
+        {alternatingCards(cell.filter((lesson) => lesson.period === period)).map((rows) => (
           <LessonCard
-            key={lesson.id}
-            lesson={lesson}
-            violated={violated.has(lesson.id)}
+            key={rows[0]!.id}
+            lesson={rows[0]!}
+            rows={rows}
+            violated={rows.some((lesson) => violated.has(lesson.id))}
             variant={variant}
             group={week.group}
             emphasizeSubgroups={week.emphasizeSubgroups}
             showWeek={showWeek}
             dense={dense}
-            highlighted={highlightedIds?.has(lesson.id)}
+            highlighted={rows.some((lesson) => highlightedIds?.has(lesson.id))}
           />
         ))}
+        {cell.some((lesson) => lesson.period < period) && (
+          <span className="slot-lesson-meta">Продолжение блока</span>
+        )}
         {gap?.isStart && (
           <span className="gap-badge">
             {gap.length} {pluralPairs(gap.length)}

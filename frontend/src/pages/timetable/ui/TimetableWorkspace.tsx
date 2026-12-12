@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from 'react'
+import { useState, type Dispatch, type SetStateAction } from 'react'
 import type { MergedModel } from '../model/types.ts'
 import type { UploadError } from '../model/useTimetableUpload.ts'
 import { useTimetableView } from '../model/useTimetableView.ts'
@@ -30,6 +30,28 @@ export function TimetableWorkspace({
   setCompactTeachers,
 }: Props) {
   const view = useTimetableView(model)
+  const [actualWeek, setActualWeek] = useState(0)
+  const teachingWeeks = [
+    ...new Set(model.sources.flatMap((source) => source.teaching_weeks ?? [])),
+  ].sort((a, b) => a - b)
+  const weekModel: MergedModel = actualWeek
+    ? {
+        ...model,
+        lessons: model.lessons
+          .filter((lesson) =>
+            lesson.weeks
+              ? lesson.weeks.includes(actualWeek)
+              : lesson.parity === 'every' || (actualWeek % 2 === 1) === (lesson.parity === 'odd'),
+          )
+          .map((lesson) => ({
+            ...lesson,
+            parity: 'every',
+            alternating_with: undefined,
+            weeks: undefined,
+          })),
+      }
+    : model
+  const weekView = actualWeek ? { ...view, tab: 'odd' as const } : view
 
   return (
     <div className="timetable-workspace">
@@ -49,10 +71,13 @@ export function TimetableWorkspace({
         setViewPreferences={setViewPreferences}
         compactTeachers={compactTeachers}
         setCompactTeachers={setCompactTeachers}
+        teachingWeeks={teachingWeeks}
+        actualWeek={actualWeek}
+        setActualWeek={setActualWeek}
       />
       <TimetableContent
-        model={model}
-        view={view}
+        model={weekModel}
+        view={weekView}
         viewPreferences={viewPreferences}
         compactTeachers={compactTeachers}
       />
@@ -61,8 +86,8 @@ export function TimetableWorkspace({
           open
           onClose={() => view.setCommonFreeOpen(false)}
           refs={view.commonFreeRefs}
-          model={model}
-          tab={view.tab}
+          model={weekModel}
+          tab={weekView.tab}
         />
       )}
     </div>

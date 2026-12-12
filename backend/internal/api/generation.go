@@ -691,6 +691,7 @@ func (s *server) registerGeneration() {
 	admin("POST /api/schedule-jobs/{id}/continue", s.continueScheduleJob)
 	admin("GET /api/schedules", s.listSchedules)
 	admin("GET /api/schedules/{id}", s.getSchedule)
+	admin("POST /api/schedules/{id}/move", s.postScheduleMove)
 }
 
 func (s *server) postScheduleJob(w http.ResponseWriter, r *http.Request) {

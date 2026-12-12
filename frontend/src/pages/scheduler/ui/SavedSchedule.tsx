@@ -9,6 +9,7 @@ import {
 import { PENDING_TTX_STORAGE_KEY } from '@/shared/lib/timetable-handoff'
 import type { useSavedSchedule } from '../model/useSavedSchedule.ts'
 import type { useScheduleFilters } from '../model/useScheduleFilters.ts'
+import { MoveLesson } from './MoveLesson.tsx'
 import { Timetable } from './Timetable.tsx'
 
 type Props = ReturnType<typeof useSavedSchedule> & {
@@ -24,7 +25,7 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
   async function exportSchedule(selected: Schedule, format: 'ttx' | 'excel' | 'visualize') {
     try {
       if (format === 'visualize') {
-        const ttx = serializeSchedule(selected)
+        const ttx = serializeSchedule(selected, true)
         sessionStorage.setItem(PENDING_TTX_STORAGE_KEY, ttx)
         navigate('/vizualize-timetable?generated=1')
       } else if (format === 'ttx') {
@@ -42,6 +43,7 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
   }
 
   const selected = schedule.data
+  const [move, setMove] = useState<{ scheduleId: number; lesson: Schedule['lessons'][number] }>()
 
   return (
     <section className="schedule-section" id="saved-schedules">
@@ -69,7 +71,7 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
                   className="quiet-button"
                   onClick={() => void exportSchedule(selected, 'ttx')}
                 >
-                  Скачать JSON (TTX/1)
+                  Скачать JSON ({selected.teaching_weeks ? 'TTX/2' : 'TTX/1'})
                 </button>
                 <button
                   className="quiet-button"
@@ -89,6 +91,23 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
           </div>
         )}
       </div>
+      {selected?.teaching_weeks && (
+        <p className="muted">
+          Фактические недели сохраняются в TTX/2 и на листе «Учебные недели» в Excel. TTX/1 их не
+          поддерживает.
+        </p>
+      )}
+      {selected?.teaching_weeks && selected.ready === false && (
+        <details className="panel">
+          <summary>Диагностика · не размещено {selected.missing_hours ?? 0} ак. ч.</summary>
+          <p>Визуализатор покажет размещённые занятия. Неразмещённые остаются в диагностике.</p>
+          <ul>
+            {selected.violations?.map((v, index) => (
+              <li key={index}>{v.message}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {exportError && <p className="error">{exportError}</p>}
       {schedules.isError && <p className="error">{schedules.error.message}</p>}
       {schedules.isPending || (scheduleID !== null && schedule.isPending) ? (
@@ -106,7 +125,26 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
           <p className="error">{schedule.error.message}</p>
         </div>
       ) : selected ? (
-        <Timetable schedule={selected} filters={filters} />
+        <>
+          {move?.scheduleId === selected.id && (
+            <MoveLesson
+              key={move.lesson.id}
+              schedule={selected}
+              lesson={move.lesson}
+              onSaved={() => schedule.refetch()}
+              onClose={() => setMove(undefined)}
+            />
+          )}
+          <Timetable
+            schedule={selected}
+            filters={filters}
+            onMove={
+              selected.teaching_weeks
+                ? (lesson) => setMove({ scheduleId: selected.id, lesson })
+                : undefined
+            }
+          />
+        </>
       ) : null}
     </section>
   )

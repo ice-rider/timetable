@@ -320,25 +320,28 @@ func AllUserRoleValues() []UserRole {
 }
 
 type Assignment struct {
-	ScheduleID int64
-	LessonID   int64
-	Day        int16
-	Period     int16
-	Parity     Parity
-	RoomID     pgtype.Int8
-	Pinned     bool
-	Cells      pgtype.Range[pgtype.Int4]
-	TeacherID  int64
+	ScheduleID      int64
+	LessonID        int64
+	Day             int16
+	Period          int16
+	Parity          Parity
+	RoomID          pgtype.Int8
+	Pinned          bool
+	Cells           pgtype.Range[pgtype.Int4]
+	TeacherID       int64
+	Duration        int16
+	Weeks           int64
+	AlternatingWith pgtype.Int8
 }
 
 type AssignmentAudience struct {
-	ScheduleID int64
-	LessonID   int64
-	GroupID    int64
-	Division   string
-	Part       int16
-	Box        interface{}
-	Cells      pgtype.Range[pgtype.Int4]
+	ScheduleID    int64
+	LessonID      int64
+	GroupID       int64
+	Division      string
+	Part          int16
+	Box           interface{}
+	TeachingCells pgtype.Multirange[pgtype.Range[pgtype.Int4]]
 }
 
 type AuditLog struct {
@@ -376,6 +379,7 @@ type CurriculumItem struct {
 	RoomType      string
 	WeeklyCount   int16
 	BiweeklyCount int16
+	SemesterHours pgtype.Int4
 }
 
 type Discipline struct {
@@ -431,11 +435,12 @@ type RoomType struct {
 }
 
 type Schedule struct {
-	ID              int64
-	Name            string
-	CreatedAt       pgtype.Timestamptz
-	WeightProfileID pgtype.Int8
-	WeightsSnapshot []byte
+	ID               int64
+	Name             string
+	CreatedAt        pgtype.Timestamptz
+	WeightProfileID  pgtype.Int8
+	WeightsSnapshot  []byte
+	TeachingCalendar []byte
 }
 
 type ScheduleJob struct {

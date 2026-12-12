@@ -10,27 +10,31 @@ const DAYS: Record<string, string> = {
   SU: 'sun',
 }
 
-export function serializeSchedule(schedule: Schedule): string {
+export function serializeSchedule(schedule: Schedule, placedOnly = false): string {
   const unplaced = schedule.lessons.filter((lesson) => !lesson.placed)
-  if (unplaced.length > 0) {
-    throw new Error(`Нельзя экспортировать TTX/1: не размещено занятий — ${unplaced.length}.`)
+  if (unplaced.length > 0 && !placedOnly) {
+    throw new Error(`Нельзя экспортировать полное расписание: не размещено занятий — ${unplaced.length}.`)
   }
 
+  const lessons = placedOnly ? schedule.lessons.filter((lesson) => lesson.placed) : schedule.lessons
+
+  const teachingWeeks = schedule.teaching_weeks
   const groups = new Set(
-    schedule.lessons.flatMap((lesson) => lessonAudience(lesson).map(({ group }) => group)),
+    lessons.flatMap((lesson) => lessonAudience(lesson).map(({ group }) => group)),
   )
   const teachers = new Set(
-    schedule.lessons.flatMap((lesson) => (lesson.teacher ? [lesson.teacher] : [])),
+    lessons.flatMap((lesson) => (lesson.teacher ? [lesson.teacher] : [])),
   )
-  const rooms = new Set(schedule.lessons.flatMap((lesson) => (lesson.room ? [lesson.room] : [])))
+  const rooms = new Set(lessons.flatMap((lesson) => (lesson.room ? [lesson.room] : [])))
   const records = [
     {
       kind: 'source',
       id: `schedule-${schedule.id}`,
-      format: 'ttx/1',
+      format: teachingWeeks ? 'ttx/2' : 'ttx/1',
+      ...(teachingWeeks ? { teaching_weeks: teachingWeeks } : {}),
       adapter: 'timetable-generator',
       file: `schedule-${schedule.id}.ttx`,
-      title: schedule.name,
+      title: placedOnly && unplaced.length ? `${schedule.name} · частичный просмотр` : schedule.name,
     },
     ...schedule.periods.map((period) => ({
       kind: 'period',
@@ -48,7 +52,7 @@ export function serializeSchedule(schedule: Schedule): string {
       title: key,
       capacity: null,
     })),
-    ...schedule.lessons.map((lesson) => {
+    ...lessons.map((lesson) => {
       const day = lesson.day ? DAYS[lesson.day] : undefined
       if (!day || !lesson.period) {
         throw new Error(`У занятия «${lesson.discipline}» отсутствует день или номер пары.`)
@@ -66,6 +70,8 @@ export function serializeSchedule(schedule: Schedule): string {
         day,
         period: lesson.period,
         parity: lesson.parity ?? 'every',
+        ...(teachingWeeks ? { weeks: lesson.weeks, duration: lesson.duration } : {}),
+        ...(lesson.alternating_with ? { alternating_with: lesson.alternating_with } : {}),
         lesson_type: lesson.kind,
         discipline: lesson.discipline,
         teachers: lesson.teacher ? [lesson.teacher] : [],

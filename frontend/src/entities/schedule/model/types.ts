@@ -26,9 +26,17 @@ export interface Schedule {
   days: number
   periods_per_day: number
   periods: { number: number; starts_at: string; ends_at: string }[]
+  teaching_weeks?: number[]
+  ready?: boolean
+  missing_hours?: number
+  violations?: { message: string; lesson_ids: number[] }[]
   lessons: {
     id: number
     placed: boolean
+    pinned?: boolean
+    weeks?: number[]
+    duration?: number
+    alternating_with?: number
     day?: string
     period?: number
     parity?: 'every' | 'odd' | 'even'

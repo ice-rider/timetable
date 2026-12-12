@@ -22,6 +22,7 @@ type PortableDataset struct {
 	Version         int                           `json:"version"`
 	Name            string                        `json:"name,omitempty"`
 	SourceNotes     []string                      `json:"source_notes,omitempty"`
+	ExactWeeks      bool                          `json:"exact_weeks,omitempty"`
 	SemesterWeeks   int                           `json:"semester_weeks"`
 	TimeGrid        PortableTimeGrid              `json:"time_grid"`
 	Periods         []PortablePeriod              `json:"periods"`
@@ -287,7 +288,20 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 		if err != nil {
 			return nil, fmt.Errorf("curriculum_items[%d]: %w", i, err)
 		}
-		it := Item{Discipline: disc, Kind: v.Kind, Teacher: teacher, RoomType: v.RoomType, Weekly: weekly, Biweekly: biweekly}
+		if p.ExactWeeks {
+			blockHours := 2
+			if v.Kind == db.LessonKindLab && v.SemesterHours%4 == 0 {
+				blockHours = 4
+			}
+			needed := (v.SemesterHours + blockHours*p.SemesterWeeks - 1) / (blockHours * p.SemesterWeeks)
+			if weekly+biweekly < needed {
+				weekly, biweekly = needed, 0
+			}
+			if weekly+biweekly == 0 {
+				weekly = 1
+			}
+		}
+		it := Item{Discipline: disc, Kind: v.Kind, Teacher: teacher, RoomType: v.RoomType, SemesterHours: v.SemesterHours, Weekly: weekly, Biweekly: biweekly}
 		seenAudience := map[string]bool{}
 		for _, member := range v.Audience {
 			g, ok := groupIndex[member.Group]
@@ -381,7 +395,7 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 		p.CurriculumItems = append(p.CurriculumItems, PortableCurriculumItem{
 			Discipline: fmt.Sprintf("discipline-%d", v.Discipline+1), Kind: v.Kind,
 			Teacher: fmt.Sprintf("teacher-%d", v.Teacher+1), RoomType: v.RoomType,
-			SemesterHours: (2*v.Weekly + v.Biweekly) * p.SemesterWeeks, Audience: audience,
+			SemesterHours: exactHours(v, p.SemesterWeeks), Audience: audience,
 		})
 	}
 	return p
@@ -449,4 +463,11 @@ func clockMinutes(s string) (int, error) {
 
 func clockString(minutes int) string {
 	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+}
+
+func exactHours(item Item, weeks int) int {
+	if item.SemesterHours > 0 {
+		return item.SemesterHours
+	}
+	return ProjectedSemesterHours(item.Weekly, item.Biweekly, weeks)
 }

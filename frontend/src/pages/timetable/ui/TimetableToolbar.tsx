@@ -15,6 +15,9 @@ interface Props {
   view: TimetableView
   viewPreferences: ScheduleViewPreferences
   setViewPreferences: Dispatch<SetStateAction<ScheduleViewPreferences>>
+  teachingWeeks?: number[]
+  actualWeek?: number
+  setActualWeek?: (week: number) => void
   compactTeachers: boolean
   setCompactTeachers: (checked: boolean) => void
 }
@@ -25,6 +28,9 @@ export function TimetableToolbar({
   viewPreferences,
   setViewPreferences,
   compactTeachers,
+  teachingWeeks,
+  actualWeek,
+  setActualWeek,
   setCompactTeachers,
 }: Props) {
   const {
@@ -107,7 +113,22 @@ export function TimetableToolbar({
         </>
       )}
 
-      {screen !== 'violations' && <ParityTabs value={tab} onChange={setTab} />}
+      {screen !== 'violations' && Boolean(teachingWeeks?.length) && (
+        <select
+          className="app-input"
+          aria-label="Учебная неделя"
+          value={actualWeek}
+          onChange={(event) => setActualWeek?.(Number(event.target.value))}
+        >
+          <option value={0}>Двухнедельный вид</option>
+          {teachingWeeks?.map((n) => (
+            <option key={n} value={n}>
+              Неделя {n}
+            </option>
+          ))}
+        </select>
+      )}
+      {screen !== 'violations' && !actualWeek && <ParityTabs value={tab} onChange={setTab} />}
     </div>
   )
 }

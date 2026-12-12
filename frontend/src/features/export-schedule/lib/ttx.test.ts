@@ -95,4 +95,33 @@ describe('serializeSchedule', () => {
       }),
     ).toThrow('не размещено занятий — 1')
   })
+
+  it('opens a diagnostic preview with placed lessons only', () => {
+    const records = serializeSchedule({
+      ...schedule,
+      lessons: [schedule.lessons[0]!, { ...schedule.lessons[0]!, id: 13, placed: false, day: undefined }],
+    }, true).trim().split('\n').map((line) => JSON.parse(line) as { kind: string; id?: number; title?: string })
+    expect(records[0]?.title).toContain('частичный просмотр')
+    expect(records.filter((record) => record.kind === 'lesson').map((record) => record.id)).toEqual([12])
+  })
+})
+
+it('exports both alternating blocks with their exact teaching weeks', () => {
+  const base = schedule.lessons[0]!
+  const batch = serializeSchedule({
+    ...schedule,
+    teaching_weeks: [1, 2, 5, 6, 9, 10, 13, 14],
+    lessons: [
+      { ...base, id: 1, duration: 2, weeks: [1, 5, 9, 13], alternating_with: 2 },
+      { ...base, id: 2, duration: 2, weeks: [2, 6, 10, 14], alternating_with: 1 },
+    ],
+  })
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  expect(batch[0]).toMatchObject({ format: 'ttx/2', teaching_weeks: [1, 2, 5, 6, 9, 10, 13, 14] })
+  expect(batch.filter((record) => record.kind === 'lesson')).toMatchObject([
+    { id: 1, duration: 2, weeks: [1, 5, 9, 13], alternating_with: 2 },
+    { id: 2, duration: 2, weeks: [2, 6, 10, 14], alternating_with: 1 },
+  ])
 })

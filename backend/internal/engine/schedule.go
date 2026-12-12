@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
@@ -10,10 +11,13 @@ import (
 
 // Assignment is the placement of one lesson.
 type Assignment struct {
-	Placed bool
-	Slot   domain.Slot
-	Room   int32 // None if no room is assigned yet
-	Pinned bool
+	Placed          bool
+	Slot            domain.Slot
+	Room            int32 // None if no room is assigned yet
+	Pinned          bool
+	Duration        uint8
+	Weeks           uint64
+	AlternatingWith domain.LessonID
 }
 
 // Schedule is a mutable assignment of lessons to slots and rooms together with occupancy
@@ -22,8 +26,11 @@ type Assignment struct {
 //
 // A Schedule is not safe for concurrent use; solver workers each own a Clone.
 type Schedule struct {
-	P   *Problem
-	asg []Assignment
+	P              *Problem
+	Semester       *Semester
+	TeachingWeeks  []int
+	MissingReasons map[domain.LessonID]string
+	asg            []Assignment
 
 	cells int // cells per resource row
 
@@ -59,15 +66,18 @@ func NewSchedule(p *Problem) *Schedule {
 // Clone returns an independent deep copy sharing only the immutable Problem.
 func (s *Schedule) Clone() *Schedule {
 	return &Schedule{
-		P:          s.P,
-		asg:        slices.Clone(s.asg),
-		cells:      s.cells,
-		teacherOcc: slices.Clone(s.teacherOcc),
-		roomOcc:    slices.Clone(s.roomOcc),
-		unitOcc:    slices.Clone(s.unitOcc),
-		wholeOcc:   slices.Clone(s.wholeOcc),
-		subOcc:     slices.Clone(s.subOcc),
-		divOcc:     slices.Clone(s.divOcc),
+		P:              s.P,
+		Semester:       s.Semester,
+		TeachingWeeks:  s.TeachingWeeks,
+		MissingReasons: s.MissingReasons,
+		asg:            slices.Clone(s.asg),
+		cells:          s.cells,
+		teacherOcc:     slices.Clone(s.teacherOcc),
+		roomOcc:        slices.Clone(s.roomOcc),
+		unitOcc:        slices.Clone(s.unitOcc),
+		wholeOcc:       slices.Clone(s.wholeOcc),
+		subOcc:         slices.Clone(s.subOcc),
+		divOcc:         slices.Clone(s.divOcc),
 	}
 }
 
@@ -103,27 +113,83 @@ var (
 // placement. It validates only structural properties: the slot is in the grid, its parity
 // matches the lesson and the room exists. Conflicts are allowed and counted.
 func (s *Schedule) Place(l int32, slot domain.Slot, room int32) error {
-	if err := s.CanPlace(l, slot, room); err != nil {
+	return s.Set(l, Assignment{Placed: true, Slot: slot, Room: room, Pinned: s.asg[l].Pinned})
+}
+
+func (s *Schedule) Set(l int32, a Assignment) error {
+	if err := s.CanSet(l, a); err != nil {
 		return err
 	}
 	s.Unplace(l)
-	s.asg[l] = Assignment{Placed: true, Slot: slot, Room: room, Pinned: s.asg[l].Pinned}
-	s.apply(l, +1)
+	s.asg[l] = a
+	if a.Placed {
+		s.apply(l, 1)
+	}
 	return nil
 }
 
-// CanPlace reports whether Place would accept the arguments.
 func (s *Schedule) CanPlace(l int32, slot domain.Slot, room int32) error {
-	if !s.P.Grid.Contains(slot) {
-		return fmt.Errorf("%w: %v", ErrSlotOutOfGrid, slot)
+	return s.CanSet(l, Assignment{Placed: true, Slot: slot, Room: room})
+}
+
+func (s *Schedule) CanSet(l int32, a Assignment) error {
+	if !a.Placed {
+		return nil
 	}
-	if s.P.Lessons[l].Biweekly != (slot.Parity != domain.EveryWeek) {
-		return fmt.Errorf("%w: lesson %d, slot %v", ErrParityMismatch, s.P.Lessons[l].ID, slot)
+	if !s.P.Grid.Contains(a.Slot) || int(a.Slot.Period)+a.Length()-1 > int(s.P.Grid.PeriodsPerDay) {
+		return fmt.Errorf("%w: %v", ErrSlotOutOfGrid, a.Slot)
 	}
-	if room != None && (room < 0 || int(room) >= len(s.P.Rooms)) {
-		return fmt.Errorf("%w: %d", ErrUnknownRoom, room)
+	if a.Weeks == 0 && s.P.Lessons[l].Biweekly != (a.Slot.Parity != domain.EveryWeek) {
+		return fmt.Errorf("%w: lesson %d, slot %v", ErrParityMismatch, s.P.Lessons[l].ID, a.Slot)
+	}
+	if a.Room != None && (a.Room < 0 || int(a.Room) >= len(s.P.Rooms)) {
+		return fmt.Errorf("%w: %d", ErrUnknownRoom, a.Room)
 	}
 	return nil
+}
+
+const AllWeeks uint64 = (1 << 52) - 1
+const OddWeeks uint64 = AllWeeks & 0x5555555555555555
+
+func (a Assignment) Length() int { return max(1, int(a.Duration)) }
+
+func (a Assignment) WeekMask() uint64 {
+	if a.Weeks != 0 {
+		return a.Weeks
+	}
+	switch a.Slot.Parity {
+	case domain.OddWeek:
+		return OddWeeks
+	case domain.EvenWeek:
+		return AllWeeks ^ OddWeeks
+	default:
+		return AllWeeks
+	}
+}
+
+func (a Assignment) TeachingWeeks() []int {
+	var weeks []int
+	for mask := a.Weeks; mask != 0; mask &= mask - 1 {
+		weeks = append(weeks, bits.TrailingZeros64(mask)+1)
+	}
+	return weeks
+}
+
+func (a Assignment) Overlaps(b Assignment) bool {
+	return a.Slot.Day == b.Slot.Day && a.WeekMask()&b.WeekMask() != 0 &&
+		int(a.Slot.Period) < int(b.Slot.Period)+b.Length() &&
+		int(b.Slot.Period) < int(a.Slot.Period)+a.Length()
+}
+
+// AvailabilityCells returns the weekly grid cells used by configured availability.
+func (a Assignment) AvailabilityCells(g domain.Grid) []int {
+	var cells []int
+	for offset := range a.Length() {
+		slot := a.Slot
+		slot.Period += uint8(offset)
+		cells = append(cells, g.Cells(slot)...)
+	}
+	return cells
 }
 
 // Unplace removes lesson l from the schedule. It is a no-op for unplaced lessons.
@@ -142,7 +208,7 @@ func (s *Schedule) SetPinned(l int32, pinned bool) { s.asg[l].Pinned = pinned }
 func (s *Schedule) apply(l int32, delta int) {
 	a := s.asg[l]
 	les := &s.P.Lessons[l]
-	for _, c := range s.P.Grid.Cells(a.Slot) {
+	for _, c := range a.AvailabilityCells(s.P.Grid) {
 		bump(s.teacherOcc, int(les.Teacher)*s.cells+c, delta)
 		if a.Room != None {
 			bump(s.roomOcc, int(a.Room)*s.cells+c, delta)

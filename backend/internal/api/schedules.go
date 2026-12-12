@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/edit"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
 	"github.com/istu-pro-dev/timetable/backend/internal/generation"
@@ -21,6 +22,10 @@ type scheduleSummary struct {
 }
 
 type scheduleDetail struct {
+	TeachingWeeks  []int                      `json:"teaching_weeks,omitempty"`
+	Ready          bool                       `json:"ready"`
+	MissingHours   int                        `json:"missing_hours"`
+	Violations     []edit.Violation           `json:"violations,omitempty"`
 	ID             int64                      `json:"id"`
 	Name           string                     `json:"name"`
 	CreatedAt      time.Time                  `json:"created_at"`
@@ -80,12 +85,15 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 		assignments := sch.Assignments()
 		lessons := make([]generation.PreviewLesson, 0, len(p.Lessons))
 		placed := 0
-		for i, lesson := range p.Lessons {
+		for i := range p.Lessons {
+			if sch.Semester != nil && sch.Semester.Plans[i].Duration == 0 {
+				continue
+			}
 			a := assignments[i]
 			if a.Placed {
 				placed++
 			}
-			lessons = append(lessons, generation.DescribeLesson(p, lesson, a))
+			lessons = append(lessons, generation.DescribeScheduleLesson(sch, int32(i)))
 		}
 		hardViolations, _ := hard.Split(hard.Check(sch, nil))
 		weights := weightsForSchedule(row)
@@ -94,11 +102,21 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 			id := row.WeightProfileID.Int64
 			weightProfileID = &id
 		}
+		var teachingWeeks []int
+		var missingHours int
+		hardCount := len(hardViolations)
+		if sch.Semester != nil {
+			teachingWeeks = sch.Semester.Config.Weeks
+			hardCount = hard.ConflictCount(hardViolations)
+			missingHours, _ = hard.MissingSemesterHours(sch)
+		}
 		return scheduleDetail{
+			TeachingWeeks: teachingWeeks, Ready: placed == len(lessons) && len(hardViolations) == 0,
+			MissingHours: missingHours, Violations: edit.ConvertViolations(p, hardViolations),
 			ID: row.ID, Name: row.Name, CreatedAt: row.CreatedAt.Time,
 			Days: int(grid.Days), PeriodsPerDay: int(grid.PeriodsPerDay),
 			Periods: mapSlice(periodRows, toPeriod), Lessons: lessons, Placed: placed,
-			HardViolations:  len(hardViolations),
+			HardViolations:  hardCount,
 			SoftPenalty:     soft.New(p).Full(sch).Total(weights),
 			WeightsSnapshot: weightsSnapshot(weights),
 			WeightProfileID: weightProfileID,

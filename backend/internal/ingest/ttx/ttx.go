@@ -14,19 +14,21 @@ import (
 
 // Format is the value of Source.Format.
 const Format = "ttx/1"
+const TeachingFormat = "ttx/2"
 
 // Days are the day codes used by lessons, Monday first.
 var Days = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
 // Source describes where a batch comes from.
 type Source struct {
-	Kind    string `json:"kind"`
-	ID      string `json:"id"`
-	Format  string `json:"format"`
-	Adapter string `json:"adapter"`
-	File    string `json:"file,omitempty"`
-	SHA256  string `json:"sha256,omitempty"`
-	Title   string `json:"title,omitempty"`
+	TeachingWeeks []int  `json:"teaching_weeks,omitempty"`
+	Kind          string `json:"kind"`
+	ID            string `json:"id"`
+	Format        string `json:"format"`
+	Adapter       string `json:"adapter"`
+	File          string `json:"file,omitempty"`
+	SHA256        string `json:"sha256,omitempty"`
+	Title         string `json:"title,omitempty"`
 }
 
 // Period is one entry of the bell schedule.
@@ -92,21 +94,24 @@ type Member struct {
 
 // Lesson is one observed lesson: one audience in one slot.
 type Lesson struct {
-	Kind       string            `json:"kind"`
-	ID         int               `json:"id"`
-	Refs       []Ref             `json:"refs"`
-	Audience   []Member          `json:"audience"`
-	Day        string            `json:"day"`
-	Period     int               `json:"period"`
-	Parity     string            `json:"parity"` // every, odd (числитель), even (знаменатель)
-	LessonType string            `json:"lesson_type"`
-	Discipline string            `json:"discipline"`
-	Teachers   []string          `json:"teachers"`
-	Room       string            `json:"room,omitempty"`
-	Place      string            `json:"place,omitempty"`
-	Raw        map[string]string `json:"raw,omitempty"`
-	Note       string            `json:"note,omitempty"`
-	Flags      []string          `json:"flags,omitempty"`
+	Weeks           []int             `json:"weeks,omitempty"`
+	Duration        int               `json:"duration,omitempty"`
+	AlternatingWith int               `json:"alternating_with,omitempty"`
+	Kind            string            `json:"kind"`
+	ID              int               `json:"id"`
+	Refs            []Ref             `json:"refs"`
+	Audience        []Member          `json:"audience"`
+	Day             string            `json:"day"`
+	Period          int               `json:"period"`
+	Parity          string            `json:"parity"` // every, odd (числитель), even (знаменатель)
+	LessonType      string            `json:"lesson_type"`
+	Discipline      string            `json:"discipline"`
+	Teachers        []string          `json:"teachers"`
+	Room            string            `json:"room,omitempty"`
+	Place           string            `json:"place,omitempty"`
+	Raw             map[string]string `json:"raw,omitempty"`
+	Note            string            `json:"note,omitempty"`
+	Flags           []string          `json:"flags,omitempty"`
 }
 
 // Issue is a data-quality finding of the adapter, tied to a source cell.
@@ -136,7 +141,13 @@ func Write(w io.Writer, b *Batch) error {
 	enc.SetEscapeHTML(false)
 	put := func(v any) error { return enc.Encode(v) }
 	src := b.Source
-	src.Kind, src.Format = "source", Format
+	src.Kind = "source"
+	if src.Format == "" {
+		src.Format = Format
+	}
+	if src.Format != Format && src.Format != TeachingFormat {
+		return fmt.Errorf("%w: unsupported source format %q", ErrFormat, src.Format)
+	}
 	if err := put(src); err != nil {
 		return err
 	}
@@ -285,6 +296,16 @@ func (b *Batch) Validate() error {
 	for _, p := range b.Places {
 		places[p.Key] = true
 	}
+	calendar := map[int]bool{}
+	for _, week := range b.Source.TeachingWeeks {
+		if week < 1 || week > 52 || calendar[week] {
+			return fmt.Errorf("%w: invalid teaching week", ErrFormat)
+		}
+		calendar[week] = true
+	}
+	if b.Source.Format == TeachingFormat && len(calendar) == 0 {
+		return fmt.Errorf("%w: ttx/2 requires a teaching calendar", ErrFormat)
+	}
 	ids := map[int]bool{}
 	for i := range b.Lessons {
 		l := &b.Lessons[i]
@@ -298,6 +319,25 @@ func (b *Batch) Validate() error {
 		}
 		if l.Period < 1 || len(periods) > 0 && !periods[l.Period] {
 			return fmt.Errorf("%w: %s: unknown period %d", ErrFormat, at, l.Period)
+		}
+		if b.Source.Format == TeachingFormat {
+			if l.Duration < 1 || l.Duration > 16 || l.Period+l.Duration-1 > 16 || len(l.Weeks) == 0 {
+				return fmt.Errorf("%w: %s: invalid duration or teaching weeks", ErrFormat, at)
+			}
+			seen := map[int]bool{}
+			for _, week := range l.Weeks {
+				if !calendar[week] || seen[week] {
+					return fmt.Errorf("%w: %s: invalid teaching week", ErrFormat, at)
+				}
+				seen[week] = true
+			}
+			for period := l.Period; period < l.Period+l.Duration; period++ {
+				if len(periods) > 0 && !periods[period] {
+					return fmt.Errorf("%w: %s: unknown period %d", ErrFormat, at, period)
+				}
+			}
+		} else if l.Duration != 0 || len(l.Weeks) != 0 || l.AlternatingWith != 0 {
+			return fmt.Errorf("%w: %s: exact weeks require ttx/2", ErrFormat, at)
 		}
 		if l.Parity == "" {
 			l.Parity = "every"
@@ -339,6 +379,20 @@ func (b *Batch) Validate() error {
 		if l.Place != "" && !places[l.Place] {
 			places[l.Place] = true
 			b.Places = append(b.Places, Place{Key: l.Place, Title: l.Place, Virtual: true})
+		}
+	}
+	byID := map[int]Lesson{}
+	for _, l := range b.Lessons {
+		byID[l.ID] = l
+	}
+	for _, l := range b.Lessons {
+		if l.AlternatingWith == 0 {
+			continue
+		}
+		other, ok := byID[l.AlternatingWith]
+		if !ok || l.ID == other.ID || other.AlternatingWith != l.ID || l.Day != other.Day || l.Period != other.Period || l.Duration != other.Duration ||
+			slices.ContainsFunc(l.Weeks, func(week int) bool { return slices.Contains(other.Weeks, week) }) {
+			return fmt.Errorf("%w: lesson %d has an invalid alternating partner", ErrFormat, l.ID)
 		}
 	}
 	return nil

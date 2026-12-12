@@ -24,3 +24,6 @@ ALTER TABLE teachers ALTER COLUMN id RESTART WITH 1;
 
 -- name: ResetSeedDisciplineIDs :exec
 ALTER TABLE disciplines ALTER COLUMN id RESTART WITH 1;
+
+-- name: SetCurriculumSemesterHours :exec
+UPDATE curriculum_items SET semester_hours = $2 WHERE id = $1;

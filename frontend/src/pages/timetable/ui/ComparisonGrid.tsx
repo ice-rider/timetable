@@ -3,6 +3,7 @@ import type { Day, Period } from '@/entities/review-report'
 import { dayLong } from '../model/labels.ts'
 import { matchesParity, type ParityTab } from '../model/parity.ts'
 import type { EntityWeek } from '../model/schedule.ts'
+import { alternatingCards } from '@/shared/ui/lesson-card/alternating'
 import { LessonCard, type LessonCardVariant } from './LessonCard.tsx'
 
 export interface ComparisonSide {
@@ -148,15 +149,21 @@ function ComparisonWeek({
                     ) : (
                       sides.map((side, index) => (
                         <td key={index} className="comparison-side">
+                          {lessons[index]?.some((lesson) => lesson.period < period.n) && (
+                            <span className="slot-lesson-meta">Продолжение блока</span>
+                          )}
                           {lessons[index]?.length ? (
-                            lessons[index].map((lesson) => (
+                            alternatingCards(
+                              lessons[index].filter((lesson) => lesson.period === period.n),
+                            ).map((rows) => (
                               <LessonCard
-                                key={lesson.id}
-                                lesson={lesson}
+                                key={rows[0]!.id}
+                                lesson={rows[0]!}
+                                rows={rows}
                                 variant={side.variant}
                                 group={side.week.group}
                                 showWeek={Boolean(caption)}
-                                violated={violated.has(lesson.id)}
+                                violated={rows.some((lesson) => violated.has(lesson.id))}
                                 dense={dense}
                               />
                             ))

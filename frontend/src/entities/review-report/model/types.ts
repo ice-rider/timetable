@@ -17,6 +17,7 @@ export interface Period {
   end: string
 }
 export interface Source {
+  teaching_weeks?: number[]
   id: string
   adapter: string
   file?: string
@@ -75,6 +76,9 @@ export interface Issue {
 }
 
 export interface Lesson {
+  weeks?: number[]
+  duration?: number
+  alternating_with?: number
   id: number
   refs: SourceRef[]
   audience: AudienceMember[]

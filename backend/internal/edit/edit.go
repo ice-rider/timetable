@@ -54,7 +54,7 @@ type Change struct {
 	// Unplace removes the lesson from the schedule; Slot and Room are ignored.
 	Unplace bool `json:"unplace,omitempty"`
 	Slot    Slot `json:"slot"`
-	// Room is 0 when the lesson has no room.
+	// Room 0 keeps the assigned room for exact-week schedules.
 	Room domain.RoomID `json:"room_id,omitempty"`
 	// Pinned sets the pinned flag; nil keeps the current value.
 	Pinned *bool `json:"pinned,omitempty"`
@@ -93,6 +93,7 @@ type Evaluation struct {
 
 // Errors.
 var (
+	ErrInvalidChange    = errors.New("invalid schedule change")
 	ErrUnknownLesson    = errors.New("unknown lesson")
 	ErrUnknownRoom      = errors.New("unknown room")
 	ErrScheduleNotFound = errors.New("schedule not found")
@@ -207,16 +208,30 @@ func (s *Service) evaluate(p *engine.Problem, sch *engine.Schedule, changes []Ch
 
 func toMove(p *engine.Problem, sch *engine.Schedule, changes []Change) (move.Move, error) {
 	var m move.Move
+	explicit := map[int32]bool{}
 	for _, c := range changes {
 		l, ok := p.LessonIndex(c.Lesson)
 		if !ok {
 			return m, fmt.Errorf("%w: %d", ErrUnknownLesson, c.Lesson)
 		}
+		if explicit[l] {
+			return m, fmt.Errorf("%w: lesson %d appears twice", ErrInvalidChange, c.Lesson)
+		}
+		explicit[l] = true
 		to := sch.Assignment(l)
+		if to.Pinned && sch.Semester != nil {
+			return m, engine.ErrPinned
+		}
+		if c.Unplace && to.Weeks != 0 {
+			return m, fmt.Errorf("%w: exact-week blocks cannot be removed", ErrInvalidChange)
+		}
 		if c.Unplace {
 			to = engine.Assignment{Room: engine.None, Pinned: to.Pinned}
 		} else {
 			room := engine.None
+			if sch.Semester != nil && to.Placed {
+				room = to.Room
+			}
 			if c.Room != 0 {
 				r, ok := p.RoomIndex(c.Room)
 				if !ok {
@@ -228,12 +243,50 @@ func toMove(p *engine.Problem, sch *engine.Schedule, changes []Change) (move.Mov
 			if err != nil {
 				return m, err
 			}
-			to = engine.Assignment{Placed: true, Slot: slot, Room: room, Pinned: to.Pinned}
+			if sch.Semester != nil {
+				if to.Weeks == 0 {
+					plan := sch.Semester.Plans[l]
+					if len(plan.Recurrence) == 0 {
+						return m, fmt.Errorf("%w: lesson has no exact-week recurrence", ErrInvalidChange)
+					}
+					recurrence := plan.Recurrence[0]
+					for _, r := range plan.Recurrence {
+						if r.Parity == slot.Parity {
+							recurrence = r
+							break
+						}
+					}
+					to = plan.Assignment(slot, room, recurrence)
+				}
+				slot.Parity = to.Slot.Parity
+			}
+			to.Placed, to.Slot, to.Room = true, slot, room
 		}
 		if c.Pinned != nil {
 			to.Pinned = *c.Pinned
 		}
 		m.Changes = append(m.Changes, move.Change{Lesson: l, To: to})
+	}
+	for _, change := range m.Changes {
+		if change.To.AlternatingWith == 0 {
+			continue
+		}
+		partner, ok := p.LessonIndex(change.To.AlternatingWith)
+		if !ok {
+			return m, ErrUnknownLesson
+		}
+		if explicit[partner] {
+			continue
+		}
+		other := sch.Assignment(partner)
+		if !other.Placed {
+			return m, fmt.Errorf("%w: both linked subgroups require placements", ErrInvalidChange)
+		}
+		if other.Pinned {
+			return m, engine.ErrPinned
+		}
+		other.Slot.Day, other.Slot.Period = change.To.Slot.Day, change.To.Slot.Period
+		m.Changes = append(m.Changes, move.Change{Lesson: partner, To: other})
 	}
 	if len(m.Changes) == 0 {
 		return m, move.ErrEmptyMove
@@ -243,13 +296,17 @@ func toMove(p *engine.Problem, sch *engine.Schedule, changes []Change) (move.Mov
 
 // Placement is the stored state of one lesson, used for audit before/after.
 type Placement struct {
-	Lesson domain.LessonID `json:"lesson_id"`
-	Placed bool            `json:"placed"`
-	Day    string          `json:"day,omitempty"`
-	Period uint8           `json:"period,omitempty"`
-	Parity string          `json:"parity,omitempty"`
-	Room   domain.RoomID   `json:"room_id,omitempty"`
-	Pinned bool            `json:"pinned"`
+	Lesson          domain.LessonID `json:"lesson_id"`
+	Placed          bool            `json:"placed"`
+	Day             string          `json:"day,omitempty"`
+	Period          uint8           `json:"period,omitempty"`
+	Parity          string          `json:"parity,omitempty"`
+	Room            domain.RoomID   `json:"room_id,omitempty"`
+	Pinned          bool            `json:"pinned"`
+	Duration        uint8           `json:"duration,omitempty"`
+	Weeks           []int           `json:"weeks,omitempty"`
+	AlternatingWith domain.LessonID `json:"alternating_with,omitempty"`
+	weekMask        uint64
 }
 
 func snapshot(p *engine.Problem, sch *engine.Schedule, lessons []int32) []Placement {
@@ -258,6 +315,7 @@ func snapshot(p *engine.Problem, sch *engine.Schedule, lessons []int32) []Placem
 		a := sch.Assignment(l)
 		pl := Placement{Lesson: p.Lessons[l].ID, Placed: a.Placed, Pinned: a.Pinned}
 		if a.Placed {
+			pl.Duration, pl.Weeks, pl.AlternatingWith, pl.weekMask = a.Duration, a.TeachingWeeks(), a.AlternatingWith, a.Weeks
 			pl.Day, pl.Period, pl.Parity = a.Slot.Day.String(), a.Slot.Period, a.Slot.Parity.String()
 			if a.Room != engine.None {
 				pl.Room = p.Rooms[a.Room].ID
@@ -291,7 +349,7 @@ func write(ctx context.Context, q *db.Queries, scheduleID int64, placements []Pl
 		if pl.Room != 0 {
 			params.RoomID = pgtype.Int8{Int64: int64(pl.Room), Valid: true}
 		}
-		if err := q.UpsertAssignment(ctx, params); err != nil {
+		if err := store.WriteAssignment(ctx, q, params, engine.Assignment{Duration: pl.Duration, Weeks: pl.weekMask, AlternatingWith: pl.AlternatingWith}); err != nil {
 			return err
 		}
 	}

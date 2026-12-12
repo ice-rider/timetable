@@ -12,7 +12,7 @@ import (
 )
 
 const createSchedule = `-- name: CreateSchedule :one
-INSERT INTO schedules (name) VALUES ($1) RETURNING id, name, created_at, weight_profile_id, weights_snapshot
+INSERT INTO schedules (name) VALUES ($1) RETURNING id, name, created_at, weight_profile_id, weights_snapshot, teaching_calendar
 `
 
 func (q *Queries) CreateSchedule(ctx context.Context, name string) (Schedule, error) {
@@ -24,6 +24,7 @@ func (q *Queries) CreateSchedule(ctx context.Context, name string) (Schedule, er
 		&i.CreatedAt,
 		&i.WeightProfileID,
 		&i.WeightsSnapshot,
+		&i.TeachingCalendar,
 	)
 	return i, err
 }
@@ -58,7 +59,7 @@ func (q *Queries) DeleteSchedule(ctx context.Context, id int64) (int64, error) {
 }
 
 const getSchedule = `-- name: GetSchedule :one
-SELECT id, name, created_at, weight_profile_id, weights_snapshot FROM schedules WHERE id = $1
+SELECT id, name, created_at, weight_profile_id, weights_snapshot, teaching_calendar FROM schedules WHERE id = $1
 `
 
 func (q *Queries) GetSchedule(ctx context.Context, id int64) (Schedule, error) {
@@ -70,12 +71,47 @@ func (q *Queries) GetSchedule(ctx context.Context, id int64) (Schedule, error) {
 		&i.CreatedAt,
 		&i.WeightProfileID,
 		&i.WeightsSnapshot,
+		&i.TeachingCalendar,
 	)
 	return i, err
 }
 
+const insertTeachingAssignment = `-- name: InsertTeachingAssignment :exec
+INSERT INTO assignments (schedule_id, lesson_id, day, period, parity, room_id, pinned, duration, weeks, alternating_with)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+`
+
+type InsertTeachingAssignmentParams struct {
+	ScheduleID      int64
+	LessonID        int64
+	Day             int16
+	Period          int16
+	Parity          Parity
+	RoomID          pgtype.Int8
+	Pinned          bool
+	Duration        int16
+	Weeks           int64
+	AlternatingWith pgtype.Int8
+}
+
+func (q *Queries) InsertTeachingAssignment(ctx context.Context, arg InsertTeachingAssignmentParams) error {
+	_, err := q.db.Exec(ctx, insertTeachingAssignment,
+		arg.ScheduleID,
+		arg.LessonID,
+		arg.Day,
+		arg.Period,
+		arg.Parity,
+		arg.RoomID,
+		arg.Pinned,
+		arg.Duration,
+		arg.Weeks,
+		arg.AlternatingWith,
+	)
+	return err
+}
+
 const listAssignments = `-- name: ListAssignments :many
-SELECT schedule_id, lesson_id, day, period, parity, room_id, pinned, cells, teacher_id FROM assignments WHERE schedule_id = $1 ORDER BY lesson_id
+SELECT schedule_id, lesson_id, day, period, parity, room_id, pinned, cells, teacher_id, duration, weeks, alternating_with FROM assignments WHERE schedule_id = $1 ORDER BY lesson_id
 `
 
 func (q *Queries) ListAssignments(ctx context.Context, scheduleID int64) ([]Assignment, error) {
@@ -97,6 +133,9 @@ func (q *Queries) ListAssignments(ctx context.Context, scheduleID int64) ([]Assi
 			&i.Pinned,
 			&i.Cells,
 			&i.TeacherID,
+			&i.Duration,
+			&i.Weeks,
+			&i.AlternatingWith,
 		); err != nil {
 			return nil, err
 		}
@@ -109,7 +148,7 @@ func (q *Queries) ListAssignments(ctx context.Context, scheduleID int64) ([]Assi
 }
 
 const listSchedules = `-- name: ListSchedules :many
-SELECT id, name, created_at, weight_profile_id, weights_snapshot FROM schedules ORDER BY created_at DESC, id DESC
+SELECT id, name, created_at, weight_profile_id, weights_snapshot, teaching_calendar FROM schedules ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListSchedules(ctx context.Context) ([]Schedule, error) {
@@ -127,6 +166,7 @@ func (q *Queries) ListSchedules(ctx context.Context) ([]Schedule, error) {
 			&i.CreatedAt,
 			&i.WeightProfileID,
 			&i.WeightsSnapshot,
+			&i.TeachingCalendar,
 		); err != nil {
 			return nil, err
 		}
@@ -147,6 +187,20 @@ func (q *Queries) LockSchedule(ctx context.Context, id int64) (int64, error) {
 	var id_2 int64
 	err := row.Scan(&id_2)
 	return id_2, err
+}
+
+const setTeachingCalendar = `-- name: SetTeachingCalendar :exec
+UPDATE schedules SET teaching_calendar = $2 WHERE id = $1
+`
+
+type SetTeachingCalendarParams struct {
+	ID               int64
+	TeachingCalendar []byte
+}
+
+func (q *Queries) SetTeachingCalendar(ctx context.Context, arg SetTeachingCalendarParams) error {
+	_, err := q.db.Exec(ctx, setTeachingCalendar, arg.ID, arg.TeachingCalendar)
+	return err
 }
 
 const updateScheduleWeights = `-- name: UpdateScheduleWeights :exec

@@ -15,6 +15,7 @@ func TestPortableDatasetRoundTrip(t *testing.T) {
 	if got, want := decoded.Counts(), original.Counts(); got != want {
 		t.Fatalf("round-trip counts = %+v, want %+v", got, want)
 	}
+	original.Items[0].SemesterHours = portable.CurriculumItems[0].SemesterHours
 	if !reflect.DeepEqual(decoded.Items[0], original.Items[0]) {
 		t.Fatalf("first curriculum item = %+v, want %+v", decoded.Items[0], original.Items[0])
 	}

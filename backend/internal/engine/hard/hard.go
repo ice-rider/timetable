@@ -101,9 +101,24 @@ func Check(s *engine.Schedule, pol Policy) []Violation {
 	c := checker{s: s, p: s.P, pol: pol}
 	c.conflicts()
 	c.perLesson()
-	c.sameDay()
+	if s.Semester == nil {
+		c.sameDay()
+	} else {
+		c.semesterRules()
+	}
 	slices.SortStableFunc(c.out, func(a, b Violation) int { return int(a.Rule) - int(b.Rule) })
 	return c.out
+}
+
+// ConflictCount counts hard conflicts separately from hours that remain unplaced.
+func ConflictCount(vs []Violation) int {
+	var count int
+	for _, v := range vs {
+		if v.Strictness == Hard && v.Rule != H7Completeness {
+			count++
+		}
+	}
+	return count
 }
 
 // Involving returns the violations that concern at least one of the lessons.
@@ -170,13 +185,17 @@ func (c *checker) conflicts() {
 			continue
 		}
 		les := &c.p.Lessons[l]
-		t := c.p.Grid.TimeIndex(a.Slot)
-		push(bucketKey{TeacherResource, les.Teacher, t}, l)
-		if a.Room != engine.None {
-			push(bucketKey{RoomResource, a.Room, t}, l)
-		}
-		for _, g := range c.lessonGroups(l) {
-			push(bucketKey{GroupResource, g, t}, l)
+		for offset := range a.Length() {
+			slot := a.Slot
+			slot.Period += uint8(offset)
+			t := c.p.Grid.TimeIndex(slot)
+			push(bucketKey{TeacherResource, les.Teacher, t}, l)
+			if a.Room != engine.None {
+				push(bucketKey{RoomResource, a.Room, t}, l)
+			}
+			for _, g := range c.lessonGroups(l) {
+				push(bucketKey{GroupResource, g, t}, l)
+			}
 		}
 	}
 
@@ -188,7 +207,7 @@ func (c *checker) conflicts() {
 		involved := map[int32]bool{}
 		for i, a := range ls {
 			for _, b := range ls[i+1:] {
-				if !c.s.Assignment(a).Slot.Overlaps(c.s.Assignment(b).Slot) {
+				if !c.s.Assignment(a).Overlaps(c.s.Assignment(b)) {
 					continue
 				}
 				if k.kind == GroupResource && !c.audiencesOverlapIn(a, b, k.resource) {
@@ -211,6 +230,7 @@ func (c *checker) conflicts() {
 
 func (c *checker) conflictViolation(k bucketKey, lessons []int32) Violation {
 	slot := c.s.Assignment(lessons[0]).Slot
+	slot.Period = uint8(k.time%int(c.p.Grid.PeriodsPerDay) + 1)
 	slot.Parity = domain.EveryWeek
 	v := Violation{Lessons: lessons, Kind: k.kind, Resource: k.resource, Slot: slot}
 	when := describeSlot(slot)
@@ -269,15 +289,22 @@ func unitsOverlap(x, y engine.Unit) bool {
 func (c *checker) perLesson() {
 	for li := range c.p.Lessons {
 		l := int32(li)
+		if c.s.Semester != nil && c.s.Semester.Plans[l].Duration == 0 {
+			continue
+		}
 		les := &c.p.Lessons[l]
 		a := c.s.Assignment(l)
 		name := c.lessonName(l)
 		if !a.Placed {
-			c.add(Violation{Rule: H7Completeness, Lessons: []int32{l}, Message: "Занятие не поставлено в расписание: " + name})
+			reason := "Занятие не поставлено в расписание"
+			if c.s.Semester != nil {
+				reason = MissingReason(c.s, l)
+			}
+			c.add(Violation{Rule: H7Completeness, Lessons: []int32{l}, Message: reason + ": " + name})
 			continue
 		}
 		when := describeSlot(a.Slot)
-		cells := c.p.Grid.Cells(a.Slot)
+		cells := a.AvailabilityCells(c.p.Grid)
 
 		if slices.ContainsFunc(cells, func(cell int) bool { return c.p.TeacherAvail(les.Teacher, cell) == engine.Unavailable }) {
 			c.add(Violation{

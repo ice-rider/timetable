@@ -34,9 +34,13 @@ var ErrEmptyCurriculum = errors.New("no lessons are configured")
 
 // Options configures one generation run.
 type Options struct {
-	Name   string
-	Budget time.Duration
-	Seed   uint64
+	JobID        string
+	Restore      *SearchState
+	recorder     *searchRecorder
+	Name         string
+	Budget       time.Duration
+	UntilStopped bool
+	Seed         uint64
 	// Weights overrides soft-criterion weights; nil uses soft.DefaultWeights() or WeightProfileID.
 	Weights *soft.Weights
 	// WeightProfileID references a stored weight profile; nil uses defaults.
@@ -197,6 +201,9 @@ func (s *Service) Generate(
 	}
 	opt.Weights = &weights
 	var solved *Solved
+	if opt.Restore != nil && !opt.UntilStopped {
+		opt.Budget = max(time.Nanosecond, opt.Budget-opt.Restore.Elapsed)
+	}
 	if path := os.Getenv("TIMETABLE_SEMESTER_CONFIG"); path != "" {
 		if opt.Resume != nil {
 			return Result{}, fmt.Errorf("exact-week generation requires a new run")
@@ -205,14 +212,24 @@ func (s *Service) Generate(
 		if readErr != nil {
 			return Result{}, readErr
 		}
+		if err := s.prepareSearch(ctx, actor, p, &cfg, &opt); err != nil {
+			return Result{}, err
+		}
 		solved, err = solveSemester(ctx, p, cfg, opt, report)
 	} else {
+		if err := s.prepareSearch(ctx, actor, p, nil, &opt); err != nil {
+			return Result{}, err
+		}
 		solved, err = Solve(ctx, p, opt, report)
 	}
 	if err != nil {
 		return Result{}, err
 	}
-	scheduleID, err := s.save(ctx, actor, p, solved.Schedule, solved.Result, weights, weightProfileID)
+	if opt.Restore != nil {
+		elapsed, _ := time.ParseDuration(solved.Result.Duration)
+		solved.Result.Duration = (elapsed + opt.Restore.Elapsed).String()
+	}
+	scheduleID, err := s.save(ctx, actor, p, solved.Schedule, solved.Result, weights, weightProfileID, opt.JobID)
 	if err != nil {
 		return Result{}, err
 	}
@@ -249,7 +266,10 @@ func Solve(ctx context.Context, p *engine.Problem, opt Options, report func(Prog
 	if opt.Name == "" {
 		opt.Name = "Рабочее расписание"
 	}
-	if opt.Budget <= 0 {
+	if opt.UntilStopped {
+		opt.StopWhenZero = false
+		opt.Budget = time.Minute
+	} else if opt.Budget <= 0 {
 		opt.Budget = time.Minute
 	}
 
@@ -275,7 +295,7 @@ func Solve(ctx context.Context, p *engine.Problem, opt Options, report func(Prog
 	}
 
 	onSnapshot := func(i int, snap stageb.Snapshot) {
-		if opt.StopWhenZero && snapshotZero(snap, weights, len(p.Lessons)) {
+		if (opt.StopWhenZero || opt.UntilStopped) && snapshotZero(snap, weights, len(p.Lessons)) {
 			cancel()
 		}
 		agg.update(i, snap)
@@ -293,17 +313,37 @@ func Solve(ctx context.Context, p *engine.Problem, opt Options, report func(Prog
 			if preCancelled && i == 0 {
 				stageACtx = context.WithoutCancel(runCtx)
 			}
-			outcomes[i] = runSolver(runCtx, stageACtx, p, graph, opt, weights, opt.Seed+uint64(i), i, started, resumeFor(opt.Resume, opt.Seed, i), onSnapshot)
+			resume := resumeFor(opt.Resume, opt.Seed, i)
+			if opt.Restore != nil {
+				resume = &opt.Restore.Workers[i]
+			}
+			outcomes[i] = runSolver(runCtx, stageACtx, p, graph, opt, weights, opt.Seed+uint64(i), i, started, resume, onSnapshot)
 		}(i)
 	}
 	wg.Wait()
-
 	best := outcomes[0]
 	for _, o := range outcomes[1:] {
 		if better(o, best) {
 			best = o
 		}
 	}
+	// Once parked, a cancelled feasibility worker has no live RNG stream.
+	// Restore such workers from the winning state on restart.
+	if opt.UntilStopped {
+		if opt.recorder != nil && ctx.Err() == nil && best.stageBState != nil {
+			opt.recorder.last = time.Time{}
+			clear(opt.recorder.state.Workers)
+			for i, o := range outcomes {
+				state := o.stageBState
+				if state == nil {
+					state = best.stageBState
+				}
+				opt.recorder.worker(i, *state)
+			}
+		}
+		<-ctx.Done()
+	}
+
 	sch := best.sch
 	if sch == nil {
 		sch = engine.NewSchedule(p)
@@ -356,13 +396,26 @@ func runSolver(
 	}
 	out := solverOutcome{solver: solverNo, sch: sch}
 	optimizationBudget := opt.Budget - time.Since(started)
-	if resume != nil || ctx.Err() == nil && optimizationBudget > 0 {
+	if resume != nil || ctx.Err() == nil && (opt.UntilStopped || optimizationBudget > 0) {
 		// Hydrate a resumed schedule even if stopped before optimization starts.
-		optCtx, cancel := context.WithDeadline(ctx, started.Add(opt.Budget))
-		defer cancel()
+		optCtx := ctx
+		if opt.UntilStopped {
+			optimizationBudget = opt.Budget
+		} else {
+			if opt.Restore != nil && resume != nil {
+				optimizationBudget += resume.Elapsed
+			}
+			var cancel context.CancelFunc
+			optCtx, cancel = context.WithDeadline(ctx, started.Add(opt.Budget))
+			defer cancel()
+		}
+		var capture func(stageb.State)
+		if opt.recorder != nil {
+			capture = func(st stageb.State) { opt.recorder.worker(solverNo, st) }
+		}
 		optimizer := stageb.New(graph, sch, stageb.Options{
 			Weights: &weights, Budget: max(optimizationBudget, time.Nanosecond), Seed: seed, MaxSteps: opt.MaxSteps,
-			Resume: resume, StopWhenZero: opt.StopWhenZero,
+			OnCheckpoint: capture, UntilStopped: opt.UntilStopped, Resume: resume, StopWhenZero: opt.StopWhenZero,
 			OnProgress: func(snapshot stageb.Snapshot) {
 				if onSnapshot != nil {
 					onSnapshot(solverNo, snapshot)
@@ -574,7 +627,7 @@ func (s *Service) save(
 	sch *engine.Schedule,
 	result Result,
 	weights soft.Weights,
-	weightProfileID *int64,
+	weightProfileID *int64, jobID string,
 ) (int64, error) {
 	// Saving a full university timetable may require thousands of assignment upserts.
 	// Keep persistence independent from solver cancellation, with enough time for local Postgres.
@@ -626,6 +679,19 @@ func (s *Service) save(
 				Pinned: assignment.Pinned,
 			}, assignment); err != nil {
 				return fmt.Errorf("save lesson %d: %w", p.Lessons[i].ID, err)
+			}
+		}
+		if jobID != "" {
+			status := "completed"
+			if result.Cancelled {
+				status = "cancelled"
+			}
+			count, err := q.FinishSearch(persistCtx, db.FinishSearchParams{ID: jobID, ScheduleID: pgtype.Int8{Int64: schedule.ID, Valid: true}, Status: status})
+			if err != nil {
+				return err
+			}
+			if count != 1 {
+				return errors.New("generation job already finished or missing")
 			}
 		}
 		scheduleID = schedule.ID

@@ -377,3 +377,41 @@ func TestCancelledContinuationKeepsCheckpoint(t *testing.T) {
 		t.Fatal("cancelled continuation lost its best schedule or checkpoint")
 	}
 }
+
+func TestUntilStoppedWaitsAtZero(t *testing.T) {
+	p := testProblem(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ready := make(chan struct{}, 1)
+	done := make(chan *Solved, 1)
+	go func() {
+		solved, _ := Solve(ctx, p, Options{UntilStopped: true, StopWhenZero: true, Parallelism: 2, Weights: &soft.Weights{}, Seed: 1}, func(v Progress) {
+			if v.Preview != nil && v.SoftPenalty == 0 && v.HardViolations == 0 && v.Placed == len(p.Lessons) {
+				select {
+				case ready <- struct{}{}:
+				default:
+				}
+			}
+		})
+		done <- solved
+	}()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("missing optimum")
+	}
+	select {
+	case <-done:
+		t.Fatal("completed without stop")
+	case <-time.After(30 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case s := <-done:
+		if s == nil || !s.Result.Cancelled || s.Result.SoftPenalty != 0 || s.Result.HardViolations != 0 {
+			t.Fatal("lost optimum")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stop timed out")
+	}
+}

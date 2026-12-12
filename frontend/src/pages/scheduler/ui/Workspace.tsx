@@ -38,7 +38,6 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
           busy={busy}
           starting={generation.start.isPending}
           startError={generation.start.error?.message}
-          continueError={generation.proceed.error?.message}
           lessonCount={dataset.data?.lessons}
           canLoadDemo={Boolean(demoStatus.data?.enabled)}
           notice={notice}
@@ -61,7 +60,6 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
           busy={busy}
           updatedAt={job.dataUpdatedAt}
           stopPending={generation.stop.isPending}
-          continuePending={generation.proceed.isPending}
           stopError={generation.stop.error?.message}
           onStop={generation.stopAndSave}
         />

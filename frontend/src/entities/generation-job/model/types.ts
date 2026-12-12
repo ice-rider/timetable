@@ -29,6 +29,8 @@ export interface GenerationJob {
   soft_penalty: number
   steps: number
   elapsed: string
+  time_mode?: 'duration' | 'until_stopped'
+  duration_seconds?: number
   budget_seconds: number
   preview?: GenerationPreview
   schedule_id?: number

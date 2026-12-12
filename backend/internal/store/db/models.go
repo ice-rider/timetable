@@ -476,6 +476,13 @@ type ScheduleJob struct {
 	UpdatedAt              pgtype.Timestamptz
 }
 
+type SearchCheckpoint struct {
+	JobID     string
+	Latest    []byte
+	Previous  []byte
+	UpdatedAt pgtype.Timestamptz
+}
+
 type Session struct {
 	ID        int64
 	UserID    int64

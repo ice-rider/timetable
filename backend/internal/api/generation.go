@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/auth"
@@ -25,13 +26,15 @@ import (
 )
 
 const (
-	maxGenerationJobs = 8
-	maxGenerationTime = 5 * time.Minute
+	maxGenerationJobs    = 8
+	maxGenerationSeconds = math.MaxInt32 // schedule_jobs.budget_seconds is PostgreSQL integer
 )
 
 var errJobsBusy = errors.New("generation queue is full")
 
 type generateInput struct {
+	TimeMode        string `json:"time_mode"`
+	DurationSeconds *int   `json:"duration_seconds"`
 	Name            string `json:"name"`
 	BudgetSeconds   int    `json:"budget_seconds"`
 	Seed            uint64 `json:"seed"`
@@ -47,13 +50,49 @@ type generateInput struct {
 	Resume                 *stageb.State `json:"-"`
 }
 
+// Zero is reserved for jobs without a deadline in storage.
+func generationBudget(v *validator, mode string, duration *int, legacy int) int {
+	switch mode {
+	case "":
+		if duration != nil {
+			v.addf("duration_seconds", "requires time_mode duration")
+		}
+		if legacy == 0 {
+			return 30
+		}
+		v.between("budget_seconds", int64(legacy), 1, maxGenerationSeconds)
+		return legacy
+	case "duration":
+		if duration == nil || legacy != 0 {
+			v.addf("duration_seconds", "provide duration_seconds alone")
+			return 0
+		}
+		v.between("duration_seconds", int64(*duration), 1, maxGenerationSeconds)
+		return *duration
+	case "until_stopped":
+		if duration != nil || legacy != 0 {
+			v.addf("time_mode", "until_stopped excludes duration_seconds and budget_seconds")
+		}
+	default:
+		v.addf("time_mode", "expected duration or until_stopped")
+	}
+	return 0
+}
+
+func timeMode(seconds int) string {
+	if seconds == 0 {
+		return "until_stopped"
+	}
+	return "duration"
+}
+
 func (in *generateInput) validate() error {
 	var v validator
 	v.text("name", &in.Name, 0, 120)
-	if in.BudgetSeconds == 0 {
-		in.BudgetSeconds = 30
+	in.BudgetSeconds = generationBudget(&v, in.TimeMode, in.DurationSeconds, in.BudgetSeconds)
+	if in.TimeMode == "until_stopped" {
+		in.StopWhenZero = false
 	}
-	v.between("budget_seconds", int64(in.BudgetSeconds), 1, int64(maxGenerationTime/time.Second))
 	if in.WeightProfileID != nil && *in.WeightProfileID <= 0 {
 		v.addf("weight_profile_id", "must be a positive id")
 	}
@@ -68,10 +107,10 @@ func (in *generateInput) validate() error {
 
 func (in *continueInput) validate() error {
 	var v validator
-	if in.BudgetSeconds == 0 {
-		in.BudgetSeconds = 30
+	in.BudgetSeconds = generationBudget(&v, in.TimeMode, in.DurationSeconds, in.BudgetSeconds)
+	if in.TimeMode == "until_stopped" {
+		in.StopWhenZero = false
 	}
-	v.between("budget_seconds", int64(in.BudgetSeconds), 1, int64(maxGenerationTime/time.Second))
 	if err := validateWeights(in.Weights); err != nil {
 		return err
 	}
@@ -84,6 +123,8 @@ func (in *continueInput) validate() error {
 // continueInput configures a continuation of one generation job; it reuses the soft-weight rules
 // of generateInput without a persisted weight profile.
 type continueInput struct {
+	TimeMode           string             `json:"time_mode"`
+	DurationSeconds    *int               `json:"duration_seconds"`
 	Name               string             `json:"name"`
 	BudgetSeconds      int                `json:"budget_seconds"`
 	Seed               uint64             `json:"seed"`
@@ -112,6 +153,8 @@ func validateWeights(weights map[string]float64) error {
 }
 
 type generationJob struct {
+	owner         pgx.Tx
+	restore       *generation.SearchState
 	mu            sync.RWMutex
 	id            string
 	name          string
@@ -138,6 +181,8 @@ type generationJob struct {
 }
 
 type jobView struct {
+	TimeMode               string                     `json:"time_mode"`
+	DurationSeconds        int                        `json:"duration_seconds,omitempty"`
 	ID                     string                     `json:"id"`
 	Status                 string                     `json:"status"`
 	Stage                  string                     `json:"stage"`
@@ -225,6 +270,11 @@ func (m *jobManager) start(actor store.Actor, in generateInput) (jobView, error)
 
 func (m *jobManager) run(ctx context.Context, actor store.Actor, in generateInput, job *generationJob) {
 	defer job.cancel()
+	defer func() {
+		if job.owner != nil {
+			_ = job.owner.Rollback(context.Background())
+		}
+	}()
 	select {
 	case m.workers <- struct{}{}:
 		defer func() { <-m.workers }()
@@ -248,21 +298,48 @@ func (m *jobManager) run(ctx context.Context, actor store.Actor, in generateInpu
 		return
 	}
 
+	if job.owner == nil {
+		claimCtx, stopClaim := context.WithTimeout(ctx, 5*time.Second)
+		owner, err := m.ownSearch(claimCtx, job.id)
+		stopClaim()
+		if err != nil || owner == nil {
+			job.mu.Lock()
+			job.status = "failed"
+			job.err = "could not acquire generation ownership"
+			if ctx.Err() != nil {
+				job.status = "cancelled"
+				job.err = ""
+			}
+			finished := time.Now()
+			job.finishedAt = &finished
+			if err != nil {
+				m.persistJob(context.WithoutCancel(ctx), job)
+			}
+			job.mu.Unlock()
+			return
+		}
+		job.owner = owner
+	}
 	job.mu.Lock()
 	job.status = "running"
 	now := time.Now()
+	if job.restore != nil {
+		now = now.Add(-job.restore.Elapsed)
+	}
 	job.startedAt = &now
 	m.persistJob(context.WithoutCancel(ctx), job)
 	job.mu.Unlock()
 	result, err := m.service.Generate(ctx, actor, generation.Options{
-		Name: in.Name, Budget: time.Duration(in.BudgetSeconds) * time.Second, Seed: in.Seed,
+		JobID: job.id, Restore: job.restore, UntilStopped: in.TimeMode == "until_stopped", Name: in.Name, Budget: time.Duration(in.BudgetSeconds) * time.Second, Seed: in.Seed,
 		WeightProfileID: in.WeightProfileID,
 		Weights:         weightsFromSnapshot(job.weightsSnapshot),
 		Resume:          in.Resume, StopWhenZero: in.StopWhenZero,
 	}, func(p generation.Progress) {
 		job.mu.Lock()
 		job.progress = p
-		m.persistJob(context.WithoutCancel(ctx), job)
+		if p.Stage != "completed" {
+			m.persistJob(context.WithoutCancel(ctx), job)
+		}
 		job.mu.Unlock()
 	})
 	job.mu.Lock()
@@ -494,7 +571,7 @@ func scheduleJobFromDB(row db.ScheduleJob) jobView {
 		_ = json.Unmarshal(row.Result, &result)
 	}
 	v := jobView{
-		ID: row.ID, Status: row.Status, Stage: row.Stage, Progress: int(row.Progress),
+		TimeMode: timeMode(int(row.BudgetSeconds)), DurationSeconds: int(row.BudgetSeconds), ID: row.ID, Status: row.Status, Stage: row.Stage, Progress: int(row.Progress),
 		Lessons: int(row.Lessons), Placed: int(row.Placed), HardViolations: int(row.HardViolations),
 		SoftPenalty: row.SoftPenalty, Steps: row.Steps, Elapsed: row.Elapsed, BudgetSeconds: int(row.BudgetSeconds),
 		Preview: preview, Result: result, WeightProfileID: int64Ptr(row.WeightProfileID),
@@ -593,7 +670,7 @@ func (m *jobManager) continueJob(ctx context.Context, actor store.Actor, id stri
 		weightsMap = weightsSnapshot(*weights)
 	}
 	next := generateInput{
-		Name:                   src.name,
+		TimeMode: in.TimeMode, Name: src.name,
 		BudgetSeconds:          in.BudgetSeconds,
 		Seed:                   src.seed,
 		Weights:                weightsMap,
@@ -657,7 +734,7 @@ func viewJob(job *generationJob) jobView {
 	job.mu.RLock()
 	defer job.mu.RUnlock()
 	v := jobView{
-		ID: job.id, Status: job.status, Stage: job.progress.Stage, Progress: job.progress.Percent,
+		TimeMode: timeMode(job.budgetSeconds), DurationSeconds: job.budgetSeconds, ID: job.id, Status: job.status, Stage: job.progress.Stage, Progress: job.progress.Percent,
 		Lessons: job.progress.Lessons, Placed: job.progress.Placed,
 		HardViolations: job.progress.HardViolations, SoftPenalty: job.progress.SoftPenalty,
 		Steps: job.progress.Steps, Elapsed: job.progress.Elapsed, BudgetSeconds: job.budgetSeconds,
@@ -670,6 +747,9 @@ func viewJob(job *generationJob) jobView {
 		TotalBudgetSeconds:     job.totalBudgetSeconds,
 		StopWhenZero:           job.stopWhenZero,
 	}
+	if job.status == "running" && job.startedAt != nil {
+		v.Elapsed = time.Since(*job.startedAt).Round(time.Millisecond).String()
+	}
 	if job.result != nil {
 		result := *job.result
 		result.Violations = slices.Clone(job.result.Violations)
@@ -681,6 +761,13 @@ func viewJob(job *generationJob) jobView {
 
 func (s *server) registerGeneration() {
 	s.jobs = newJobManager(s.store)
+	if s.store != nil && s.store.Pool() != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.jobs.recoverSearches(ctx); err != nil {
+			s.logger.Error("failed to restore generation jobs", "error", err)
+		}
+	}
 	admin := func(pattern string, h http.HandlerFunc) {
 		s.handle(pattern, auth.Require(auth.RoleAdmin)(s.withStore(h)))
 	}

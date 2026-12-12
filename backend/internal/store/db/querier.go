@@ -48,6 +48,7 @@ type Querier interface {
 	DeleteSubgroupOf(ctx context.Context, arg DeleteSubgroupOfParams) (int64, error)
 	DeleteTeacher(ctx context.Context, id int64) (int64, error)
 	DeleteWeightProfile(ctx context.Context, id int64) (int64, error)
+	FinishSearch(ctx context.Context, arg FinishSearchParams) (int64, error)
 	GetBuilding(ctx context.Context, id int64) (Building, error)
 	GetCurriculumItem(ctx context.Context, id int64) (CurriculumItem, error)
 	GetDiscipline(ctx context.Context, id int64) (Discipline, error)
@@ -93,15 +94,19 @@ type Querier interface {
 	ListTeachers(ctx context.Context) ([]Teacher, error)
 	ListWeightProfiles(ctx context.Context) ([]WeightProfile, error)
 	LockSchedule(ctx context.Context, id int64) (int64, error)
+	ReadSearchCheckpoints(ctx context.Context, jobID string) (ReadSearchCheckpointsRow, error)
+	RecoverableSearches(ctx context.Context) ([]string, error)
 	ResetSeedDisciplineIDs(ctx context.Context) error
 	ResetSeedGroupIDs(ctx context.Context) error
 	ResetSeedSubgroupIDs(ctx context.Context) error
 	ResetSeedTeacherIDs(ctx context.Context) error
+	RotateSearchCheckpoint(ctx context.Context, arg RotateSearchCheckpointParams) error
 	SetCurriculumSemesterHours(ctx context.Context, arg SetCurriculumSemesterHoursParams) error
 	SetRoomAvailability(ctx context.Context, arg SetRoomAvailabilityParams) error
 	SetTeacherAvailability(ctx context.Context, arg SetTeacherAvailabilityParams) error
 	SetTeachingCalendar(ctx context.Context, arg SetTeachingCalendarParams) error
 	TruncateSeedData(ctx context.Context) error
+	TryOwnSearch(ctx context.Context, jobID string) (bool, error)
 	UpdateBuilding(ctx context.Context, arg UpdateBuildingParams) (Building, error)
 	UpdateCurriculumItem(ctx context.Context, arg UpdateCurriculumItemParams) (CurriculumItem, error)
 	UpdateDiscipline(ctx context.Context, arg UpdateDisciplineParams) (Discipline, error)

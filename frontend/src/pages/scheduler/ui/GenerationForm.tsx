@@ -9,7 +9,6 @@ type Props = {
   canLoadDemo: boolean
   notice: string
   startError?: string
-  continueError?: string
   onStart: (settings: GenerationSettings) => void
 }
 
@@ -20,17 +19,30 @@ export function GenerationForm({
   canLoadDemo,
   notice,
   startError,
-  continueError,
   onStart,
 }: Props) {
   const [scheduleName, setScheduleName] = useState('Рабочее расписание')
-  const [budget, setBudget] = useState(30)
+  const [timeMode, setTimeMode] = useState<'duration' | 'until_stopped'>('duration')
+  const [durationChoice, setDurationChoice] = useState('30')
+  const [customMinutes, setCustomMinutes] = useState('15')
   const profiles = useWeightProfiles()
+  const minutes = Number(customMinutes)
+  const customDurationValid =
+    timeMode !== 'duration' ||
+    durationChoice !== 'custom' ||
+    (customMinutes.trim() !== '' &&
+      Number.isSafeInteger(minutes) &&
+      minutes > 0 &&
+      minutes <= 35_791_394)
 
   function start() {
+    if (!customDurationValid) return
     onStart({
       name: scheduleName,
-      budget,
+      timeMode,
+      ...(timeMode === 'duration'
+        ? { durationSeconds: durationChoice === 'custom' ? minutes * 60 : Number(durationChoice) }
+        : {}),
       weights: profiles.weights,
       profileId: profiles.editorProps.selectedProfileId,
     })
@@ -55,25 +67,69 @@ export function GenerationForm({
         Название варианта
         <input value={scheduleName} onChange={(event) => setScheduleName(event.target.value)} />
       </label>
-      <label className="field">
-        Время поиска
-        <select value={budget} onChange={(event) => setBudget(Number(event.target.value))}>
-          <option value={10}>10 секунд · быстрый просмотр</option>
-          <option value={30}>30 секунд · обычно</option>
-          <option value={60}>1 минута · тщательнее</option>
-          <option value={120}>2 минуты · расширенный поиск</option>
-          <option value={300}>5 минут · максимум</option>
-          <option value={999}>до завершения</option>
-        </select>
-      </label>
+      <fieldset className="field">
+        <legend>Время поиска</legend>
+        <label>
+          <input
+            type="radio"
+            name="generation-time-mode"
+            checked={timeMode === 'duration'}
+            onChange={() => setTimeMode('duration')}
+          />
+          Ограничить время
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="generation-time-mode"
+            checked={timeMode === 'until_stopped'}
+            onChange={() => setTimeMode('until_stopped')}
+          />
+          Работать до остановки
+        </label>
+      </fieldset>
+      {timeMode === 'duration' && (
+        <>
+          <label className="field">
+            Лимит времени
+            <select
+              value={durationChoice}
+              onChange={(event) => setDurationChoice(event.target.value)}
+            >
+              <option value="10">10 секунд · быстрый просмотр</option>
+              <option value="30">30 секунд · обычно</option>
+              <option value="60">1 минута · тщательнее</option>
+              <option value="120">2 минуты · расширенный поиск</option>
+              <option value="300">5 минут</option>
+              <option value="custom">Указать другое</option>
+            </select>
+          </label>
+          {durationChoice === 'custom' && (
+            <label className="field">
+              Минуты (целое число)
+              <input
+                type="number"
+                min="1"
+                max="35791394"
+                step="1"
+                value={customMinutes}
+                aria-invalid={!customDurationValid}
+                onChange={(event) => setCustomMinutes(event.target.value)}
+              />
+            </label>
+          )}
+          {!customDurationValid && (
+            <p className="error">Введите целое число минут от 1 до 35 791 394.</p>
+          )}
+        </>
+      )}
 
       {startError && <p className="error">{startError}</p>}
-      {continueError && <p className="error">{continueError}</p>}
       {notice && <p className="success-message">{notice}</p>}
       <button
         className="primary-button"
         onClick={start}
-        disabled={busy || starting || !lessonCount}
+        disabled={busy || starting || !lessonCount || !customDurationValid}
       >
         {starting ? 'Запускаем…' : busy ? 'Генерация уже выполняется' : 'Запустить генерацию'}
         {!busy && !starting && <span aria-hidden="true"> →</span>}

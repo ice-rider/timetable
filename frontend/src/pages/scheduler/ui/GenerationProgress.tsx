@@ -22,7 +22,6 @@ type Props = {
   busy: boolean
   updatedAt: number
   stopPending: boolean
-  continuePending: boolean
   stopError?: string
   onStop: () => void
 }
@@ -32,12 +31,17 @@ export function GenerationProgress({
   busy,
   updatedAt,
   stopPending,
-  continuePending,
   stopError,
   onStop,
 }: Props) {
-  const { elapsedSeconds, remainingSeconds } = useJobClock(currentJob, updatedAt, busy)
-  const indeterminate = currentJob.status === 'queued' || currentJob.stage === 'feasibility'
+  const { elapsedSeconds, remainingSeconds } = useJobClock(
+    currentJob,
+    updatedAt,
+    currentJob.status === 'running',
+  )
+  const unlimited = busy && currentJob.time_mode === 'until_stopped'
+  const indeterminate =
+    unlimited || currentJob.status === 'queued' || currentJob.stage === 'feasibility'
   const firstFeasibleFound = Boolean(
     busy &&
     currentJob.preview &&
@@ -61,7 +65,7 @@ export function GenerationProgress({
         </div>
         {busy && (
           <button className="danger-button" onClick={onStop} disabled={stopPending}>
-            {stopPending || continuePending ? 'Останавливаем…' : 'Остановить и сохранить'}
+            {stopPending ? 'Останавливаем…' : 'Остановить и сохранить'}
           </button>
         )}
       </div>
@@ -87,20 +91,16 @@ export function GenerationProgress({
             ? 'В очереди'
             : currentJob.stage === 'feasibility'
               ? 'Подготовка первого варианта'
-              : `${currentJob.progress}%`}
+              : unlimited
+                ? 'Поиск продолжается'
+                : `${currentJob.progress}%`}
         </span>
-        <span>
-          {currentJob.status === 'queued'
-            ? `Лимит после запуска · ${formatDuration(currentJob.budget_seconds)}`
-            : remainingSeconds === 0 && elapsedSeconds >= currentJob.budget_seconds
-              ? `Прошло ${formatDuration(elapsedSeconds)} · выбранный лимит времени достигнут`
-              : `Прошло ${formatDuration(elapsedSeconds)} из ~${formatDuration(currentJob.budget_seconds)} · осталось около ${formatDuration(remainingSeconds)}`}
-        </span>
+        <span>{timeLabel(currentJob, busy, elapsedSeconds, remainingSeconds)}</span>
       </div>
       {busy && (
         <p className="progress-estimate">
           Время ориентировочное: сначала система ищет расписание без накладок, затем улучшает его до
-          конца выбранного времени.
+          конца выбранного времени или пока вы не остановите расчёт.
         </p>
       )}
       <div className="job-stats">
@@ -123,4 +123,19 @@ export function GenerationProgress({
       ) : null}
     </section>
   )
+}
+
+function timeLabel(
+  job: GenerationJob,
+  busy: boolean,
+  elapsedSeconds: number,
+  remainingSeconds: number,
+): string {
+  if (!busy) return `Прошло ${formatDuration(elapsedSeconds)}`
+  if (job.time_mode === 'until_stopped' || job.budget_seconds === 0)
+    return `Прошло ${formatDuration(elapsedSeconds)} · до остановки`
+  if (job.status === 'queued') return `Лимит после запуска · ${formatDuration(job.budget_seconds)}`
+  if (elapsedSeconds >= job.budget_seconds)
+    return `Прошло ${formatDuration(elapsedSeconds)} · выбранный лимит времени достигнут`
+  return `Прошло ${formatDuration(elapsedSeconds)} из ~${formatDuration(job.budget_seconds)} · осталось около ${formatDuration(remainingSeconds)}`
 }

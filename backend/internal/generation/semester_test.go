@@ -2,7 +2,9 @@ package generation_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -194,5 +196,122 @@ func TestSaturdayOpensOnlyWhenRequired(t *testing.T) {
 				t.Fatalf("unexpected Saturday load: %+v", r)
 			}
 		})
+	}
+}
+
+func TestUntilStoppedBothGenerators(t *testing.T) {
+	s := storetest.New(t)
+	data, cfg := exactFixture()
+	if _, err := seed.Load(t.Context(), s, data); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "semester.json")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"classic", "semester"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("TIMETABLE_SEMESTER_CONFIG", "")
+			if mode == "semester" {
+				t.Setenv("TIMETABLE_SEMESTER_CONFIG", path)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			preview := make(chan struct{}, 1)
+			done := make(chan error, 1)
+			go func() {
+				r, err := generation.New(s).Generate(ctx, seed.Actor, generation.Options{UntilStopped: true, Budget: time.Millisecond, Parallelism: 2, Seed: 4, StopWhenZero: true, MaxSteps: 10}, func(p generation.Progress) {
+					if p.Preview != nil {
+						select {
+						case preview <- struct{}{}:
+						default:
+						}
+					}
+				})
+				if err == nil && (!r.Cancelled || r.ScheduleID == 0 || r.Placed == 0) {
+					err = fmt.Errorf("invalid result after stop")
+				}
+				done <- err
+			}()
+			select {
+			case <-preview:
+			case err := <-done:
+				t.Fatalf("ended before preview: %v", err)
+			case <-ctx.Done():
+				t.Fatal("no preview")
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("ended without stop: %v", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("stop timed out")
+			}
+		})
+	}
+}
+
+func TestSemesterSearchRecovery(t *testing.T) {
+	st := storetest.New(t)
+	data, cfg := exactFixture()
+	if _, err := seed.Load(t.Context(), st, data); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "calendar.json")
+	writeCalendar := func() {
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCalendar()
+	t.Setenv("TIMETABLE_SEMESTER_CONFIG", path)
+	svc := generation.New(st)
+	run := func(id string, restore *generation.SearchState) (generation.Result, error) {
+		_, err := st.Pool().Exec(t.Context(), "INSERT INTO schedule_jobs(id,name,status,budget_seconds) VALUES ($1,'synthetic','running',0)", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		return svc.Generate(ctx, seed.Actor, generation.Options{JobID: id, Restore: restore, UntilStopped: true, Parallelism: 2, MaxSteps: 5, Seed: 21}, func(p generation.Progress) {
+			if p.Preview != nil {
+				cancel()
+			}
+		})
+	}
+	first, err := run("original", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := svc.ReadSearch(t.Context(), "original")
+	if err != nil || saved.Semester == nil {
+		t.Fatalf("read semester: %v", err)
+	}
+	second, err := run("restored", saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Placed == 0 || second.Placed != first.Placed || second.SoftPenalty != first.SoftPenalty || second.Steps != first.Steps {
+		t.Fatal("lost restored semester best")
+	}
+	cfg.FirstCycle = "A"
+	writeCalendar()
+	if _, err := run("changed", saved); !errors.Is(err, generation.ErrIncompatibleSearch) {
+		t.Fatalf("changed calendar: %v", err)
 	}
 }

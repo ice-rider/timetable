@@ -334,6 +334,10 @@ type semesterBest struct {
 	steps                            int64
 }
 
+func (b semesterBest) zero() bool {
+	return b.missing == 0 && b.saturday == 0 && b.score == 0 && hard.ConflictCount(hard.Check(b.s, nil)) == 0
+}
+
 func (b semesterBest) better(o semesterBest) bool {
 	if o.s == nil {
 		return true
@@ -450,7 +454,7 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 		if b.better(best) {
 			best = b
 		}
-		if opt.StopWhenZero && best.missing == 0 && best.saturday == 0 && best.score == 0 {
+		if (opt.StopWhenZero || opt.UntilStopped) && best.zero() {
 			break
 		}
 	}
@@ -507,7 +511,11 @@ func diagnoseUnplaced(s *engine.Schedule, tasks []semesterTask) map[domain.Lesso
 
 func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterConfig, opt Options, report func(Progress)) (*Solved, error) {
 	started := time.Now()
-	if opt.Budget <= 0 {
+	if opt.UntilStopped {
+		// One interval controls preview frequency, never the lifetime of the job.
+		opt.Budget = 3 * time.Second
+		opt.StopWhenZero = false
+	} else if opt.Budget <= 0 {
 		opt.Budget = time.Minute
 	}
 	if opt.Name == "" {
@@ -565,27 +573,79 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 		report(Progress{Stage: "feasibility", Percent: 5, Lessons: len(tasks)})
 	}
 	searchStarted := time.Now()
-	weekday, cancel := context.WithDeadline(ctx, searchStarted.Add(opt.Budget*2/3))
-	best := run(weekday, false)
-	cancel()
-	if report != nil {
-		_, active := hard.MissingSemesterHours(best.s)
-		preview := &Preview{Days: int(p.Grid.Days), PeriodsPerDay: int(p.Grid.PeriodsPerDay), TeachingWeeks: cfg.Weeks,
-			Placed: placedCount(best.s.Assignments()), SoftPenalty: best.score}
-		for i, plan := range sem.Plans {
-			if plan.Duration != 0 {
-				preview.Lessons = append(preview.Lessons, DescribeScheduleLesson(best.s, int32(i)))
+	deadline := searchStarted.Add(opt.Budget)
+	weekdaysEnd := searchStarted.Add(opt.Budget * 2 / 3)
+	if opt.Restore != nil && !opt.UntilStopped {
+		weekdaysEnd = weekdaysEnd.Add(-opt.Restore.Elapsed / 3)
+	}
+	batchEnd := func(limit time.Time) time.Time {
+		if opt.recorder != nil && time.Until(limit) > 3*time.Second {
+			return time.Now().Add(3 * time.Second)
+		}
+		return limit
+	}
+	var best semesterBest
+	if opt.Restore != nil {
+		saved := opt.Restore.Semester
+		a := newSemesterAttempt(p, sem)
+		for i, v := range saved.Best {
+			if v.Placed {
+				a.place(int32(i), v)
 			}
 		}
-		preview.HardViolations = hard.ConflictCount(hard.Check(best.s, nil))
-		report(Progress{Stage: "optimization", Percent: 66, Lessons: active, Placed: preview.Placed, HardViolations: preview.HardViolations, SoftPenalty: best.score, Steps: totalSteps, Elapsed: time.Since(started).String(), Preview: preview})
+		best = evaluateSemester(a, tasks, soft.New(p), *opt.Weights, saved.Steps)
+		totalSteps = saved.Steps
+		opt.Seed = saved.NextSeed - uint64(workers)
+	} else {
+		weekday, cancel := context.WithDeadline(ctx, batchEnd(weekdaysEnd))
+		best = run(weekday, false)
+		cancel()
 	}
-	if ctx.Err() == nil {
-		next, stop := context.WithDeadline(ctx, searchStarted.Add(opt.Budget))
-		b := run(next, best.missing > 0)
+	for {
+		if opt.recorder != nil && ctx.Err() == nil {
+			opt.recorder.semester(best, opt.Seed+uint64(workers), totalSteps, workers)
+		}
+		if report != nil {
+			_, active := hard.MissingSemesterHours(best.s)
+			preview := &Preview{Days: int(p.Grid.Days), PeriodsPerDay: int(p.Grid.PeriodsPerDay), TeachingWeeks: cfg.Weeks,
+				Placed: placedCount(best.s.Assignments()), SoftPenalty: best.score}
+			for i, plan := range sem.Plans {
+				if plan.Duration != 0 {
+					preview.Lessons = append(preview.Lessons, DescribeScheduleLesson(best.s, int32(i)))
+				}
+			}
+			preview.HardViolations = hard.ConflictCount(hard.Check(best.s, nil))
+			report(Progress{Stage: "optimization", Percent: 66, Lessons: active, Placed: preview.Placed, HardViolations: preview.HardViolations, SoftPenalty: best.score, Steps: totalSteps, Elapsed: time.Since(started).String(), Preview: preview})
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		if opt.UntilStopped {
+			if best.zero() {
+				<-ctx.Done()
+				break
+			}
+			deadline = time.Now().Add(opt.Budget)
+		} else if !time.Now().Before(deadline) {
+			break
+		}
+		// At batch boundaries the next PCG streams are determined by their seeds.
+		if opt.recorder != nil || opt.UntilStopped {
+			opt.Seed += uint64(workers)
+		}
+		weekdaysOnly := opt.recorder != nil && time.Now().Before(weekdaysEnd)
+		limit := deadline
+		if weekdaysOnly {
+			limit = weekdaysEnd
+		}
+		next, stop := context.WithDeadline(ctx, batchEnd(limit))
+		b := run(next, !weekdaysOnly && best.missing > 0)
 		stop()
 		if b.better(best) {
 			best = b
+		}
+		if !opt.UntilStopped && (opt.recorder == nil || opt.MaxSteps > 0 || opt.StopWhenZero && best.zero()) {
+			break
 		}
 	}
 	sch := best.s

@@ -5,15 +5,21 @@ export function getGenerationJob(id: string, signal?: AbortSignal): Promise<Gene
   return getJSON(`/api/schedule-jobs/${id}`, signal)
 }
 
-export async function startGeneration(input: {
-  name: string
-  budget_seconds: number
-  seed?: number
-  weight_profile_id?: number | null
-  weights?: Record<string, number>
-  stop_when_zero?: boolean
-  total_budget_seconds?: number
-}): Promise<GenerationJob> {
+type GenerationTime =
+  | { time_mode: 'duration'; duration_seconds: number; budget_seconds?: never }
+  | { time_mode: 'until_stopped'; duration_seconds?: never; budget_seconds?: never }
+  | { time_mode?: never; duration_seconds?: never; budget_seconds: number }
+
+export async function startGeneration(
+  input: GenerationTime & {
+    name: string
+    seed?: number
+    weight_profile_id?: number | null
+    weights?: Record<string, number>
+    stop_when_zero?: boolean
+    total_budget_seconds?: number
+  },
+): Promise<GenerationJob> {
   return postJSON('/api/schedule-jobs', input)
 }
 
@@ -23,7 +29,7 @@ export async function stopGeneration(id: string): Promise<GenerationJob> {
 
 export async function continueGeneration(
   id: string,
-  input: { budget_seconds: number; stop_when_zero: boolean },
+  input: GenerationTime & { stop_when_zero?: boolean },
 ): Promise<GenerationJob> {
   return postJSON(`/api/schedule-jobs/${id}/continue`, input)
 }

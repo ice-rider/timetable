@@ -1082,7 +1082,10 @@ paths:
               additionalProperties: false
               properties:
                 name: { type: string, maxLength: 120 }
-                budget_seconds: { type: integer, minimum: 1, maximum: 300, default: 30 }
+                time_mode: { type: string, enum: [duration, until_stopped], description: "duration requires duration_seconds. until_stopped excludes both duration fields and ignores stop_when_zero." }
+                duration_seconds: { type: integer, minimum: 1, maximum: 2147483647 }
+                budget_seconds: { type: integer, minimum: 1, maximum: 2147483647, description: "Legacy limit when time_mode is absent. Defaults to 30 seconds." }
+                stop_when_zero: { type: boolean }
                 seed: { type: integer, minimum: 0 }
                 weight_profile_id:
                   type: [integer, "null"]
@@ -1179,7 +1182,9 @@ paths:
               additionalProperties: false
               properties:
                 name: { type: string, maxLength: 120 }
-                budget_seconds: { type: integer, minimum: 1, maximum: 300, default: 30 }
+                time_mode: { type: string, enum: [duration, until_stopped], description: "duration requires duration_seconds. until_stopped excludes both duration fields and ignores stop_when_zero." }
+                duration_seconds: { type: integer, minimum: 1, maximum: 2147483647 }
+                budget_seconds: { type: integer, minimum: 1, maximum: 2147483647, description: "Legacy limit when time_mode is absent. Defaults to 30 seconds." }
                 seed: { type: integer, minimum: 0 }
                 weights:
                   type: object
@@ -1523,7 +1528,9 @@ components:
         soft_penalty: { type: number }
         steps: { type: integer }
         elapsed: { type: string }
-        budget_seconds: { type: integer, minimum: 1, maximum: 300 }
+        time_mode: { type: string, enum: [duration, until_stopped] }
+        duration_seconds: { type: integer, minimum: 1, maximum: 2147483647 }
+        budget_seconds: { type: integer, minimum: 0, maximum: 2147483647, description: "Zero for until_stopped." }
         preview:
           type: object
           description: Current best in-memory timetable; it is not saved until generation finishes or is stopped.

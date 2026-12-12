@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import {
-  continueGeneration,
   getGenerationJob,
   startGeneration,
   stopGeneration,
@@ -10,13 +9,11 @@ import {
 import type { Weights } from '@/entities/weight-profile'
 
 const JOB_ID_KEY = 'timetable-generation-job'
-const UNLIMITED_KEY = 'timetable-generation-unlimited'
-const CONTINUE_UNTIL_SOLVED = 999
-const CHECKPOINT_BUDGET_SECONDS = 300
 
 export type GenerationSettings = {
   name: string
-  budget: number
+  timeMode: 'duration' | 'until_stopped'
+  durationSeconds?: number
   profileId: number | null
   weights: Weights
 }
@@ -30,8 +27,6 @@ function isActiveJob(job?: GenerationJob): boolean {
 export function useGeneration(onNewJob: () => void) {
   const queryClient = useQueryClient()
   const [jobID, setJobID] = useState(() => localStorage.getItem(JOB_ID_KEY) ?? '')
-  const [unlimited, setUnlimited] = useState(() => localStorage.getItem(UNLIMITED_KEY) === '1')
-  const continuedFrom = useRef('')
   const job = useQuery({
     queryKey: [...generationJobQueryKey, jobID],
     queryFn: ({ signal }) => getGenerationJob(jobID, signal),
@@ -42,12 +37,8 @@ export function useGeneration(onNewJob: () => void) {
     },
   })
 
-  function changeUnlimited(value: boolean) {
-    setUnlimited(value)
-    localStorage.setItem(UNLIMITED_KEY, value ? '1' : '0')
-  }
-
   function rememberJob(created: GenerationJob) {
+    queryClient.setQueryData([...generationJobQueryKey, created.id], created)
     setJobID(created.id)
     onNewJob()
     localStorage.setItem(JOB_ID_KEY, created.id)
@@ -59,39 +50,18 @@ export function useGeneration(onNewJob: () => void) {
   }
 
   const start = useMutation({
-    mutationFn: ({ name, budget, profileId, weights }: GenerationSettings) =>
-      startGeneration({
-        name,
-        budget_seconds: budget === CONTINUE_UNTIL_SOLVED ? CHECKPOINT_BUDGET_SECONDS : budget,
-        stop_when_zero: budget === CONTINUE_UNTIL_SOLVED,
-        weight_profile_id: profileId,
-        weights,
-      }),
-    onSuccess: (created, { budget }) => {
-      changeUnlimited(budget === CONTINUE_UNTIL_SOLVED)
-      rememberJob(created)
+    mutationFn: ({ name, timeMode, durationSeconds, profileId, weights }: GenerationSettings) => {
+      const common = { name, weight_profile_id: profileId, weights }
+      return timeMode === 'duration'
+        ? startGeneration({
+            ...common,
+            time_mode: 'duration',
+            duration_seconds: durationSeconds ?? 30,
+          })
+        : startGeneration({ ...common, time_mode: 'until_stopped' })
     },
-  })
-  const proceed = useMutation({
-    mutationFn: (id: string) =>
-      continueGeneration(id, { budget_seconds: CHECKPOINT_BUDGET_SECONDS, stop_when_zero: true }),
     onSuccess: rememberJob,
-    onError: () => changeUnlimited(false),
   })
-  const { mutate: continueJob } = proceed
-
-  useEffect(() => {
-    const done = job.data
-    if (!unlimited || !done || done.id !== jobID || isActiveJob(done)) return
-    const solved = done.hard_violations === 0 && done.soft_penalty === 0
-    if (done.status !== 'completed' || solved) {
-      queueMicrotask(() => changeUnlimited(false))
-      return
-    }
-    if (continuedFrom.current === done.id) return
-    continuedFrom.current = done.id
-    continueJob(done.id)
-  }, [unlimited, job.data, jobID, continueJob])
 
   const stop = useMutation({
     mutationFn: () => stopGeneration(jobID),
@@ -99,16 +69,14 @@ export function useGeneration(onNewJob: () => void) {
   })
 
   function stopAndSave() {
-    changeUnlimited(false)
     stop.mutate()
   }
 
   return {
     job,
-    busy: isActiveJob(job.data),
+    busy: isActiveJob(job.data) || (Boolean(jobID) && job.isPending),
     resetJob,
     start,
-    proceed,
     stop,
     stopAndSave,
   }

@@ -31,6 +31,8 @@ type Options struct {
 	Policy hard.Policy
 	// Budget bounds the run time; zero means 60 seconds.
 	Budget time.Duration
+	// UntilStopped repeats the cooling cycle without resetting the best schedule or RNG.
+	UntilStopped bool
 	// MaxSteps bounds the number of attempted moves; zero means no limit. When set, cooling
 	// follows the step count instead of the clock, which makes runs reproducible.
 	MaxSteps int64
@@ -47,7 +49,8 @@ type Options struct {
 	// StopWhenZero stops as soon as no hard conflicts and no weighted soft penalty remain.
 	StopWhenZero bool
 	// OnProgress receives the best schedule and steps attempted in the current Run.
-	OnProgress func(Snapshot)
+	OnProgress   func(Snapshot)
+	OnCheckpoint func(State)
 }
 
 // hardWeight makes one hard conflict cost more than any realistic soft gain, so an
@@ -275,17 +278,24 @@ func (o *Optimizer) Run(ctx context.Context) Stats {
 	}
 	temp := t0
 	firstStep := step
+	var checkpointAt time.Time
 	for ctx.Err() == nil && (o.opt.MaxSteps == 0 || step < o.opt.MaxSteps) {
 		if step == firstStep || step&255 == 0 {
 			elapsed := elapsed0 + time.Since(start)
 			frac := elapsed.Seconds() / o.opt.Budget.Seconds()
-			if o.opt.MaxSteps > 0 {
+			if o.opt.UntilStopped {
+				frac = math.Mod(frac, 1)
+			} else if o.opt.MaxSteps > 0 {
 				frac = float64(step) / float64(o.opt.MaxSteps)
 			}
-			if frac >= 1 || ctx.Err() != nil || (o.opt.MaxSteps == 0 && elapsed >= o.opt.Budget) {
+			if frac >= 1 || ctx.Err() != nil || (!o.opt.UntilStopped && o.opt.MaxSteps == 0 && elapsed >= o.opt.Budget) {
 				break
 			}
 			temp = t0 * math.Pow(tEnd/t0, frac)
+			if o.opt.OnCheckpoint != nil && time.Since(checkpointAt) >= time.Minute {
+				o.opt.OnCheckpoint(State{Step: step, Elapsed: elapsed, Temperature: temp, T0: t0, TEnd: tEnd, RNG: mustRNG(o.pcg), Current: o.s.Assignments(), Best: o.Best()})
+				checkpointAt = time.Now()
+			}
 			reportProgress(step-firstStep, elapsed)
 			if ctx.Err() != nil {
 				break

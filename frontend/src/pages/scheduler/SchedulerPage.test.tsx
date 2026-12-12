@@ -289,55 +289,150 @@ describe('SchedulerPage', () => {
     expect(screen.getByRole('option', { name: 'ГР-3' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /п\/г/ })).not.toBeInTheDocument()
   })
-  it('continues an unfinished unlimited job and remembers the next checkpoint', async () => {
-    const checkpoint: GenerationJob = {
-      id: 'checkpoint',
-      status: 'completed',
-      stage: 'completed',
-      progress: 100,
+  it('runs an unlimited calculation under one server job until the user stops it', async () => {
+    const job: GenerationJob = {
+      id: 'one-server-job',
+      status: 'running',
+      stage: 'optimization',
+      progress: 20,
       lessons: 1,
       placed: 1,
       hard_violations: 0,
       soft_penalty: 12,
       steps: 10,
       elapsed: '5m0s',
-      budget_seconds: 300,
-      schedule_id: 7,
+      time_mode: 'until_stopped',
+      budget_seconds: 0,
     }
-    const next: GenerationJob = {
-      ...checkpoint,
-      id: 'continued',
-      status: 'running',
-      stage: 'optimization',
-      progress: 10,
-      elapsed: '30s',
-      schedule_id: undefined,
-    }
-    localStorage.setItem('timetable-generation-job', checkpoint.id)
-    localStorage.setItem('timetable-generation-unlimited', '1')
-    const continueJob = vi.fn((_init?: RequestInit) => jsonResponse(next))
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-        const path = String(input)
-        if (path === '/api/schedule-jobs/checkpoint')
-          return Promise.resolve(jsonResponse(checkpoint))
-        if (path === '/api/schedule-jobs/checkpoint/continue')
-          return Promise.resolve(continueJob(init))
-        if (path === '/api/schedule-jobs/continued') return Promise.resolve(jsonResponse(next))
-        return Promise.resolve(workspaceResponse(path))
-      }),
-    )
+    localStorage.setItem('timetable-generation-job', job.id)
+    const posts: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      if (init?.method === 'POST') posts.push(path)
+      if (path === `/api/schedule-jobs/${job.id}/stop`)
+        return jsonResponse({ ...job, status: 'cancelled', stage: 'completed' })
+      if (path === `/api/schedule-jobs/${job.id}`) return jsonResponse(job)
+      return workspaceResponse(path)
+    })
     renderPage()
 
-    expect(await screen.findByText('ЗАДАЧА · continue')).toBeInTheDocument()
-    expect(continueJob).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ budget_seconds: 300, stop_when_zero: true }),
-      }),
-    )
-    expect(localStorage.getItem('timetable-generation-job')).toBe(next.id)
-    expect(localStorage.getItem('timetable-generation-unlimited')).toBe('1')
+    expect(await screen.findByText('Прошло 5 мин 00 сек · до остановки')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Остановить и сохранить' })).toBeInTheDocument()
+    expect(posts).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Остановить и сохранить' }))
+    await waitFor(() => expect(posts).toEqual([`/api/schedule-jobs/${job.id}/stop`]))
+    expect(localStorage.getItem('timetable-generation-job')).toBe(job.id)
+  })
+
+  it('offers custom whole minutes and sends the selected duration in seconds', async () => {
+    const requests: { path: string; init?: RequestInit }[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      if (init?.method === 'POST') requests.push({ path, init })
+      if (path === '/api/schedule-jobs')
+        return jsonResponse({
+          id: 'custom-duration',
+          status: 'running',
+          stage: 'optimization',
+          progress: 0,
+          lessons: 1,
+          placed: 0,
+          hard_violations: 0,
+          soft_penalty: 1,
+          steps: 0,
+          elapsed: '0s',
+          time_mode: 'duration',
+          duration_seconds: 900,
+          budget_seconds: 900,
+        })
+      if (path === '/api/schedule-jobs/custom-duration')
+        return jsonResponse({
+          id: 'custom-duration',
+          status: 'running',
+          stage: 'optimization',
+          progress: 0,
+          lessons: 1,
+          placed: 0,
+          hard_violations: 0,
+          soft_penalty: 1,
+          steps: 0,
+          elapsed: '0s',
+          time_mode: 'duration',
+          duration_seconds: 900,
+          budget_seconds: 900,
+        })
+      return workspaceResponse(path)
+    })
+    renderPage()
+
+    fireEvent.change(await screen.findByLabelText('Лимит времени'), { target: { value: 'custom' } })
+    const minutesInput = screen.getByLabelText('Минуты (целое число)')
+    const startButton = screen.getByRole('button', { name: 'Запустить генерацию' })
+    await waitFor(() => expect(startButton).toBeEnabled())
+    for (const invalid of ['', '0', '1.5', '35791395']) {
+      fireEvent.change(minutesInput, { target: { value: invalid } })
+      expect(startButton).toBeDisabled()
+    }
+    fireEvent.change(minutesInput, { target: { value: '15' } })
+    expect(startButton).toBeEnabled()
+    fireEvent.click(startButton)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(JSON.parse(String(requests[0]?.init?.body))).toMatchObject({
+      time_mode: 'duration',
+      duration_seconds: 900,
+    })
+  })
+
+  it('starts until-stopped mode without a client-side time limit', async () => {
+    let requestBody: Record<string, unknown> | undefined
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      if (path === '/api/schedule-jobs' && init?.method === 'POST') {
+        requestBody = JSON.parse(String(init.body)) as Record<string, unknown>
+        return jsonResponse({
+          id: 'unlimited-job',
+          status: 'running',
+          stage: 'optimization',
+          progress: 0,
+          lessons: 1,
+          placed: 0,
+          hard_violations: 0,
+          soft_penalty: 1,
+          steps: 0,
+          elapsed: '0s',
+          time_mode: 'until_stopped',
+          budget_seconds: 0,
+        })
+      }
+      if (path === '/api/schedule-jobs/unlimited-job')
+        return jsonResponse({
+          id: 'unlimited-job',
+          status: 'running',
+          stage: 'optimization',
+          progress: 0,
+          lessons: 1,
+          placed: 0,
+          hard_violations: 0,
+          soft_penalty: 1,
+          steps: 0,
+          elapsed: '0s',
+          time_mode: 'until_stopped',
+          budget_seconds: 0,
+        })
+      return workspaceResponse(path)
+    })
+    renderPage()
+
+    fireEvent.change(await screen.findByLabelText('Лимит времени'), { target: { value: 'custom' } })
+    fireEvent.change(screen.getByLabelText('Минуты (целое число)'), { target: { value: '' } })
+    const unlimitedMode = await screen.findByRole('radio', { name: 'Работать до остановки' })
+    fireEvent.click(unlimitedMode)
+    const startButton = screen.getByRole('button', { name: 'Запустить генерацию' })
+    await waitFor(() => expect(startButton).toBeEnabled())
+    fireEvent.click(startButton)
+    await waitFor(() => expect(requestBody).toBeDefined())
+    expect(requestBody).toMatchObject({ time_mode: 'until_stopped' })
+    expect(requestBody).not.toHaveProperty('duration_seconds')
+    expect(requestBody).not.toHaveProperty('budget_seconds')
   })
 })

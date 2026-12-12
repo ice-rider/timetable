@@ -116,19 +116,17 @@ func New(st *store.Store, pol hard.Policy, w soft.Weights) *Service {
 
 // Evaluate computes the effect of the changes on a stored schedule without writing anything.
 func (s *Service) Evaluate(ctx context.Context, scheduleID int64, changes []Change) (Evaluation, error) {
-	p, err := s.st.LoadProblem(ctx)
-	if err != nil {
-		return Evaluation{}, err
-	}
-	if _, err := s.st.GetSchedule(ctx, scheduleID); errors.Is(err, pgx.ErrNoRows) {
+	row, sch, _, err := s.st.ReadSchedule(ctx, scheduleID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return Evaluation{}, ErrScheduleNotFound
-	} else if err != nil {
-		return Evaluation{}, err
 	}
-	sch, err := s.st.LoadSchedule(ctx, p, scheduleID)
 	if err != nil {
 		return Evaluation{}, err
 	}
+	if row.Archived {
+		return Evaluation{}, store.ErrArchived
+	}
+	p := sch.P
 	ev, _, err := s.evaluate(p, sch, changes)
 	return ev, err
 }
@@ -148,6 +146,13 @@ func (s *Service) Commit(ctx context.Context, actor store.Actor, scheduleID int6
 				return ErrScheduleNotFound
 			} else if err != nil {
 				return err
+			}
+			row, err := q.GetSchedule(ctx, scheduleID)
+			if err != nil {
+				return err
+			}
+			if row.Archived {
+				return store.ErrArchived
 			}
 			sch, err := store.LoadSchedule(ctx, q, p, scheduleID)
 			if err != nil {

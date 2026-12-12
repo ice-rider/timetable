@@ -9,6 +9,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/edit"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/httpx"
+	"github.com/istu-pro-dev/timetable/backend/internal/store"
 )
 
 func (s *server) postScheduleMove(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +54,8 @@ func (s *server) postScheduleMove(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, ev)
+	case errors.Is(err, store.ErrArchived):
+		httpx.WriteError(w, http.StatusConflict, "schedule_archived", "Архивное расписание доступно только для чтения.")
 	case errors.Is(err, edit.ErrHardViolations):
 		var reasons []string
 		for _, violation := range ev.Violations {

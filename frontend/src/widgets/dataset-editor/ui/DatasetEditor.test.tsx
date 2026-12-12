@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { blankDataset, importDataset } from '@/entities/dataset'
 import { DatasetEditor } from '../index.ts'
 
 describe('DatasetEditor', () => {
@@ -9,10 +10,13 @@ describe('DatasetEditor', () => {
 
   it('creates reference data and imports curriculum measured in semester hours', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ groups: 1, teachers: 1, rooms: 1, lessons: 1 }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+      new Response(
+        JSON.stringify({ dataset_version_id: 2, groups: 1, teachers: 1, rooms: 1, lessons: 1 }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      ),
     )
     vi.stubGlobal('fetch', fetchMock)
     vi.stubGlobal(
@@ -57,6 +61,9 @@ describe('DatasetEditor', () => {
       target: { value: 'teacher-1' },
     })
     fireEvent.change(screen.getByLabelText('Часов за семестр'), { target: { value: '36' } })
+    fireEvent.change(screen.getByLabelText('Учебный период (необязательно)'), {
+      target: { value: ' 2026/27 · осень ' },
+    })
     expect(screen.getByText('1 пара в неделю')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Добавить нагрузку' }))
     fireEvent.click(screen.getByRole('button', { name: 'Проверить и загрузить набор' }))
@@ -85,6 +92,10 @@ describe('DatasetEditor', () => {
         },
       ],
     })
+    expect(requestBody.academic_period).toBe('2026/27 · осень')
+    expect(onImported).toHaveBeenCalledWith(
+      expect.objectContaining({ dataset_version_id: expect.any(Number) }),
+    )
     expect(screen.getByText('36', { selector: '.dataset-summary-card strong' })).toBeInTheDocument()
   })
 
@@ -101,6 +112,20 @@ describe('DatasetEditor', () => {
     expect(screen.getByLabelText('Шифр группы')).toHaveValue('TEST-01')
     fireEvent.click(screen.getByRole('button', { name: /Преподаватели/ }))
     expect(screen.getByLabelText('Фамилия, имя, отчество')).toHaveValue('Тестовый преподаватель')
+  })
+
+  it('omits an empty academic period for backward-compatible imports', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ dataset_version_id: 3, periods: 0 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await importDataset(blankDataset('Synthetic dataset'), '   ')
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+    expect(body).not.toHaveProperty('academic_period')
+    expect(body).toHaveProperty('dataset')
   })
 
   it('opens a previously saved versioned JSON dump', async () => {

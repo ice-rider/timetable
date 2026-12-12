@@ -41,6 +41,7 @@ export function useDatasetEditor(onImported: (counts: DatasetImportCounts) => vo
   })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [academicPeriod, setAcademicPeriod] = useState('')
 
   function updateDataset(change: (current: PortableDataset) => PortableDataset) {
     setDataset(change)
@@ -158,9 +159,14 @@ export function useDatasetEditor(onImported: (counts: DatasetImportCounts) => vo
   }
 
   async function applyDataset() {
+    const period = academicPeriod.trim()
+    if (period.length > 120) {
+      setError('Учебный период должен содержать не более 120 символов.')
+      return
+    }
     if (
       !window.confirm(
-        'Заменить текущие справочники, учебный план и сохранённые расписания этим набором? Учётные записи и журнал действий сохранятся.',
+        'Загрузить новую версию исходных данных? Существующие расписания сохранятся и останутся доступными для чтения. Учётные записи и журнал действий сохранятся.',
       )
     ) {
       return
@@ -168,7 +174,7 @@ export function useDatasetEditor(onImported: (counts: DatasetImportCounts) => vo
     setBusy(true)
     setError('')
     try {
-      onImported(await importDataset(dataset))
+      onImported(await importDataset(dataset, period || undefined))
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : 'Не удалось загрузить набор данных.')
     } finally {
@@ -189,6 +195,8 @@ export function useDatasetEditor(onImported: (counts: DatasetImportCounts) => vo
 
   return {
     dataset,
+    academicPeriod,
+    setAcademicPeriod,
     section,
     setSection,
     error,

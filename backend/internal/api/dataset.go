@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/auth"
@@ -11,6 +12,7 @@ import (
 const maxDatasetBody = 20 << 20
 
 type datasetImportInput struct {
+	AcademicPeriod string               `json:"academic_period"`
 	ConfirmReplace bool                 `json:"confirm_replace"`
 	Dataset        seed.PortableDataset `json:"dataset"`
 }
@@ -39,23 +41,47 @@ func (s *server) importDataset(w http.ResponseWriter, r *http.Request) {
 	}
 	if !in.ConfirmReplace {
 		httpx.WriteError(w, http.StatusBadRequest, "confirmation_required",
-			"confirm_replace must be true because importing a dataset replaces all reference data, curriculum and schedules")
+			"confirm_replace must be true to activate the new dataset")
 		return
 	}
-	dataset, err := in.Dataset.ToDataset()
-	if err != nil {
-		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+	var v validator
+	v.text("academic_period", &in.AcademicPeriod, 0, 120)
+	if err := v.err(); err != nil {
+		s.writeError(w, err, opWrite)
 		return
+	}
+	if in.AcademicPeriod == "" {
+		in.AcademicPeriod = "Не указан"
 	}
 	principal, ok := auth.FromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	counts, err := seed.LoadAs(r.Context(), s.store, dataset, principal.Actor())
+	id, err := seed.StageVersion(r.Context(), s.store, principal.Actor(), in.AcademicPeriod, in.Dataset)
+	if errors.Is(err, seed.ErrInvalidDataset) {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+		return
+	}
 	if err != nil {
 		s.writeError(w, err, opWrite)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, counts)
+	counts, err := seed.ActivateVersion(r.Context(), s.store, principal.Actor(), id)
+	if errors.Is(err, seed.ErrRunningSearch) {
+		httpx.WriteError(w, http.StatusConflict, "generation_running", "Остановите расчёт перед сменой набора.")
+		return
+	}
+	if errors.Is(err, seed.ErrLinkedAccounts) {
+		httpx.WriteError(w, http.StatusConflict, "account_links", "У учётных записей есть привязки к группам или преподавателям. Сначала сверьте привязки.")
+		return
+	}
+	if err != nil {
+		s.writeError(w, err, opWrite)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		seed.Counts
+		DatasetVersionID int64 `json:"dataset_version_id"`
+	}{counts, id})
 }

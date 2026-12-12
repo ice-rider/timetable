@@ -71,6 +71,9 @@ func LoadAs(ctx context.Context, s *store.Store, d *Dataset, actor store.Actor) 
 		Reason:   "load dataset (replaces reference data, curriculum and schedules)",
 	}
 	_, err := s.WithAudit(ctx, actor, change, func(q *db.Queries, _ pgx.Tx, _ *store.Change) error {
+		if err := q.SetActiveDataset(ctx, pgtype.Int8{}); err != nil {
+			return err
+		}
 		cleanup := []struct {
 			name string
 			run  func() error

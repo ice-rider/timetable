@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 	"github.com/jackc/pgx/v5"
 )
+
+var ErrInvalidDataset = errors.New("invalid dataset")
 
 const portableSource = "portable_dataset"
 
@@ -22,7 +25,7 @@ func StageVersion(ctx context.Context, st *store.Store, actor store.Actor, perio
 		return 0, errors.New("academic period is required")
 	}
 	if _, err := source.ToDataset(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%w: %w", ErrInvalidDataset, err)
 	}
 	payload, err := json.Marshal(source)
 	if err != nil {

@@ -77,7 +77,7 @@ INSERT INTO subgroups (group_id, division, part, size) VALUES ($1, $2, $3, $4) R
 DELETE FROM subgroups WHERE id = $1;
 
 -- name: ListTeachers :many
-SELECT * FROM teachers ORDER BY full_name;
+SELECT * FROM teachers ORDER BY full_name, id;
 
 -- name: GetTeacher :one
 SELECT * FROM teachers WHERE id = $1;

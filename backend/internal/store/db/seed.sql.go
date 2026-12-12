@@ -89,7 +89,7 @@ func (q *Queries) SetCurriculumSemesterHours(ctx context.Context, arg SetCurricu
 }
 
 const truncateSeedData = `-- name: TruncateSeedData :exec
-TRUNCATE assignment_audience, assignments, search_checkpoints, schedule_jobs, schedules, lessons, curriculum_audience,
+TRUNCATE archived_assignments, assignment_audience, assignments, search_checkpoints, schedule_jobs, schedules, lessons, curriculum_audience,
     curriculum_items, room_availability, rooms, buildings, room_types, periods, time_grid,
     teacher_availability
     RESTART IDENTITY

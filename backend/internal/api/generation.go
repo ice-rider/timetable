@@ -693,6 +693,15 @@ func (m *jobManager) continueJob(ctx context.Context, actor store.Actor, id stri
 		next.ContinueFromScheduleID = &scheduleID
 	}
 	src.mu.RUnlock()
+	if id := next.ContinueFromScheduleID; id != nil {
+		row, err := m.st.GetSchedule(ctx, *id)
+		if err != nil {
+			return jobView{}, orNotFound(err, "schedule")
+		}
+		if row.Archived {
+			return jobView{}, &apiError{http.StatusConflict, "schedule_archived", "Нельзя продолжить расчёт с другим набором данных."}
+		}
+	}
 	job, err := m.start(actor, next)
 	if err != nil {
 		return jobView{}, err

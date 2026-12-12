@@ -30,6 +30,7 @@ export function useWorkspaceDataset(onReplace: (message: string) => void) {
     )
     void queryClient.invalidateQueries({ queryKey: summaryQueryKey })
     void queryClient.invalidateQueries({ queryKey: schedulesQueryKey })
+    void queryClient.invalidateQueries({ queryKey: ['schedule'] })
     void queryClient.invalidateQueries({ queryKey: generationJobQueryKey })
   }
 

@@ -62,6 +62,7 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
               {schedules.data.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
+                  {item.archived ? ' · архив' : ''}
                 </option>
               ))}
             </select>
@@ -91,6 +92,11 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
           </div>
         )}
       </div>
+      {selected?.archived && (
+        <p className="muted archived-schedule-notice" role="status">
+          Архивное расписание · только просмотр. Его можно скачать или открыть в визуализаторе.
+        </p>
+      )}
       {selected?.teaching_weeks && (
         <p className="muted">
           Фактические недели сохраняются в TTX/2 и на листе «Учебные недели» в Excel. TTX/1 их не
@@ -139,7 +145,7 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
             schedule={selected}
             filters={filters}
             onMove={
-              selected.teaching_weeks
+              selected.teaching_weeks && !selected.archived
                 ? (lesson) => setMove({ scheduleId: selected.id, lesson })
                 : undefined
             }

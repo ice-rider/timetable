@@ -31,6 +31,16 @@ export function DatasetEditor({
   return (
     <section className="dataset-editor panel" aria-labelledby="dataset-editor-title">
       <DatasetEditorHeader loadFile={editor.loadFile} downloadFile={editor.downloadFile} />
+      <label className="dataset-period-field">
+        Учебный период (необязательно)
+        <input
+          type="text"
+          maxLength={120}
+          value={editor.academicPeriod}
+          onChange={(event) => editor.setAcademicPeriod(event.target.value)}
+          placeholder="Например, 2026/27 · осень"
+        />
+      </label>
       <DatasetSummaryCards dataset={dataset} enteredHours={totals.enteredHours} />
 
       <div className="dataset-builder">

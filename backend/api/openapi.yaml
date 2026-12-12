@@ -1003,8 +1003,8 @@ paths:
       description: |
         Imports `timetable-dataset` version 2. Curriculum rows specify academic hours per
         semester. The operation projects them onto weekly/alternating 90-minute periods and
-        validates references before
-        replacing data in one transaction. Existing schedules are removed; users and audit
+        validates references before atomically switching the active working dataset. Existing
+        schedules remain available for read-only access and are archived; users and audit
         history are retained. The administrator must explicitly confirm replacement.
       requestBody:
         required: true
@@ -1016,15 +1016,22 @@ paths:
               required: [confirm_replace, dataset]
               properties:
                 confirm_replace: { type: boolean, const: true }
+                academic_period:
+                  type: string
+                  maxLength: 120
+                  default: Не указан
+                  description: Label for this dataset version. Defaults to «Не указан».
                 dataset: { $ref: "#/components/schemas/PortableDataset" }
       responses:
         "200":
-          description: Imported row counts.
+          description: Imported row counts and the newly active dataset version ID.
           content:
             application/json:
               schema:
                 type: object
+                required: [dataset_version_id]
                 properties:
+                  dataset_version_id: { type: integer, format: int64 }
                   periods: { type: integer }
                   buildings: { type: integer }
                   room_types: { type: integer }
@@ -1039,7 +1046,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409":
-          description: A generation job is running (`generation_running`).
+          description: A generation job is running (`generation_running`) or existing account links require reconciliation (`account_links`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1202,7 +1209,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: A generation job is running (`generation_running`).
+          description: The source schedule is archived (`schedule_archived`) or another generation is running.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1261,6 +1268,7 @@ paths:
       tags: [schedules]
       operationId: moveScheduleLessons
       summary: Relocate saved assignments and their linked subgroups atomically
+      description: Archived schedules are read-only and cannot be changed.
       requestBody:
         required: true
         content:
@@ -1294,7 +1302,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: A fixed lesson or a hard constraint blocked the change. }
+        "409": { description: The schedule is archived, a fixed lesson or a hard constraint blocked the change. }
         "422": { description: A slot or resource could not be used. }
         "503": { $ref: "#/components/responses/NoDatabase" }
 
@@ -1613,6 +1621,8 @@ components:
         id: { type: integer, format: int64 }
         name: { type: string }
         created_at: { type: string, format: date-time }
+        dataset_version_id: { type: integer, format: int64, description: Dataset version used to create this schedule, when known. }
+        archived: { type: boolean }
     Schedule:
       type: object
       required: [id, name, created_at, days, periods_per_day, periods, lessons, placed, hard_violations, soft_penalty]
@@ -1620,6 +1630,8 @@ components:
         id: { type: integer, format: int64 }
         name: { type: string }
         created_at: { type: string, format: date-time }
+        dataset_version_id: { type: integer, format: int64, description: Dataset version used to create this schedule, when known. }
+        archived: { type: boolean }
         weight_profile_id: { type: integer, format: int64 }
         weights_snapshot:
           type: object

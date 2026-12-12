@@ -18,11 +18,8 @@ var ErrNoTimeGrid = errors.New("time grid is not configured")
 
 // LoadProblem reads reference data and lessons and builds the engine problem.
 func (s *Store) LoadProblem(ctx context.Context) (*engine.Problem, error) {
-	in, err := s.loadInput(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return engine.NewProblem(in)
+	p, _, err := s.LoadActiveProblem(ctx)
+	return p, err
 }
 
 func (s *Store) loadInput(ctx context.Context) (engine.Input, error) {
@@ -176,15 +173,19 @@ func (s *Store) loadLessons(ctx context.Context, in *engine.Input) error {
 
 // LoadSchedule reads the assignments of a stored schedule into a new engine schedule.
 func (s *Store) LoadSchedule(ctx context.Context, p *engine.Problem, scheduleID int64) (*engine.Schedule, error) {
+	row, err := s.GetSchedule(ctx, scheduleID)
+	if err != nil {
+		return nil, err
+	}
+	if row.Archived {
+		_, sch, _, err := s.ReadSchedule(ctx, scheduleID)
+		return sch, err
+	}
 	return LoadSchedule(ctx, s.Queries, p, scheduleID)
 }
 
 // LoadSchedule reads a schedule through q, e.g. inside a transaction.
 func LoadSchedule(ctx context.Context, q *db.Queries, p *engine.Problem, scheduleID int64) (*engine.Schedule, error) {
-	rows, err := q.ListAssignments(ctx, scheduleID)
-	if err != nil {
-		return nil, fmt.Errorf("load assignments: %w", err)
-	}
 	sch := engine.NewSchedule(p)
 	row, err := q.GetSchedule(ctx, scheduleID)
 	if err != nil {
@@ -201,6 +202,31 @@ func LoadSchedule(ctx context.Context, q *db.Queries, p *engine.Problem, schedul
 		}
 		sch.Semester.MoreDays = snapshot.MoreDays
 		sch.MissingReasons = snapshot.MissingReasons
+	}
+	if row.Archived {
+		raw, err := q.GetArchivedAssignments(ctx, scheduleID)
+		if err != nil {
+			return nil, err
+		}
+		var placements []engine.Assignment
+		if err = json.Unmarshal(raw, &placements); err != nil {
+			return nil, err
+		}
+		if len(placements) != len(p.Lessons) {
+			return nil, errors.New("archive input size mismatch")
+		}
+		for i, a := range placements {
+			if a.Placed {
+				if err := sch.Set(int32(i), a); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return sch, nil
+	}
+	rows, err := q.ListAssignments(ctx, scheduleID)
+	if err != nil {
+		return nil, fmt.Errorf("load assignments: %w", err)
 	}
 	for _, a := range rows {
 		l, ok := p.LessonIndex(domain.LessonID(a.LessonID))

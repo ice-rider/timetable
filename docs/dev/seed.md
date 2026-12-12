@@ -27,6 +27,11 @@ Identities restart, so IDs are stable too. The only thing that grows is `audit_l
 row per run. Anything else in those tables is lost, **including schedules and assignments**.
 Use it only on dev and demo databases.
 
+The demo loader (`POST /api/demo/dataset`) and this CLI seed command intentionally remain
+destructive: they replace timetable inputs and remove saved schedules. The regular JSON dataset
+import (`POST /api/dataset`) has different versioning behavior: it atomically activates a new
+working dataset and keeps schedules from previous dataset versions available for read-only access.
+
 Check it after loading:
 
 ```sh

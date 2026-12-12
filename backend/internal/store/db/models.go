@@ -324,6 +324,16 @@ type AcademicPeriod struct {
 	Label string
 }
 
+type ActiveDataset struct {
+	Singleton        bool
+	DatasetVersionID pgtype.Int8
+}
+
+type ArchivedAssignment struct {
+	ScheduleID int64
+	Placements []byte
+}
+
 type Assignment struct {
 	ScheduleID      int64
 	LessonID        int64
@@ -393,6 +403,11 @@ type DatasetDocument struct {
 	Kind              string
 }
 
+type DatasetSnapshot struct {
+	DatasetVersionID int64
+	Snapshot         []byte
+}
+
 type DatasetVersion struct {
 	ID               int64
 	AcademicPeriodID int64
@@ -458,6 +473,8 @@ type Schedule struct {
 	WeightProfileID  pgtype.Int8
 	WeightsSnapshot  []byte
 	TeachingCalendar []byte
+	DatasetVersionID pgtype.Int8
+	Archived         bool
 }
 
 type ScheduleJob struct {

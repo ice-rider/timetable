@@ -44,6 +44,7 @@ export interface PortableDataset {
 }
 
 export interface DatasetImportCounts {
+  dataset_version_id: number
   periods: number
   buildings: number
   room_types: number

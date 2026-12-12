@@ -547,7 +547,7 @@ func (q *Queries) ListTeacherAvailability(ctx context.Context) ([]TeacherAvailab
 }
 
 const listTeachers = `-- name: ListTeachers :many
-SELECT id, full_name, short_name FROM teachers ORDER BY full_name
+SELECT id, full_name, short_name FROM teachers ORDER BY full_name, id
 `
 
 func (q *Queries) ListTeachers(ctx context.Context) ([]Teacher, error) {

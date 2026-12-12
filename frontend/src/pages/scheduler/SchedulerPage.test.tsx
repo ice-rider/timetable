@@ -5,6 +5,8 @@ import type { GenerationJob } from '@/entities/generation-job'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SchedulerPage } from './index.ts'
 import { downloadScheduleExcel } from '@/features/export-schedule'
+import { useWorkspaceDataset } from './model/useWorkspaceDataset.ts'
+import { useSavedSchedule } from './model/useSavedSchedule.ts'
 
 vi.mock('@/features/export-schedule', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/export-schedule')>()),
@@ -141,6 +143,96 @@ describe('SchedulerPage', () => {
       await screen.findByRole('heading', { name: 'Планирование расписания' }),
     ).toBeInTheDocument()
     expect(await screen.findByText('занятие в плане')).toBeInTheDocument()
+  })
+
+  it('keeps archived schedules readable and exportable without lesson movement', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input)
+        if (path === '/api/schedules')
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 7,
+                name: 'Архивный пример',
+                created_at: '2026-01-01T00:00:00Z',
+                dataset_version_id: 1,
+                archived: true,
+              },
+            ]),
+          )
+        if (path === '/api/schedules/7')
+          return jsonResponse({
+            ...(await workspaceResponse(path).json()),
+            archived: true,
+            dataset_version_id: 1,
+          })
+        return workspaceResponse(path)
+      }),
+    )
+    renderPage()
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/Архивное расписание/)
+    expect(screen.getByRole('option', { name: /архив/i })).toBeInTheDocument()
+    expect(await screen.findByText('Алгебра')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Перенести:/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Скачать Excel' }))
+    await waitFor(() => expect(downloadScheduleExcel).toHaveBeenCalledOnce())
+  })
+
+  it('refreshes the schedule list and details after importing a dataset', async () => {
+    const requests = new Map<string, number>()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const path = String(input)
+        requests.set(path, (requests.get(path) ?? 0) + 1)
+        return Promise.resolve(workspaceResponse(path))
+      }),
+    )
+    function CacheHarness() {
+      const { onImported } = useWorkspaceDataset(() => {})
+      useSavedSchedule(undefined, null)
+      return (
+        <button
+          onClick={() =>
+            onImported({
+              dataset_version_id: 2,
+              periods: 0,
+              buildings: 0,
+              room_types: 0,
+              rooms: 0,
+              groups: 1,
+              subgroups: 0,
+              teachers: 1,
+              disciplines: 0,
+              curriculum_items: 0,
+              curriculum_audience: 0,
+              lessons: 1,
+            })
+          }
+        >
+          Import synthetic dataset
+        </button>
+      )
+    }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CacheHarness />
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => {
+      expect(requests.get('/api/schedules')).toBe(1)
+      expect(requests.get('/api/schedules/7')).toBe(1)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Import synthetic dataset' }))
+    await waitFor(() => {
+      expect(requests.get('/api/schedules')).toBe(2)
+      expect(requests.get('/api/schedules/7')).toBe(2)
+    })
   })
 
   it('filters a saved timetable by group, including its subgroups, and week', async () => {

@@ -11,6 +11,8 @@ export interface ScheduleSummary {
   id: number
   name: string
   created_at: string
+  dataset_version_id?: number
+  archived?: boolean
 }
 
 export interface ScheduleAudienceMember {
@@ -23,6 +25,8 @@ export interface Schedule {
   id: number
   name: string
   created_at: string
+  dataset_version_id?: number
+  archived?: boolean
   days: number
   periods_per_day: number
   periods: { number: number; starts_at: string; ends_at: string }[]

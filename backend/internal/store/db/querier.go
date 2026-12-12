@@ -12,6 +12,13 @@ import (
 
 type Querier interface {
 	AddCurriculumAudience(ctx context.Context, arg AddCurriculumAudienceParams) error
+	ArchiveSchedule(ctx context.Context, arg ArchiveScheduleParams) error
+	ClearActiveBuildings(ctx context.Context) error
+	ClearActiveCurriculum(ctx context.Context) error
+	ClearActivePeriods(ctx context.Context) error
+	ClearActivePlacements(ctx context.Context) error
+	ClearActiveRoomTypes(ctx context.Context) error
+	ClearActiveRooms(ctx context.Context) error
 	ClearCurriculumAudience(ctx context.Context, curriculumItemID int64) error
 	ClearRoomAvailability(ctx context.Context, roomID int64) error
 	ClearTeacherAvailability(ctx context.Context, teacherID int64) error
@@ -52,9 +59,11 @@ type Querier interface {
 	DeleteWeightProfile(ctx context.Context, id int64) (int64, error)
 	EnsureAcademicPeriod(ctx context.Context, label string) error
 	FinishSearch(ctx context.Context, arg FinishSearchParams) (int64, error)
+	GetArchivedAssignments(ctx context.Context, scheduleID int64) ([]byte, error)
 	GetBuilding(ctx context.Context, id int64) (Building, error)
 	GetCurriculumItem(ctx context.Context, id int64) (CurriculumItem, error)
 	GetDatasetDocument(ctx context.Context, arg GetDatasetDocumentParams) ([]byte, error)
+	GetDatasetSnapshot(ctx context.Context, datasetVersionID int64) ([]byte, error)
 	GetDiscipline(ctx context.Context, id int64) (Discipline, error)
 	GetGroup(ctx context.Context, id int64) (Group, error)
 	GetPeriod(ctx context.Context, number int16) (Period, error)
@@ -69,7 +78,10 @@ type Querier interface {
 	GetTimeGrid(ctx context.Context) (TimeGrid, error)
 	GetUser(ctx context.Context, id int64) (User, error)
 	GetUserByLogin(ctx context.Context, login string) (User, error)
+	GetVersionPeriod(ctx context.Context, id int64) (string, error)
 	GetWeightProfile(ctx context.Context, id int64) (WeightProfile, error)
+	HasLinkedUsers(ctx context.Context) (bool, error)
+	HasRunningSearch(ctx context.Context) (bool, error)
 	InsertAudit(ctx context.Context, arg InsertAuditParams) (AuditLog, error)
 	InsertTeachingAssignment(ctx context.Context, arg InsertTeachingAssignmentParams) error
 	LinkDatasetDocument(ctx context.Context, arg LinkDatasetDocumentParams) error
@@ -98,7 +110,15 @@ type Querier interface {
 	ListTeacherAvailabilityOf(ctx context.Context, teacherID int64) ([]TeacherAvailability, error)
 	ListTeachers(ctx context.Context) ([]Teacher, error)
 	ListWeightProfiles(ctx context.Context) ([]WeightProfile, error)
+	LockActiveDataset(ctx context.Context) (pgtype.Int8, error)
+	LockCurrentSchedules(ctx context.Context) ([]int64, error)
 	LockSchedule(ctx context.Context, id int64) (int64, error)
+	LockWorkingProjection(ctx context.Context) error
+	// Preserve reference attributes not consumed by the solver, including legacy
+	// rows created through CRUD before portable import existed.
+	ProjectionMetadata(ctx context.Context) ([]byte, error)
+	PutArchivedAssignments(ctx context.Context, arg PutArchivedAssignmentsParams) error
+	PutDatasetSnapshot(ctx context.Context, arg PutDatasetSnapshotParams) error
 	ReadSearchCheckpoints(ctx context.Context, jobID string) (ReadSearchCheckpointsRow, error)
 	RecoverableSearches(ctx context.Context) ([]string, error)
 	ResetSeedDisciplineIDs(ctx context.Context) error
@@ -106,10 +126,12 @@ type Querier interface {
 	ResetSeedSubgroupIDs(ctx context.Context) error
 	ResetSeedTeacherIDs(ctx context.Context) error
 	RotateSearchCheckpoint(ctx context.Context, arg RotateSearchCheckpointParams) error
+	SetActiveDataset(ctx context.Context, datasetVersionID pgtype.Int8) error
 	SetCurriculumSemesterHours(ctx context.Context, arg SetCurriculumSemesterHoursParams) error
 	SetRoomAvailability(ctx context.Context, arg SetRoomAvailabilityParams) error
 	SetTeacherAvailability(ctx context.Context, arg SetTeacherAvailabilityParams) error
 	SetTeachingCalendar(ctx context.Context, arg SetTeachingCalendarParams) error
+	ShareActiveDataset(ctx context.Context) (pgtype.Int8, error)
 	TruncateSeedData(ctx context.Context) error
 	TryOwnSearch(ctx context.Context, jobID string) (bool, error)
 	UpdateBuilding(ctx context.Context, arg UpdateBuildingParams) (Building, error)

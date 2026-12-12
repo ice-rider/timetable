@@ -1,0 +1,213 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"testing"
+
+	"github.com/istu-pro-dev/timetable/backend/internal/seed"
+	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
+)
+
+// TestDatasetImportKeepsHistoricalSchedules exercises replacement through the authorized HTTP
+// endpoint. Every imported row is synthetic and starts from the deterministic seed fixture.
+func TestDatasetImportKeepsHistoricalSchedules(t *testing.T) {
+	a := newTestAPI(t)
+	first := seed.PortableFromDataset(seed.Build(), "synthetic first")
+	period := "2026-fall"
+
+	firstImport := importPortable(t, a, first, period)
+	wantCounts, err := first.ToDataset()
+	if err != nil {
+		t.Fatalf("convert synthetic fixture: %v", err)
+	}
+	if firstImport.Counts != wantCounts.Counts() {
+		t.Fatalf("first import counts = %+v, want %+v", firstImport.Counts, wantCounts.Counts())
+	}
+	if firstImport.Counts.Lessons == 0 {
+		t.Fatal("first import returned no lessons")
+	}
+	if firstImport.DatasetVersionID == 0 {
+		t.Fatal("first import returned no dataset_version_id")
+	}
+
+	ctx := t.Context()
+	var lessonID, roomID int64
+	var disciplineName string
+	var biweekly bool
+	if err := a.st.Pool().QueryRow(ctx, `
+		SELECT l.id, d.name, r.id, l.biweekly
+		FROM lessons l
+		JOIN curriculum_items ci ON ci.id = l.curriculum_item_id
+		JOIN disciplines d ON d.id = ci.discipline_id
+		JOIN rooms r ON r.room_type = ci.room_type
+		ORDER BY l.id, r.id LIMIT 1`).Scan(&lessonID, &disciplineName, &roomID, &biweekly); err != nil {
+		t.Fatalf("select synthetic lesson and room: %v", err)
+	}
+	q := db.New(a.st.Pool())
+	schedule, err := q.CreateSchedule(ctx, "synthetic saved schedule")
+	if err != nil {
+		t.Fatalf("create saved schedule: %v", err)
+	}
+	parity := db.ParityEvery
+	if biweekly {
+		parity = db.ParityOdd
+	}
+	if _, err := a.st.Pool().Exec(ctx, `
+		INSERT INTO assignments (schedule_id, lesson_id, day, period, parity, room_id)
+		VALUES ($1, $2, 0, 1, $3, $4)`, schedule.ID, lessonID, parity, roomID); err != nil {
+		t.Fatalf("assign synthetic lesson: %v", err)
+	}
+
+	before := scheduleSnapshot(t, a, schedule.ID)
+	var beforeVersion int64
+	if err := a.st.Pool().QueryRow(ctx, `SELECT dataset_version_id FROM schedules WHERE id = $1`, schedule.ID).Scan(&beforeVersion); err != nil {
+		t.Fatalf("read saved schedule version: %v", err)
+	}
+	if beforeVersion != firstImport.DatasetVersionID {
+		t.Fatalf("schedule dataset_version_id = %d, want %d", beforeVersion, firstImport.DatasetVersionID)
+	}
+	var oldPeriodStart string
+	if err := a.st.Pool().QueryRow(ctx, `SELECT starts_at::text FROM periods WHERE number = 1`).Scan(&oldPeriodStart); err != nil {
+		t.Fatalf("read first period: %v", err)
+	}
+
+	second := first
+	second.Name = "synthetic replacement"
+	second.Periods = append([]seed.PortablePeriod(nil), first.Periods...)
+	second.Periods[0].Start = "07:00"
+	second.Disciplines = append([]seed.PortableDiscipline(nil), first.Disciplines...)
+	for i := range second.Disciplines {
+		second.Disciplines[i].Name += " (replacement)"
+	}
+	secondImport := importPortable(t, a, second, period)
+	if secondImport.DatasetVersionID == 0 || secondImport.DatasetVersionID == firstImport.DatasetVersionID {
+		t.Fatalf("replacement dataset_version_id = %d, first = %d", secondImport.DatasetVersionID, firstImport.DatasetVersionID)
+	}
+
+	after := scheduleSnapshot(t, a, schedule.ID)
+	assertScheduleSnapshotEqual(t, before, after)
+	if after["archived"] != true {
+		t.Errorf("historical schedule archived = %v, want true", after["archived"])
+	}
+	if got := numberField(after, "dataset_version_id"); got != float64(beforeVersion) {
+		t.Errorf("historical schedule dataset_version_id did not match the original version ID")
+	}
+	if got := nestedString(after, "lessons", 0, "discipline"); got != disciplineName {
+		t.Errorf("historical lesson discipline did not match the original value")
+	}
+	if got := nestedNumber(after, "lessons", 0, "id"); got != float64(lessonID) {
+		t.Errorf("historical lesson ID = %v, want %d", got, lessonID)
+	}
+	move := map[string]any{"changes": []any{map[string]any{
+		"lesson_id": lessonID,
+		"slot":      map[string]any{"day": "MO", "period": 2, "parity": "every"},
+	}}}
+	a.expectErr(http.StatusConflict, "schedule_archived", http.MethodPost,
+		fmt.Sprintf("/api/schedules/%d/move", schedule.ID), move)
+	var currentPeriodStart string
+	if err := a.st.Pool().QueryRow(ctx, `SELECT starts_at::text FROM periods WHERE number = 1`).Scan(&currentPeriodStart); err != nil {
+		t.Fatalf("read replacement period: %v", err)
+	}
+	if currentPeriodStart == oldPeriodStart {
+		t.Errorf("replacement retained period start %q", currentPeriodStart)
+	}
+
+	newSchedule, err := q.CreateSchedule(ctx, "synthetic replacement schedule")
+	if err != nil {
+		t.Fatalf("create schedule under replacement dataset: %v", err)
+	}
+	var schedules []map[string]any
+	a.must(http.StatusOK, http.MethodGet, "/api/schedules", nil).decode(t, &schedules)
+	if len(schedules) != 2 {
+		t.Errorf("schedule list after replacement has %d rows, want both archived and active schedules: %v", len(schedules), schedules)
+	} else {
+		ids := map[float64]bool{numberField(schedules[0], "id"): true, numberField(schedules[1], "id"): true}
+		if !ids[float64(schedule.ID)] || !ids[float64(newSchedule.ID)] {
+			t.Errorf("schedule list after replacement = %v, want IDs %d and %d", schedules, schedule.ID, newSchedule.ID)
+		}
+	}
+
+	activeBefore := currentDatasetVersion(t, a)
+	invalid := second
+	invalid.Periods = append([]seed.PortablePeriod(nil), second.Periods...)
+	invalid.Periods[0].Start = "not-a-time"
+	a.expectErr(http.StatusUnprocessableEntity, "validation_failed", http.MethodPost, "/api/dataset", map[string]any{
+		"confirm_replace": true, "academic_period": period, "dataset": invalid,
+	})
+	if got := currentDatasetVersion(t, a); got != activeBefore {
+		t.Errorf("failed import changed active version from %d to %d", activeBefore, got)
+	}
+}
+
+type datasetImportResult struct {
+	seed.Counts
+	DatasetVersionID int64 `json:"dataset_version_id"`
+}
+
+func importPortable(t *testing.T, a *testAPI, dataset seed.PortableDataset, academicPeriod string) datasetImportResult {
+	t.Helper()
+	var result datasetImportResult
+	a.must(http.StatusOK, http.MethodPost, "/api/dataset", map[string]any{
+		"confirm_replace": true,
+		"academic_period": academicPeriod,
+		"dataset":         dataset,
+	}).decode(t, &result)
+	return result
+}
+
+func scheduleSnapshot(t *testing.T, a *testAPI, id int64) map[string]any {
+	t.Helper()
+	var out map[string]any
+	a.must(http.StatusOK, http.MethodGet, fmt.Sprintf("/api/schedules/%d", id), nil).decode(t, &out)
+	return out
+}
+
+func assertScheduleSnapshotEqual(t *testing.T, want, got map[string]any) {
+	t.Helper()
+	for _, key := range []string{"id", "name", "days", "periods_per_day", "periods", "lessons", "placed", "teaching_weeks"} {
+		if !jsonEqual(want[key], got[key]) {
+			t.Errorf("historical schedule field %q changed across replacement", key)
+		}
+	}
+}
+
+func currentDatasetVersion(t *testing.T, a *testAPI) int64 {
+	t.Helper()
+	var id int64
+	if err := a.st.Pool().QueryRow(t.Context(), `SELECT dataset_version_id FROM active_dataset WHERE singleton`).Scan(&id); err != nil {
+		t.Fatalf("read active dataset version: %v", err)
+	}
+	return id
+}
+
+func jsonEqual(a, b any) bool {
+	left, _ := json.Marshal(a)
+	right, _ := json.Marshal(b)
+	return string(left) == string(right)
+}
+
+func numberField(m map[string]any, key string) float64 {
+	value, _ := m[key].(float64)
+	return value
+}
+
+func nestedString(m map[string]any, key string, index int, field string) string {
+	rows, _ := m[key].([]any)
+	if len(rows) <= index {
+		return ""
+	}
+	row, _ := rows[index].(map[string]any)
+	value, _ := row[field].(string)
+	return value
+}
+
+func nestedNumber(m map[string]any, key string, index int, field string) any {
+	rows, _ := m[key].([]any)
+	if len(rows) <= index {
+		return nil
+	}
+	row, _ := rows[index].(map[string]any)
+	return row[field]
+}

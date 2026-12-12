@@ -1,8 +1,16 @@
 import { getJSON, postJSON } from '@/shared/api'
 import type { DatasetImportCounts, DatasetSummary, PortableDataset } from '../model/types.ts'
 
-export function importDataset(dataset: PortableDataset): Promise<DatasetImportCounts> {
-  return postJSON('/api/dataset', { confirm_replace: true, dataset })
+export function importDataset(
+  dataset: PortableDataset,
+  academicPeriod?: string,
+): Promise<DatasetImportCounts> {
+  const normalizedPeriod = academicPeriod?.trim()
+  return postJSON('/api/dataset', {
+    confirm_replace: true,
+    ...(normalizedPeriod ? { academic_period: normalizedPeriod } : {}),
+    dataset,
+  })
 }
 
 export function getDemoDatasetStatus(signal?: AbortSignal): Promise<{ enabled: boolean }> {

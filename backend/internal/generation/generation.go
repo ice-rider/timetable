@@ -183,7 +183,7 @@ func (s *Service) Generate(
 		loadCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 	}
-	p, err := s.st.LoadProblem(loadCtx)
+	p, version, err := s.st.LoadActiveProblem(loadCtx)
 	if err != nil {
 		return Result{}, fmt.Errorf("load timetable data: %w", err)
 	}
@@ -235,7 +235,7 @@ func (s *Service) Generate(
 		elapsed, _ := time.ParseDuration(solved.Result.Duration)
 		solved.Result.Duration = (elapsed + opt.Restore.Elapsed).String()
 	}
-	scheduleID, err := s.save(ctx, actor, p, solved.Schedule, solved.Result, weights, weightProfileID, opt.JobID)
+	scheduleID, err := s.save(ctx, actor, p, solved.Schedule, solved.Result, weights, weightProfileID, opt.JobID, version)
 	if err != nil {
 		return Result{}, err
 	}
@@ -633,7 +633,7 @@ func (s *Service) save(
 	sch *engine.Schedule,
 	result Result,
 	weights soft.Weights,
-	weightProfileID *int64, jobID string,
+	weightProfileID *int64, jobID string, version pgtype.Int8,
 ) (int64, error) {
 	// Saving a full university timetable may require thousands of assignment upserts.
 	// Keep persistence independent from solver cancellation, with enough time for local Postgres.
@@ -652,6 +652,13 @@ func (s *Service) save(
 	_, err = s.st.WithAudit(persistCtx, actor, store.Change{
 		Entity: "schedule", Reason: "solver generation",
 	}, func(q *db.Queries, _ pgx.Tx, change *store.Change) error {
+		active, err := q.ShareActiveDataset(persistCtx)
+		if err != nil {
+			return err
+		}
+		if active != version {
+			return store.ErrDatasetChanged
+		}
 		schedule, err := q.CreateSchedule(persistCtx, result.Name)
 		if err != nil {
 			return err

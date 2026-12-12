@@ -11,31 +11,34 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
 	"github.com/istu-pro-dev/timetable/backend/internal/generation"
-	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
 type scheduleSummary struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
+	DatasetVersionID int64     `json:"dataset_version_id,omitempty"`
+	Archived         bool      `json:"archived"`
+	ID               int64     `json:"id"`
+	Name             string    `json:"name"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 type scheduleDetail struct {
-	TeachingWeeks  []int                      `json:"teaching_weeks,omitempty"`
-	Ready          bool                       `json:"ready"`
-	MissingHours   int                        `json:"missing_hours"`
-	Violations     []edit.Violation           `json:"violations,omitempty"`
-	ID             int64                      `json:"id"`
-	Name           string                     `json:"name"`
-	CreatedAt      time.Time                  `json:"created_at"`
-	Days           int                        `json:"days"`
-	PeriodsPerDay  int                        `json:"periods_per_day"`
-	Periods        []period                   `json:"periods"`
-	Lessons        []generation.PreviewLesson `json:"lessons"`
-	Placed         int                        `json:"placed"`
-	HardViolations int                        `json:"hard_violations"`
-	SoftPenalty    float64                    `json:"soft_penalty"`
+	DatasetVersionID int64                      `json:"dataset_version_id,omitempty"`
+	Archived         bool                       `json:"archived"`
+	TeachingWeeks    []int                      `json:"teaching_weeks,omitempty"`
+	Ready            bool                       `json:"ready"`
+	MissingHours     int                        `json:"missing_hours"`
+	Violations       []edit.Violation           `json:"violations,omitempty"`
+	ID               int64                      `json:"id"`
+	Name             string                     `json:"name"`
+	CreatedAt        time.Time                  `json:"created_at"`
+	Days             int                        `json:"days"`
+	PeriodsPerDay    int                        `json:"periods_per_day"`
+	Periods          []period                   `json:"periods"`
+	Lessons          []generation.PreviewLesson `json:"lessons"`
+	Placed           int                        `json:"placed"`
+	HardViolations   int                        `json:"hard_violations"`
+	SoftPenalty      float64                    `json:"soft_penalty"`
 	// WeightsSnapshot is the effective soft-criterion weights used to generate this schedule.
 	WeightsSnapshot map[string]float64 `json:"weights_snapshot,omitempty"`
 	WeightProfileID *int64             `json:"weight_profile_id,omitempty"`
@@ -50,7 +53,7 @@ func (s *server) listSchedules(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		return mapSlice(rows, func(x db.Schedule) scheduleSummary {
-			return scheduleSummary{ID: x.ID, Name: x.Name, CreatedAt: x.CreatedAt.Time}
+			return scheduleSummary{DatasetVersionID: x.DatasetVersionID.Int64, Archived: x.Archived, ID: x.ID, Name: x.Name, CreatedAt: x.CreatedAt.Time}
 		}), nil
 	})
 }
@@ -62,26 +65,12 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.read(w, r, func(ctx context.Context, q *db.Queries) (any, error) {
-		row, err := q.GetSchedule(ctx, id)
+		row, sch, periodRows, err := s.store.ReadSchedule(ctx, id)
 		if err != nil {
 			return nil, orNotFound(err, "schedule")
 		}
-		p, err := s.store.LoadProblem(ctx)
-		if err != nil {
-			return nil, err
-		}
-		sch, err := store.LoadSchedule(ctx, q, p, id)
-		if err != nil {
-			return nil, err
-		}
-		grid, err := q.GetTimeGrid(ctx)
-		if err != nil {
-			return nil, err
-		}
-		periodRows, err := q.ListPeriods(ctx)
-		if err != nil {
-			return nil, err
-		}
+		p := sch.P
+		grid := p.Grid
 		assignments := sch.Assignments()
 		lessons := make([]generation.PreviewLesson, 0, len(p.Lessons))
 		placed := 0
@@ -110,7 +99,7 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 			hardCount = hard.ConflictCount(hardViolations)
 			missingHours, _ = hard.MissingSemesterHours(sch)
 		}
-		return scheduleDetail{
+		return scheduleDetail{DatasetVersionID: row.DatasetVersionID.Int64, Archived: row.Archived,
 			TeachingWeeks: teachingWeeks, Ready: placed == len(lessons) && len(hardViolations) == 0,
 			MissingHours: missingHours, Violations: edit.ConvertViolations(p, hardViolations),
 			ID: row.ID, Name: row.Name, CreatedAt: row.CreatedAt.Time,

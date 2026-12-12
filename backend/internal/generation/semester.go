@@ -527,7 +527,13 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 	}
 	empty := engine.NewSchedule(p)
 	empty.Semester = sem
-	tasks, err := semesterTasks(ctx, empty)
+	loadCtx := ctx
+	if opt.Restore != nil {
+		var cancel context.CancelFunc
+		loadCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+	}
+	tasks, err := semesterTasks(loadCtx, empty)
 	if err != nil {
 		return nil, err
 	}
@@ -542,7 +548,7 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 				teacherTasks = append(teacherTasks, task)
 			}
 		}
-		sem.MoreDays[id] = needsMoreDays(ctx, teacherTasks)
+		sem.MoreDays[id] = needsMoreDays(loadCtx, teacherTasks)
 	}
 	fixed := newSemesterAttempt(p, sem)
 	rng := rand.New(rand.NewPCG(0, 1))

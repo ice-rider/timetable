@@ -177,7 +177,13 @@ func (s *Service) Generate(
 	opt Options,
 	report func(Progress),
 ) (Result, error) {
-	p, err := s.st.LoadProblem(ctx)
+	loadCtx := ctx
+	if opt.Restore != nil {
+		var cancel context.CancelFunc
+		loadCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+	}
+	p, err := s.st.LoadProblem(loadCtx)
 	if err != nil {
 		return Result{}, fmt.Errorf("load timetable data: %w", err)
 	}
@@ -189,7 +195,7 @@ func (s *Service) Generate(
 	if opt.WeightProfileID != nil && *opt.WeightProfileID > 0 {
 		weightProfileID = opt.WeightProfileID
 		if opt.Weights == nil {
-			prof, err := s.st.GetWeightProfile(ctx, *opt.WeightProfileID)
+			prof, err := s.st.GetWeightProfile(loadCtx, *opt.WeightProfileID)
 			if err != nil {
 				// A missing profile falls back to defaults; the schedule stores no dangling reference.
 				slog.Warn("weight profile not found for generation, using defaults", "id", *opt.WeightProfileID, "error", err)

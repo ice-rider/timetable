@@ -275,10 +275,16 @@ func (m *jobManager) run(ctx context.Context, actor store.Actor, in generateInpu
 			_ = job.owner.Rollback(context.Background())
 		}
 	}()
+	// A recovered job already has a best result. Even an immediate stop must
+	// hydrate it and save it; only fresh queued jobs can be discarded.
+	queueCtx := ctx
+	if job.restore != nil {
+		queueCtx = context.WithoutCancel(ctx)
+	}
 	select {
 	case m.workers <- struct{}{}:
 		defer func() { <-m.workers }()
-	case <-ctx.Done():
+	case <-queueCtx.Done():
 		job.mu.Lock()
 		job.status = "cancelled"
 		now := time.Now()
@@ -288,7 +294,7 @@ func (m *jobManager) run(ctx context.Context, actor store.Actor, in generateInpu
 		return
 	}
 
-	if ctx.Err() != nil {
+	if queueCtx.Err() != nil {
 		job.mu.Lock()
 		job.status = "cancelled"
 		now := time.Now()

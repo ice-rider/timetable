@@ -403,6 +403,16 @@ type DatasetDocument struct {
 	Kind              string
 }
 
+type DatasetIssue struct {
+	ID               int64
+	DatasetVersionID int64
+	Source           string
+	Layer            string
+	IssueKey         string
+	Finding          []byte
+	Active           bool
+}
+
 type DatasetSnapshot struct {
 	DatasetVersionID int64
 	Snapshot         []byte
@@ -430,6 +440,14 @@ type GroupDivision struct {
 	GroupID  int64
 	Division string
 	Idx      int16
+}
+
+type IssueDecision struct {
+	ID        int64
+	IssueID   int64
+	AuthorID  int64
+	Mapping   string
+	CreatedAt pgtype.Timestamptz
 }
 
 type Lesson struct {

@@ -36,6 +36,7 @@ tags:
   - name: review
   - name: weight-profiles
   - name: scenarios
+  - name: reconciliation
   - name: schedule-jobs
   - name: schedules
 
@@ -1305,6 +1306,69 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/dataset-versions/{id}/issues:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      tags: [reconciliation]
+      operationId: listDatasetVersionIssues
+      summary: List reconciliation issues for a dataset version
+      description: Admin-only endpoint. Issue text, including teacher names, must not be written to client logs.
+      responses:
+        "200": { $ref: "#/components/responses/ReconciliationResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+    post:
+      tags: [reconciliation]
+      operationId: analyzeDatasetVersionIssues
+      summary: Analyze a complete source for one layer
+      description: Admin-only endpoint. Source row teacher text is sensitive and must not be written to client logs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IssueAnalysisInput" }
+      responses:
+        "200": { $ref: "#/components/responses/ReconciliationResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /api/dataset-versions/{id}/issues/{issueID}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+      - name: issueID
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    put:
+      tags: [reconciliation]
+      operationId: resolveDatasetVersionIssue
+      summary: Record a mapping decision for an issue
+      description: Admin-only endpoint. Does not log source teacher text in clients.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IssueMappingInput" }
+      responses:
+        "200": { $ref: "#/components/responses/ReconciliationResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
   /api/schedules:
     get:
       tags: [schedules]
@@ -1585,6 +1649,64 @@ components:
         id: { type: integer, format: int64 }
         scenario_id: { type: integer, format: int64, minimum: 1 }
         kind: { type: string, enum: [root] }
+
+    IssueAnalysisInput:
+      type: object
+      additionalProperties: false
+      required: [source, layer, rows]
+      properties:
+        source: { type: string, minLength: 1, maxLength: 120, description: Source document kind, for example portable_dataset. }
+        layer: { type: string, minLength: 1, maxLength: 40 }
+        previous_dataset_version_id: { type: integer, format: int64, minimum: 1 }
+        rows:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [sheet, row, teacher]
+            properties:
+              sheet: { type: string, minLength: 1, maxLength: 120 }
+              row: { type: integer, minimum: 1 }
+              teacher: { type: string }
+              teacher_inherited: { type: boolean }
+
+    IssueMappingInput:
+      type: object
+      additionalProperties: false
+      required: [mapping]
+      properties:
+        mapping: { type: string, minLength: 1, maxLength: 500 }
+
+    Issue:
+      type: object
+      required: [id, dataset_version_id, document_version_id, source, sheet, row, field, code, severity, description, suggestion, state, layer]
+      properties:
+        id: { type: integer, format: int64 }
+        dataset_version_id: { type: integer, format: int64, minimum: 1 }
+        document_version_id: { type: integer, format: int64, minimum: 1 }
+        source: { type: string }
+        sheet: { type: string }
+        row: { type: integer, minimum: 1 }
+        field: { type: string }
+        code: { type: string }
+        severity: { type: string, enum: [blocking, warning] }
+        description: { type: string }
+        suggestion: { type: string }
+        state: { type: string, enum: [open, resolved, recheck] }
+        layer: { type: string }
+        mapping: { type: string }
+        author_id: { type: integer, format: int64, minimum: 1 }
+
+    ReconciliationResult:
+      type: object
+      required: [issues, blocked_layers]
+      properties:
+        issues:
+          type: array
+          items: { $ref: "#/components/schemas/Issue" }
+        blocked_layers:
+          type: array
+          items: { type: string }
 
     WeightProfileInput:
       type: object
@@ -2169,6 +2291,11 @@ components:
           schema: { $ref: "#/components/schemas/CurriculumItemInput" }
 
   responses:
+    ReconciliationResult:
+      description: Reconciliation issues and currently blocked layers.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ReconciliationResult" }
     Scenario:
       description: The scenario.
       content:

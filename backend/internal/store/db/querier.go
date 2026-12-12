@@ -12,6 +12,7 @@ import (
 
 type Querier interface {
 	AddCurriculumAudience(ctx context.Context, arg AddCurriculumAudienceParams) error
+	ArchiveIssues(ctx context.Context, arg ArchiveIssuesParams) error
 	ArchiveSchedule(ctx context.Context, arg ArchiveScheduleParams) error
 	ClearActiveBuildings(ctx context.Context) error
 	ClearActiveCurriculum(ctx context.Context) error
@@ -39,6 +40,7 @@ type Querier interface {
 	CreateTeacher(ctx context.Context, arg CreateTeacherParams) (Teacher, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	CreateWeightProfile(ctx context.Context, arg CreateWeightProfileParams) (WeightProfile, error)
+	CurrentIssues(ctx context.Context, datasetVersionID int64) ([]CurrentIssuesRow, error)
 	DeleteAssignment(ctx context.Context, arg DeleteAssignmentParams) (int64, error)
 	DeleteBuilding(ctx context.Context, id int64) (int64, error)
 	DeleteCurriculumItem(ctx context.Context, id int64) (int64, error)
@@ -87,6 +89,8 @@ type Querier interface {
 	InsertAudit(ctx context.Context, arg InsertAuditParams) (AuditLog, error)
 	InsertScenario(ctx context.Context, arg InsertScenarioParams) (int64, error)
 	InsertTeachingAssignment(ctx context.Context, arg InsertTeachingAssignmentParams) error
+	IssueDataset(ctx context.Context, id int64) (int64, error)
+	IssueDocument(ctx context.Context, arg IssueDocumentParams) (int64, error)
 	LinkDatasetDocument(ctx context.Context, arg LinkDatasetDocumentParams) error
 	ListAssignments(ctx context.Context, scheduleID int64) ([]Assignment, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
@@ -116,6 +120,7 @@ type Querier interface {
 	ListWeightProfiles(ctx context.Context) ([]WeightProfile, error)
 	LockActiveDataset(ctx context.Context) (pgtype.Int8, error)
 	LockCurrentSchedules(ctx context.Context) ([]int64, error)
+	LockIssueDataset(ctx context.Context, id int64) (int64, error)
 	LockSchedule(ctx context.Context, id int64) (int64, error)
 	LockWorkingProjection(ctx context.Context) error
 	// Preserve reference attributes not consumed by the solver, including legacy
@@ -130,7 +135,9 @@ type Querier interface {
 	ResetSeedGroupIDs(ctx context.Context) error
 	ResetSeedSubgroupIDs(ctx context.Context) error
 	ResetSeedTeacherIDs(ctx context.Context) error
+	ResolveIssue(ctx context.Context, arg ResolveIssueParams) (int64, error)
 	RotateSearchCheckpoint(ctx context.Context, arg RotateSearchCheckpointParams) error
+	SaveIssue(ctx context.Context, arg SaveIssueParams) error
 	SetActiveDataset(ctx context.Context, datasetVersionID pgtype.Int8) error
 	SetCurriculumSemesterHours(ctx context.Context, arg SetCurriculumSemesterHoursParams) error
 	SetRoomAvailability(ctx context.Context, arg SetRoomAvailabilityParams) error

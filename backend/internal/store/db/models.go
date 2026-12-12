@@ -445,6 +445,33 @@ type Period struct {
 	EndsAt   pgtype.Time
 }
 
+type PlanningDraft struct {
+	ScenarioID    int64
+	BaseVersionID int64
+	Revision      int64
+	Changes       []byte
+}
+
+type PlanningScenario struct {
+	ID               int64
+	OwnerID          int64
+	RequestID        string
+	Name             string
+	DatasetVersionID int64
+	WeightProfileID  int64
+	WeightsSnapshot  []byte
+	Seed             int64
+	CreatedAt        pgtype.Timestamptz
+}
+
+type PlanningVersion struct {
+	ID         int64
+	ScenarioID int64
+	ParentID   pgtype.Int8
+	Kind       string
+	CreatedAt  pgtype.Timestamptz
+}
+
 type Room struct {
 	ID         int64
 	BuildingID int64
@@ -508,6 +535,7 @@ type ScheduleJob struct {
 	StartedAt              pgtype.Timestamptz
 	FinishedAt             pgtype.Timestamptz
 	UpdatedAt              pgtype.Timestamptz
+	ScenarioID             pgtype.Int8
 }
 
 type SearchCheckpoint struct {

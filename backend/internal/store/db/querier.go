@@ -31,6 +31,7 @@ type Querier interface {
 	CreateLesson(ctx context.Context, arg CreateLessonParams) (Lesson, error)
 	CreateRoom(ctx context.Context, arg CreateRoomParams) (Room, error)
 	CreateRoomType(ctx context.Context, arg CreateRoomTypeParams) (RoomType, error)
+	CreateScenarioRoot(ctx context.Context, scenarioID int64) (int64, error)
 	CreateSchedule(ctx context.Context, name string) (Schedule, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateSourceDocumentVersion(ctx context.Context, arg CreateSourceDocumentVersionParams) (int64, error)
@@ -70,6 +71,7 @@ type Querier interface {
 	GetRoom(ctx context.Context, id int64) (Room, error)
 	// Queries used by the reference-data REST API (single-row access for CRUD).
 	GetRoomType(ctx context.Context, code string) (RoomType, error)
+	GetScenarioByRequest(ctx context.Context, arg GetScenarioByRequestParams) (int64, error)
 	GetSchedule(ctx context.Context, id int64) (Schedule, error)
 	GetScheduleJob(ctx context.Context, id string) (ScheduleJob, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (Session, error)
@@ -83,6 +85,7 @@ type Querier interface {
 	HasLinkedUsers(ctx context.Context) (bool, error)
 	HasRunningSearch(ctx context.Context) (bool, error)
 	InsertAudit(ctx context.Context, arg InsertAuditParams) (AuditLog, error)
+	InsertScenario(ctx context.Context, arg InsertScenarioParams) (int64, error)
 	InsertTeachingAssignment(ctx context.Context, arg InsertTeachingAssignmentParams) error
 	LinkDatasetDocument(ctx context.Context, arg LinkDatasetDocumentParams) error
 	ListAssignments(ctx context.Context, scheduleID int64) ([]Assignment, error)
@@ -102,6 +105,7 @@ type Querier interface {
 	ListRoomTypes(ctx context.Context) ([]RoomType, error)
 	ListRooms(ctx context.Context) ([]Room, error)
 	ListRoomsFiltered(ctx context.Context, arg ListRoomsFilteredParams) ([]Room, error)
+	ListScenarioVersions(ctx context.Context, arg ListScenarioVersionsParams) ([]ListScenarioVersionsRow, error)
 	ListScheduleJobs(ctx context.Context) ([]ScheduleJob, error)
 	ListSchedules(ctx context.Context) ([]Schedule, error)
 	ListSubgroups(ctx context.Context) ([]Subgroup, error)
@@ -119,6 +123,7 @@ type Querier interface {
 	ProjectionMetadata(ctx context.Context) ([]byte, error)
 	PutArchivedAssignments(ctx context.Context, arg PutArchivedAssignmentsParams) error
 	PutDatasetSnapshot(ctx context.Context, arg PutDatasetSnapshotParams) error
+	ReadScenario(ctx context.Context, arg ReadScenarioParams) (ReadScenarioRow, error)
 	ReadSearchCheckpoints(ctx context.Context, jobID string) (ReadSearchCheckpointsRow, error)
 	RecoverableSearches(ctx context.Context) ([]string, error)
 	ResetSeedDisciplineIDs(ctx context.Context) error

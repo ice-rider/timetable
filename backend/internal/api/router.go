@@ -64,6 +64,7 @@ func newServer(d Deps) *server {
 	s.registerGeneration()
 	s.registerDemoData()
 	s.registerDataset()
+	s.registerScenarios()
 	return s
 }
 

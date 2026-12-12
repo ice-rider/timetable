@@ -120,7 +120,8 @@ func (q *Queries) UpdateWeightProfile(ctx context.Context, arg UpdateWeightProfi
 const weightProfileInUse = `-- name: WeightProfileInUse :one
 SELECT (
     EXISTS(SELECT 1 FROM schedules WHERE schedules.weight_profile_id = $1) OR
-    EXISTS(SELECT 1 FROM schedule_jobs WHERE schedule_jobs.weight_profile_id = $1)
+    EXISTS(SELECT 1 FROM schedule_jobs WHERE schedule_jobs.weight_profile_id = $1) OR
+    EXISTS(SELECT 1 FROM planning_scenarios WHERE planning_scenarios.weight_profile_id = $1)
 )
 `
 

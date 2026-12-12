@@ -86,6 +86,48 @@ export function createStudentScheduleWorkbook(schedule: Schedule): ExcelJS.Workb
   workbook.created = new Date(schedule.created_at)
 
   const sheetNames = new Set<string>()
+  if (schedule.teaching_weeks?.length) {
+    const calendar = workbook.addWorksheet('Учебные недели', {
+      views: [{ state: 'frozen', ySplit: 2 }],
+    })
+    sheetNames.add(calendar.name.toLocaleLowerCase('en-US'))
+    calendar.addRow(['Учебные недели семестра', schedule.teaching_weeks.join(', ')])
+    calendar.addRow([
+      'ID занятия',
+      'Дисциплина',
+      'Группа',
+      'Деление',
+      'Подгруппа',
+      'День',
+      'Первая пара',
+      'Пар в блоке',
+      'Недели',
+      'Аудитория',
+      'Преподаватель',
+      'Связанное занятие',
+    ]).font = { bold: true }
+    for (const lesson of schedule.lessons) {
+      for (const member of lessonAudience(lesson)) {
+        calendar.addRow([
+          lesson.id,
+          lesson.discipline,
+          member.group,
+          member.division,
+          member.part,
+          lesson.day,
+          lesson.period,
+          lesson.duration,
+          lesson.weeks?.join(', '),
+          lesson.room,
+          lesson.teacher,
+          lesson.alternating_with,
+        ])
+      }
+    }
+    calendar.columns.forEach((column, i) => {
+      column.width = [14, 32, 20, 20, 13, 10, 14, 14, 27, 15, 25, 22][i]!
+    })
+  }
   for (const [groupIndex, [group, lessons]] of groups.entries()) {
     const sheetName = createUniqueSheetName(group, groupIndex, sheetNames)
     sheetNames.add(sheetName.toLocaleLowerCase('en-US'))
@@ -194,7 +236,9 @@ function addGroupWorksheet(
         const groupLessons = lessons.filter(
           ({ lesson }) =>
             lesson.day === day.code &&
-            lesson.period === period &&
+            lesson.period !== undefined &&
+            period >= lesson.period &&
+            period < lesson.period + (lesson.duration ?? 1) &&
             (lesson.parity === 'every' ||
               lesson.parity === undefined ||
               lesson.parity === week.parity),

@@ -202,7 +202,7 @@ func (e *Evaluator) AddLesson(ss *ScopeSet, l int32, a engine.Assignment) {
 	if !a.Placed {
 		return
 	}
-	for _, w := range weeksOf(a.Slot.Parity) {
+	for _, w := range assignmentWeeks(a) {
 		for _, g := range e.groupsOf[l] {
 			ss.add(Scope{Kind: GroupDay, ID: int64(g), Day: a.Slot.Day, Week: w})
 		}
@@ -226,7 +226,7 @@ func (e *Evaluator) Measure(s *engine.Schedule, ss *ScopeSet) Breakdown {
 // Full returns the penalty of the whole schedule.
 func (e *Evaluator) Full(s *engine.Schedule) Breakdown {
 	var b Breakdown
-	for w := uint8(0); w < 2; w++ {
+	for _, w := range scheduleWeeks(s) {
 		for d := range e.p.Grid.Days {
 			for g := range e.p.Groups {
 				e.measure(s, Scope{Kind: GroupDay, ID: int64(g), Day: domain.Day(d), Week: w}, &b)
@@ -255,7 +255,7 @@ func (e *Evaluator) Full(s *engine.Schedule) Breakdown {
 // and isolated lessons.
 func (e *Evaluator) ForGroup(s *engine.Schedule, g int32) Breakdown {
 	var b Breakdown
-	for w := uint8(0); w < 2; w++ {
+	for _, w := range scheduleWeeks(s) {
 		for d := range e.p.Grid.Days {
 			e.measure(s, Scope{Kind: GroupDay, ID: int64(g), Day: domain.Day(d), Week: w}, &b)
 		}
@@ -267,7 +267,7 @@ func (e *Evaluator) ForGroup(s *engine.Schedule, g int32) Breakdown {
 // and teaching days.
 func (e *Evaluator) ForTeacher(s *engine.Schedule, t int32) Breakdown {
 	var b Breakdown
-	for w := uint8(0); w < 2; w++ {
+	for _, w := range scheduleWeeks(s) {
 		for d := range e.p.Grid.Days {
 			e.measure(s, Scope{Kind: TeacherDay, ID: int64(t), Day: domain.Day(d), Week: w}, &b)
 		}
@@ -308,18 +308,20 @@ func (e *Evaluator) measureDay(s *engine.Schedule, lessons []int32, day domain.D
 	count := 0
 	for _, l := range lessons {
 		a := s.Assignment(l)
-		if !a.Placed || a.Slot.Day != day || !coversWeek(a.Slot.Parity, week) {
+		if !a.Placed || a.Slot.Day != day || !assignmentCovers(a, week) {
 			continue
 		}
-		p := a.Slot.Period
-		if !busy[p] {
-			busy[p] = true
-			count++
-		}
-		if a.Room != engine.None {
-			bi := e.p.Rooms[a.Room].Building
-			if building[p] == engine.None || bi < building[p] {
-				building[p] = bi
+		for offset := range a.Length() {
+			p := int(a.Slot.Period) + offset
+			if !busy[p] {
+				busy[p] = true
+				count++
+			}
+			if a.Room != engine.None {
+				bi := e.p.Rooms[a.Room].Building
+				if building[p] == engine.None || bi < building[p] {
+					building[p] = bi
+				}
 			}
 		}
 	}
@@ -353,7 +355,7 @@ func (e *Evaluator) teachingDays(s *engine.Schedule, lessons []int32, week uint8
 	var days uint8 // bitmask
 	for _, l := range lessons {
 		a := s.Assignment(l)
-		if a.Placed && coversWeek(a.Slot.Parity, week) {
+		if a.Placed && assignmentCovers(a, week) {
 			days |= 1 << a.Slot.Day
 		}
 	}
@@ -395,11 +397,11 @@ func (e *Evaluator) measureLesson(s *engine.Schedule, l int32, b *Breakdown) {
 		return
 	}
 	les := &e.p.Lessons[l]
-	if a.Slot.Period == 1 || a.Slot.Period == e.p.Grid.PeriodsPerDay {
+	if a.Slot.Period == 1 || int(a.Slot.Period)+a.Length()-1 == int(e.p.Grid.PeriodsPerDay) {
 		b[EdgeSlots]++
 	}
 	undesired := false
-	for _, c := range e.p.Grid.Cells(a.Slot) {
+	for _, c := range a.AvailabilityCells(e.p.Grid) {
 		if e.p.TeacherAvail(les.Teacher, c) == engine.Undesired {
 			undesired = true
 		}
@@ -439,4 +441,37 @@ func weeksOf(p domain.Parity) []uint8 {
 
 func coversWeek(p domain.Parity, week uint8) bool {
 	return p == domain.EveryWeek || (p == domain.OddWeek) == (week == 0)
+}
+
+func assignmentWeeks(a engine.Assignment) []uint8 {
+	if a.Weeks == 0 {
+		return weeksOf(a.Slot.Parity)
+	}
+	var weeks []uint8
+	for _, w := range a.TeachingWeeks() {
+		weeks = append(weeks, uint8(w-1))
+	}
+	return weeks
+}
+
+func scheduleWeeks(s *engine.Schedule) []uint8 {
+	calendar := s.TeachingWeeks
+	if s.Semester != nil {
+		calendar = s.Semester.Config.Weeks
+	}
+	if len(calendar) == 0 {
+		return []uint8{0, 1}
+	}
+	weeks := make([]uint8, 0, len(calendar))
+	for _, w := range calendar {
+		weeks = append(weeks, uint8(w-1))
+	}
+	return weeks
+}
+
+func assignmentCovers(a engine.Assignment, week uint8) bool {
+	if a.Weeks != 0 {
+		return a.Weeks&(1<<week) != 0
+	}
+	return coversWeek(a.Slot.Parity, week)
 }

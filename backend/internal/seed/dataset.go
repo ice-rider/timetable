@@ -114,13 +114,14 @@ type Member struct {
 
 // Item is a curriculum item: Weekly lessons every week plus Biweekly lessons every other week.
 type Item struct {
-	Discipline int
-	Kind       db.LessonKind
-	Teacher    int
-	RoomType   string
-	Weekly     int
-	Biweekly   int
-	Audience   []Member
+	Discipline    int
+	Kind          db.LessonKind
+	Teacher       int
+	RoomType      string
+	SemesterHours int
+	Weekly        int
+	Biweekly      int
+	Audience      []Member
 }
 
 // Load is the weekly load of an item in pairs, counting a biweekly lesson as half a pair.
@@ -182,7 +183,7 @@ type builder struct {
 }
 
 func (b *builder) timeGrid() {
-	starts := []string{"08:00", "09:40", "11:20", "13:20", "15:00", "16:40", "18:20"}
+	starts := []string{"08:30", "10:10", "12:20", "14:00", "15:40", "17:20", "19:00"}
 	for i, s := range starts {
 		var h, m int
 		if _, err := fmt.Sscanf(s, "%d:%d", &h, &m); err != nil {

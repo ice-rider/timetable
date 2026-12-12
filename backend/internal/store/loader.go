@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -167,7 +168,7 @@ func (s *Store) loadLessons(ctx context.Context, in *engine.Input) error {
 		in.Lessons = append(in.Lessons, engine.LessonInput{
 			ID: domain.LessonID(l.ID), Item: it.ID, Discipline: domain.DisciplineID(it.DisciplineID),
 			Kind: string(it.Kind), Teacher: domain.TeacherID(it.TeacherID), Audience: audience[it.ID],
-			Biweekly: l.Biweekly, RoomType: it.RoomType,
+			SemesterHours: int(it.SemesterHours.Int32), Sequence: int(l.Seq), Biweekly: l.Biweekly, RoomType: it.RoomType,
 		})
 	}
 	return nil
@@ -185,6 +186,22 @@ func LoadSchedule(ctx context.Context, q *db.Queries, p *engine.Problem, schedul
 		return nil, fmt.Errorf("load assignments: %w", err)
 	}
 	sch := engine.NewSchedule(p)
+	row, err := q.GetSchedule(ctx, scheduleID)
+	if err != nil {
+		return nil, err
+	}
+	if len(row.TeachingCalendar) > 0 {
+		var snapshot engine.SemesterSnapshot
+		if err := json.Unmarshal(row.TeachingCalendar, &snapshot); err != nil {
+			return nil, err
+		}
+		sch.Semester, err = engine.BuildSemester(p, snapshot.Config)
+		if err != nil {
+			return nil, err
+		}
+		sch.Semester.MoreDays = snapshot.MoreDays
+		sch.MissingReasons = snapshot.MissingReasons
+	}
 	for _, a := range rows {
 		l, ok := p.LessonIndex(domain.LessonID(a.LessonID))
 		if !ok {
@@ -202,8 +219,11 @@ func LoadSchedule(ctx context.Context, q *db.Queries, p *engine.Problem, schedul
 		if err != nil {
 			return nil, err
 		}
-		sch.SetPinned(l, a.Pinned)
-		if err := sch.Place(l, slot, room); err != nil {
+		placement := engine.Assignment{Placed: true, Slot: slot, Room: room, Pinned: a.Pinned}
+		if a.Weeks != 0 {
+			placement.Duration, placement.Weeks, placement.AlternatingWith = uint8(a.Duration), uint64(a.Weeks), domain.LessonID(a.AlternatingWith.Int64)
+		}
+		if err := sch.Set(l, placement); err != nil {
 			return nil, fmt.Errorf("lesson %d: %w", a.LessonID, err)
 		}
 	}

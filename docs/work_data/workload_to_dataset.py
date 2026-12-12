@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -240,7 +241,7 @@ def resolve_full(short: str, full_text: str) -> str:
 
 # ---------------------------------------------------------------- сборка
 def build(rows: list[Row], cfg: dict, weeks: int, rep: Report, on_missing_teacher: str,
-          min_units: int, size_policy: str) -> dict:
+          min_units: int, size_policy: str, exact_weeks: bool = False) -> dict:
     kinds = cfg["kinds"]
     allowed_forms = set(cfg["forms"])
     allowed_events = set(cfg["event_kinds"])
@@ -251,6 +252,19 @@ def build(rows: list[Row], cfg: dict, weeks: int, rep: Report, on_missing_teache
         r.name, r.event_kind = parse_event(r.event)
         r.groups = [re.sub(r"\s*\([^)]*\)\s*$", "", t).strip() for t in r.stream.split(",")]
         r.entries = parse_lines(r, rep)
+
+    # In the source workbook a teacher can be written once for consecutive
+    # lecture/practice rows of the same stream and discipline. Carry the value
+    # only within that contiguous block; a new discipline or stream resets it.
+    previous: Row | None = None
+    for r in rows:
+        if (not r.teacher_raw and not r.teacher_full and previous is not None
+                and r.stream == previous.stream and r.name == previous.name
+                and r.event_kind == previous.event_kind and previous.teacher_raw):
+            r.teacher_raw = previous.teacher_raw
+            r.teacher_full = previous.teacher_full
+            rep.warn("преподаватель унаследован из соседней строки", f"row {r.n} <- row {previous.n}")
+        previous = r
 
     # --- соседние строки «подгрупп без названия деления»: считаем ДО фильтрации,
     # чтобы пропущенный преподавателем-без-назначения брат не сбивал нумерацию частей
@@ -311,8 +325,11 @@ def build(rows: list[Row], cfg: dict, weeks: int, rep: Report, on_missing_teache
             rep.skip("форма обучения не из " + "/".join(sorted(allowed_forms)), r); continue
         if not isinstance(r.hours, (int, float)):
             rep.skip(f"нагрузка не число («{r.hours}»)", r); continue
+        if exact_weeks and (r.hours <= 0 or r.hours != int(r.hours)):
+            rep.skip("нагрузка не является положительным целым числом", r)
+            continue
         hours = int(round(r.hours))
-        if round(hours / weeks) == 0:
+        if not exact_weeks and round(hours / weeks) == 0 and not (kinds[r.kind_raw] == "lab" and hours == 16):
             if min_units == 0:
                 rep.skip("мало часов (round(часы/недели)=0 — частота не выразима)", r); continue
             hours = weeks   # округляем до одного занятия раз в 2 недели
@@ -403,7 +420,7 @@ def build(rows: list[Row], cfg: dict, weeks: int, rep: Report, on_missing_teache
 # ---------------------------------------------------------------- справочники (база или заглушка)
 def stub_reference(parts: dict, cfg: dict, weeks: int) -> dict:
     """Заглушка, если нет --base: сетка 6×7, по одному корпусу и набору аудиторий на тип."""
-    starts = [("08:30", "10:00"), ("10:10", "11:40"), ("11:50", "13:20"), ("14:00", "15:30"),
+    starts = [("08:30", "10:00"), ("10:10", "11:40"), ("12:20", "13:50"), ("14:00", "15:30"),
               ("15:40", "17:10"), ("17:20", "18:50"), ("19:00", "20:30")]
     size = {g["key"]: g["size"] for g in parts["groups"]}
     sub = {(s["group"], s["division"], s["part"]): s["size"] for s in parts["subgroups"]}
@@ -490,6 +507,12 @@ def validate(ds: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------- CLI
+def write_local(path: str, value: dict) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as output:
+        json.dump(value, output, ensure_ascii=False, indent=1)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("input", help="xlsx «Планируемые потоки»")
@@ -503,6 +526,7 @@ def main() -> None:
                     help="0 — строки, где round(часы/недели)=0, отбрасываются; 1 — округляются до «раз в 2 недели»")
     ap.add_argument("--size-policy", choices=["max", "mode"], default="max",
                     help="размер группы/подгруппы, если в разных строках разный: max (по умолч.) или самый частый")
+    ap.add_argument("--exact-weeks", action="store_true", help="сохранить исходные целые часы для сверки календаря")
     ap.add_argument("--wrap", action="store_true", help='обернуть в {"confirm_replace": true, "dataset": ...} для POST /api/dataset')
     ap.add_argument("--report", help="записать подробный отчёт в JSON")
     ap.add_argument("--name", default="Нагрузка из Тандема")
@@ -517,7 +541,7 @@ def main() -> None:
     rep = Report()
     base = base_reference(a.base, a.semester_weeks) if a.base else None
     weeks = a.semester_weeks or (base["semester_weeks"] if base else 18)
-    parts = build(rows, cfg, weeks, rep, a.on_missing_teacher, a.min_units, a.size_policy)
+    parts = build(rows, cfg, weeks, rep, a.on_missing_teacher, a.min_units, a.size_policy, a.exact_weeks)
     ref = base or stub_reference(parts, cfg, weeks)
     if not base:
         rep.warn("заглушка справочников", "аудитории/сетка времени сгенерированы автоматически — передайте --base с реальными")
@@ -525,28 +549,24 @@ def main() -> None:
     ds = {"format": FORMAT, "version": VERSION, "name": a.name,
           "source_notes": [f"Сгенерировано из {a.input.split('/')[-1]} (workload_to_dataset.py); часы=Нагрузка, формы={'/'.join(cfg['forms'])}"],
           **ref, **parts}
+    if a.exact_weeks:
+        ds["exact_weeks"] = True
     ds.setdefault("room_availability", [])
     if not ds["room_availability"]:
         del ds["room_availability"]
-    order = ["format", "version", "name", "source_notes", "semester_weeks", "time_grid", "periods", "room_types",
+    order = ["format", "version", "name", "source_notes", "semester_weeks", "exact_weeks", "time_grid", "periods", "room_types",
              "buildings", "rooms", "groups", "subgroups", "teachers", "disciplines", "room_availability", "curriculum_items"]
     ds = {k: ds[k] for k in order if k in ds}
 
     errs = validate(ds)
     out = {"confirm_replace": True, "dataset": ds} if a.wrap else ds
-    with open(a.output, "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, indent=1)
-
-    print(f"{a.output}: groups={len(ds['groups'])} subgroups={len(ds['subgroups'])} teachers={len(ds['teachers'])} "
-          f"disciplines={len(ds['disciplines'])} curriculum_items={len(ds['curriculum_items'])} semester_weeks={weeks}")
-    for k, v in sorted(rep.counts.items()):
-        print(f"  {v:6d}  {k}")
     if a.report:
-        with open(a.report, "w", encoding="utf-8") as f:
-            json.dump({"counts": rep.counts, "examples": rep.notes}, f, ensure_ascii=False, indent=1)
+        write_local(a.report, {"counts": rep.counts, "examples": rep.notes, "validation_errors": errs})
     if errs:
-        print("ОШИБКИ ВАЛИДАЦИИ:", *errs[:30], sep="\n  ", file=sys.stderr)
+        print(f"Ошибка валидации: {len(errs)} замечаний. Подробности доступны в локальном отчёте (--report).", file=sys.stderr)
         sys.exit(2)
+    write_local(a.output, out)
+    print(f"Конвертация завершена. Позиций нагрузки: {len(ds['curriculum_items'])}.")
     print("валидация схемы: OK")
 
 

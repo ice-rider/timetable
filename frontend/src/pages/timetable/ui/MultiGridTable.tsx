@@ -3,6 +3,7 @@ import type { Day, Lesson } from '@/entities/review-report'
 import { dayLong } from '../model/labels.ts'
 import { cellOf, type MultiWeek } from '../model/schedule.ts'
 import type { ScheduleOrientation } from '../model/viewPreferences.ts'
+import { alternatingCards } from '@/shared/ui/lesson-card/alternating'
 import { LessonCard, type LessonCardVariant } from './LessonCard.tsx'
 
 export interface MultiGridTableProps {
@@ -125,11 +126,17 @@ export function MultiGridTable({
                               key={`${entity}-${entityIndex}`}
                             >
                               <span className="multi-grid-vertical-entity-name">{entity}</span>
-                              {lessons.map((lesson) => (
+                              {lessons.some((lesson) => lesson.period < period.n) && (
+                                <span className="slot-lesson-meta">Продолжение блока</span>
+                              )}
+                              {alternatingCards(
+                                lessons.filter((lesson) => lesson.period === period.n),
+                              ).map((rows) => (
                                 <LessonCard
-                                  key={lesson.id}
-                                  lesson={lesson}
-                                  violated={violated.has(lesson.id)}
+                                  key={rows[0]!.id}
+                                  lesson={rows[0]!}
+                                  rows={rows}
+                                  violated={rows.some((lesson) => violated.has(lesson.id))}
                                   variant={variant}
                                   group={variant === 'group' ? entity : undefined}
                                   showWeek={showWeek}
@@ -210,18 +217,24 @@ export function MultiGridTable({
 
                     return (
                       <td key={entityIndex} className={className}>
-                        {cell.map((lesson) => (
-                          <LessonCard
-                            key={lesson.id}
-                            lesson={lesson}
-                            violated={violated.has(lesson.id)}
-                            variant={variant}
-                            group={variant === 'group' ? entity : undefined}
-                            showWeek={showWeek}
-                            compact={compact}
-                            dense={dense}
-                          />
-                        ))}
+                        {cell.some((lesson) => lesson.period < period.n) && (
+                          <span className="slot-lesson-meta">Продолжение блока</span>
+                        )}
+                        {alternatingCards(cell.filter((lesson) => lesson.period === period.n)).map(
+                          (rows) => (
+                            <LessonCard
+                              key={rows[0]!.id}
+                              lesson={rows[0]!}
+                              rows={rows}
+                              violated={rows.some((lesson) => violated.has(lesson.id))}
+                              variant={variant}
+                              group={variant === 'group' ? entity : undefined}
+                              showWeek={showWeek}
+                              compact={compact}
+                              dense={dense}
+                            />
+                          ),
+                        )}
                       </td>
                     )
                   })}

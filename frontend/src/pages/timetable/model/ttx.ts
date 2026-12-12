@@ -12,6 +12,8 @@ function lessonRecord(lesson: Lesson): TtxRecord {
     day: lesson.day,
     period: lesson.period,
     parity: lesson.parity,
+    ...(lesson.weeks ? { weeks: lesson.weeks, duration: lesson.duration } : {}),
+    ...(lesson.alternating_with ? { alternating_with: lesson.alternating_with } : {}),
     lesson_type: lesson.lesson_type,
     discipline: lesson.discipline,
     teachers: lesson.teachers,
@@ -25,11 +27,15 @@ function lessonRecord(lesson: Lesson): TtxRecord {
 
 export function serializeTimetable(model: MergedModel): string {
   const placeKeys = new Set(model.lessons.flatMap((lesson) => (lesson.place ? [lesson.place] : [])))
+  const teachingWeeks = [
+    ...new Set(model.sources.flatMap((source) => source.teaching_weeks ?? [])),
+  ].sort((a, b) => a - b)
   const records: TtxRecord[] = [
     {
       kind: 'source',
       id: `frontend-${Date.now()}`,
-      format: 'ttx/1',
+      format: teachingWeeks.length ? 'ttx/2' : 'ttx/1',
+      ...(teachingWeeks.length ? { teaching_weeks: teachingWeeks } : {}),
       adapter: 'timetable-frontend',
       file: 'timetable.ttx',
       title: model.sources.map((source) => source.file ?? source.title ?? source.id).join(', '),
@@ -49,7 +55,13 @@ export function serializeTimetable(model: MergedModel): string {
       title: key,
       virtual: key !== 'none',
     })),
-    ...model.lessons.map(lessonRecord),
+    ...model.lessons.map((lesson) => {
+      if (!teachingWeeks.length || lesson.weeks) return lessonRecord(lesson)
+      const weeks = teachingWeeks.filter(
+        (week) => lesson.parity === 'every' || (week % 2 === 1) === (lesson.parity === 'odd'),
+      )
+      return lessonRecord({ ...lesson, weeks, duration: 1 })
+    }),
   ]
 
   return `${records.map((record) => JSON.stringify(record)).join('\n')}\n`

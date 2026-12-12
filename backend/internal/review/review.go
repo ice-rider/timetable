@@ -173,13 +173,18 @@ func load(b *ttx.Batch) (*model, *engine.Problem, *engine.Schedule, hard.Policy,
 		return nil, nil, nil, nil, err
 	}
 	s := engine.NewSchedule(p)
+	s.TeachingWeeks = b.Source.TeachingWeeks
 	for _, l := range b.Lessons {
 		li, _ := p.LessonIndex(domain.LessonID(l.ID))
 		room := engine.None
 		if rid := m.lessonRoom[l.ID]; rid != 0 {
 			room, _ = p.RoomIndex(rid)
 		}
-		if err := s.Place(li, slotOf(l), room); err != nil {
+		a := engine.Assignment{Placed: true, Slot: slotOf(l), Room: room, Duration: uint8(l.Duration), AlternatingWith: domain.LessonID(l.AlternatingWith)}
+		for _, week := range l.Weeks {
+			a.Weeks |= 1 << (week - 1)
+		}
+		if err := s.Set(li, a); err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("lesson %d: %w", l.ID, err)
 		}
 	}

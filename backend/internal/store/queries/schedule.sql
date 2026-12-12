@@ -28,3 +28,10 @@ DELETE FROM assignments WHERE schedule_id = $1 AND lesson_id = $2;
 
 -- name: LockSchedule :one
 SELECT id FROM schedules WHERE id = $1 FOR UPDATE;
+
+-- name: SetTeachingCalendar :exec
+UPDATE schedules SET teaching_calendar = $2 WHERE id = $1;
+
+-- name: InsertTeachingAssignment :exec
+INSERT INTO assignments (schedule_id, lesson_id, day, period, parity, room_id, pinned, duration, weeks, alternating_with)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);

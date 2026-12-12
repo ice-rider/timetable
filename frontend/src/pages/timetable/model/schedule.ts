@@ -77,10 +77,7 @@ export function findGapsWithParity(week: EntityWeek): HalfGap[] {
     )
     const grid = new Map<string, Lesson[]>()
     for (const lesson of lessons) {
-      const key = `${lesson.day}-${lesson.period}`
-      const cell = grid.get(key)
-      if (cell) cell.push(lesson)
-      else grid.set(key, [lesson])
+      addOccupiedPeriods(grid, lesson, '')
     }
     const halfWeek: EntityWeek = { ...week, lessons, grid }
     for (const gap of findGaps(halfWeek)) {
@@ -92,7 +89,10 @@ export function findGapsWithParity(week: EntityWeek): HalfGap[] {
 
 export function effectivePeriods(model: MergedModel): Period[] {
   if (model.periods.length > 0) return model.periods
-  const max = model.lessons.reduce((value, lesson) => Math.max(value, lesson.period), 0)
+  const max = model.lessons.reduce(
+    (value, lesson) => Math.max(value, lesson.period + (lesson.duration ?? 1) - 1),
+    0,
+  )
   const count = Math.max(max, 7)
   return Array.from({ length: count }, (_, index) => ({
     n: index + 1,
@@ -105,13 +105,24 @@ export function daysWithLessons(model: MergedModel): Day[] {
   return WEEKDAYS.filter((day) => model.lessons.some((lesson) => lesson.day === day))
 }
 
-function buildWeek(lessons: Lesson[], model: MergedModel, days: Day[]): EntityWeek {
-  const grid = new Map<string, Lesson[]>()
-  for (const lesson of lessons) {
-    const key = `${lesson.day}-${lesson.period}`
+export function addOccupiedPeriods(
+  grid: Map<string, Lesson[]>,
+  lesson: Lesson,
+  prefix: string,
+  separator = '-',
+) {
+  for (let period = lesson.period; period < lesson.period + (lesson.duration ?? 1); period++) {
+    const key = `${prefix}${lesson.day}${separator}${period}`
     const cell = grid.get(key)
     if (cell) cell.push(lesson)
     else grid.set(key, [lesson])
+  }
+}
+
+function buildWeek(lessons: Lesson[], model: MergedModel, days: Day[]): EntityWeek {
+  const grid = new Map<string, Lesson[]>()
+  for (const lesson of lessons) {
+    addOccupiedPeriods(grid, lesson, '')
   }
   const ids = new Set(lessons.map((lesson) => lesson.id))
   const violations = model.violations.filter((violation) =>
@@ -187,10 +198,7 @@ function buildMulti(
   entities.forEach((_, entityIndex) => {
     for (const lesson of entityLessons[entityIndex] ?? []) {
       if (!matchesParity(lesson, tab)) continue
-      const key = `${entityIndex}|${lesson.day}|${lesson.period}`
-      const cell = cells.get(key)
-      if (cell) cell.push(lesson)
-      else cells.set(key, [lesson])
+      addOccupiedPeriods(cells, lesson, `${entityIndex}|`, '|')
     }
   })
 

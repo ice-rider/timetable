@@ -103,3 +103,57 @@ solver has a chance:
 `internal/seed/load_test.go` (needs `TEST_DATABASE_URL`) loads the dataset twice and checks that
 the row counts and IDs match the dataset. It also checks that old schedules are removed and that
 each run writes one audit row.
+
+## Локальная приёмка расписания с учебными неделями
+
+Соберите нагрузку с исходными часами через `workload_to_dataset.py --exact-weeks`. Исходники,
+манифест и результаты держите в приватном каталоге вне Git. Команда `semester prepare`
+принимает книги XLS/XLSX и локальные нормализованные строки для источников без табличной
+выгрузки. В манифесте укажите путь `dataset`, календарь `calendar` с упорядоченным списком
+`weeks` и `first_cycle` A или B, а также массив `sources`.
+
+Каждый источник содержит `role`. Для книги укажите `file`, `sheet`, `first_row` и
+`columns`, где ключи полей сопоставлены с буквами колонок. При необходимости укажите
+`last_row`, общие значения `defaults` и правки `overrides` по номерам строк.
+Вместо книги можно передать `rows` с теми же полями. Поле `empty_confirmed` означает,
+что владелец источника подтвердил отсутствие записей.
+
+| Роль | Поля строк |
+| --- | --- |
+| `rooms` | `room` (ключ), `building`, `type`, `capacity`, необязательные `name` и `equipment` |
+| `part_time` | `teacher`, `rate` |
+| `council`, `military`, `history`, `availability`, `masters`, `exception` | `teacher`, `group`, `room` или `item`, либо `global: "true"`, а также `days`, `periods`, `weeks`, `action` и `policy` |
+| `pe`, `pe_semester_6`, `advisory` | `item`, `day`, `room`, `weeks`, `period` или `time`, необязательные `teacher`, `group` и `sequence` |
+
+Пути в манифесте разрешаются относительно его каталога. Дни задаются кодами `MO`–`SU`.
+Списки в строках разделяются запятой. `item` — номер позиции нагрузки с единицы.
+При расхождении номера пары и времени подтвердите `confirmed_period` в правках строки.
+Для ОФП шестого семестра и кураторского часа заведите разные позиции нагрузки. Дополнительные
+позиции и дисциплины можно задать в массивах `fixed_items` и `disciplines` манифеста.
+Действие `allow` ограничивает область допустимыми слотами, `deny` закрывает указанные
+слоты, `exception` снимает ограничение с тем же именем `policy`. Слот в 19:00
+задаётся номером пары из сетки. Требуемое оборудование задаётся в
+`calendar.required_equipment` по номерам позиций. Неоднозначные связи подгрупп
+можно подтвердить списком пар номеров в `calendar.alternating` или указать отдельные
+лабораторные в `calendar.standalone_labs`.
+
+Из каталога `backend`:
+
+```sh
+go run ./cmd/semester prepare -manifest "$PRIVATE_DIR/sources.json" -output "$PRIVATE_DIR/prepared"
+go run ./cmd/semester verify -input "$PRIVATE_DIR/prepared" -preflight
+go run ./cmd/semester verify -input "$PRIVATE_DIR/prepared" -workers 1 -budget 60s
+go run ./cmd/semester verify -input "$PRIVATE_DIR/prepared" -workers 16 -budget 60s
+```
+
+Задайте `TIMETABLE_ACCEPTANCE_DATABASE_URL` с адресом локального PostgreSQL. Команда
+`verify` создаёт отдельную базу для каждого прогона и удаляет её по завершении.
+`reconciliation.json` содержит замечания с номерами строк. `preflight.json` фиксирует
+проверку календаря и нагрузки. `result-1.json` и `result-16.json` содержат полноту,
+нарушения, субботние пары, длительность и пиковый RSS процесса.
+
+После приёмки загрузите подготовленный датасет через локальный API и задайте серверу
+`TIMETABLE_SEMESTER_CONFIG` с путём к подтверждённому `calendar.json`. Для Compose
+укажите переменную и подключите файл только для чтения через локальное переопределение
+сервиса `api` и предоставьте пользователю контейнера доступ на чтение. Сохранённые назначения с фактическими неделями выгружаются в TTX/2 и
+на лист «Учебные недели» в Excel.

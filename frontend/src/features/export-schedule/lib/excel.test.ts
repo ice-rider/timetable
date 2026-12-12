@@ -121,3 +121,25 @@ describe('scheduleExcelExport', () => {
     ).toThrow('не размещено занятий — 1')
   })
 })
+
+it('keeps exact weeks and linked blocks on the teaching calendar sheet', async () => {
+  const base = schedule.lessons[0]!
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(
+    await serializeScheduleExcel({
+      ...schedule,
+      teaching_weeks: [1, 2, 5, 6, 9, 10, 13, 14],
+      lessons: [
+        { ...base, id: 1, duration: 2, weeks: [1, 5, 9, 13], alternating_with: 2 },
+        { ...base, id: 2, duration: 2, weeks: [2, 6, 10, 14], alternating_with: 1 },
+      ],
+    }),
+  )
+  const sheet = workbook.getWorksheet('Учебные недели')!
+  expect(sheet.getCell('B1').value).toBe('1, 2, 5, 6, 9, 10, 13, 14')
+  expect(sheet.getCell('H3').value).toBe(2)
+  expect(sheet.getCell('I3').value).toBe('1, 5, 9, 13')
+  expect(sheet.getCell('L3').value).toBe(2)
+  expect(sheet.getCell('I4').value).toBe('2, 6, 10, 14')
+  expect(sheet.getCell('L4').value).toBe(1)
+})

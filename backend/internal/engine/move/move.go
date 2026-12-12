@@ -31,7 +31,8 @@ type Move struct {
 // Relocate moves a lesson to a slot and room, keeping its pinned flag.
 func Relocate(s *engine.Schedule, l int32, slot domain.Slot, room int32) Move {
 	a := s.Assignment(l)
-	return Move{Changes: []Change{{Lesson: l, To: engine.Assignment{Placed: true, Slot: slot, Room: room, Pinned: a.Pinned}}}}
+	a.Placed, a.Slot, a.Room = true, slot, room
+	return Move{Changes: []Change{{Lesson: l, To: a}}}
 }
 
 // ChangeRoom keeps the lesson's slot and changes its room.
@@ -97,7 +98,7 @@ func Validate(s *engine.Schedule, m Move) error {
 		if !c.To.Placed {
 			continue
 		}
-		if err := s.CanPlace(c.Lesson, c.To.Slot, c.To.Room); err != nil {
+		if err := s.CanSet(c.Lesson, c.To); err != nil {
 			return err
 		}
 	}
@@ -123,7 +124,7 @@ func Apply(s *engine.Schedule, m Move) (undo Move, err error) {
 func set(s *engine.Schedule, c Change) {
 	if c.To.Placed {
 		// Validated before: Place cannot fail here.
-		if err := s.Place(c.Lesson, c.To.Slot, c.To.Room); err != nil {
+		if err := s.Set(c.Lesson, c.To); err != nil {
 			panic(err)
 		}
 	} else {

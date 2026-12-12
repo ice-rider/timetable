@@ -93,7 +93,7 @@ func TestLoadIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx,
-		"SELECT count(*) FROM audit_log WHERE actor_type = 'human' AND actor_id = 'seed' AND entity = 'seed'",
+		"SELECT count(*) FROM audit_log WHERE actor_type = 'human' AND actor_id = 'seed' AND entity = 'dataset'",
 	).Scan(&audits); err != nil {
 		t.Fatal(err)
 	}

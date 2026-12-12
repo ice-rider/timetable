@@ -37,7 +37,13 @@ export function mergeReports(reports: ReviewReport[]): MergedModel {
     for (const l of r.lessons) {
       const newId = fileIdx * ID_STRIDE + l.id
       idMap.set(l.id, newId)
-      lessons.push({ ...l, id: newId })
+      lessons.push({
+        ...l,
+        id: newId,
+        ...(l.alternating_with
+          ? { alternating_with: fileIdx * ID_STRIDE + l.alternating_with }
+          : {}),
+      })
       l.teachers.forEach((t) => teachers.add(t))
       l.audience.forEach((a) => groups.add(a.group))
     }

@@ -1,0 +1,249 @@
+package hard
+
+import (
+	"fmt"
+	"math/bits"
+	"slices"
+
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
+	"github.com/istu-pro-dev/timetable/backend/internal/engine"
+)
+
+const (
+	SemesterPlacement Rule = 9 + iota
+	StudentDailyLimit
+	LessonOrder
+	PartTimeDays
+)
+
+func init() {
+	ruleCodes[SemesterPlacement] = "semester_placement"
+	ruleCodes[StudentDailyLimit] = "student_daily_limit"
+	ruleCodes[LessonOrder] = "lesson_order"
+	ruleCodes[PartTimeDays] = "part_time_days"
+}
+
+func SemesterPlacementIssue(s *engine.Schedule, l int32, a engine.Assignment) string {
+	plan := s.Semester.Plans[l]
+	if plan.Duration == 0 || a.Duration != plan.Duration || a.AlternatingWith != plan.Partner ||
+		!slices.Contains(plan.Recurrence, engine.Recurrence{Weeks: a.Weeks, Parity: a.Slot.Parity}) {
+		return "Длительность, учебные недели или связь подгрупп не соответствуют учебному плану"
+	}
+	if plan.Fixed != nil && a != *plan.Fixed {
+		return "Зафиксированное занятие перемещено"
+	}
+	if !plan.Allows(a) {
+		return "Слот запрещён правилами семестра"
+	}
+	if !slices.Contains(plan.Rooms, a.Room) {
+		return "Аудитория не соответствует типу, вместимости или оборудованию"
+	}
+	return ""
+}
+
+func (c *checker) semesterRules() {
+	s := c.s
+	reported := map[string]bool{}
+	for li := range s.P.Lessons {
+		l := int32(li)
+		a := s.Assignment(l)
+		if !a.Placed {
+			continue
+		}
+		if reason := SemesterPlacementIssue(s, l, a); reason != "" {
+			c.add(Violation{Rule: SemesterPlacement, Lessons: []int32{l}, Slot: a.Slot, Message: reason})
+		}
+		if a.AlternatingWith != 0 {
+			other, ok := s.P.LessonIndex(a.AlternatingWith)
+			var b engine.Assignment
+			if ok {
+				b = s.Assignment(other)
+			}
+			if !ok || !b.Placed || a.Slot.Day != b.Slot.Day || a.Slot.Period != b.Slot.Period ||
+				a.Duration != b.Duration || a.Weeks&b.Weeks != 0 || b.AlternatingWith != s.P.Lessons[l].ID {
+				c.add(Violation{Rule: SemesterPlacement, Lessons: []int32{l}, Slot: a.Slot, Message: "Связанные подгруппы должны занимать общий слот в разные недели"})
+			}
+		}
+		for _, g := range c.lessonGroups(l) {
+			var sameDay []int32
+			for oi := range s.P.Lessons {
+				o := int32(oi)
+				b := s.Assignment(o)
+				if o == l || !b.Placed || !c.audiencesOverlapIn(l, o, g) {
+					continue
+				}
+				if a.Slot.Day == b.Slot.Day && a.Weeks&b.Weeks != 0 {
+					sameDay = append(sameDay, o)
+				}
+				if o < l && BadOrder(s, l, a, o, b) {
+					c.addOnce(reported, Violation{Rule: LessonOrder, Lessons: []int32{o, l}, Kind: GroupResource, Resource: g, Message: "Нарушен порядок лекции, практики и лабораторной в двухнедельном цикле"})
+				}
+			}
+			if ls := DailyLimit(s, l, a, g, sameDay); len(ls) > 0 {
+				c.addOnce(reported, Violation{Rule: StudentDailyLimit, Lessons: ls, Kind: GroupResource, Resource: g, Slot: domain.Slot{Day: a.Slot.Day},
+					Message: "Превышено 6 пар в день или 3 пары одной дисциплины для студента"})
+			}
+		}
+	}
+	for t, teacher := range s.P.Teachers {
+		if !slices.Contains(s.Semester.Config.PartTime, teacher.ID) {
+			continue
+		}
+		if s.Semester.MoreDays[teacher.ID] {
+			continue
+		}
+		var days uint8
+		var lessons []int32
+		for l, les := range s.P.Lessons {
+			a := s.Assignment(int32(l))
+			if les.Teacher == int32(t) && a.Placed {
+				days |= 1 << a.Slot.Day
+				lessons = append(lessons, int32(l))
+			}
+		}
+		if bits.OnesCount8(days) > 4 {
+			c.add(Violation{Rule: PartTimeDays, Lessons: lessons, Kind: TeacherResource, Resource: int32(t), Message: "У совместителя более четырёх рабочих дней"})
+		}
+	}
+}
+
+func kindOrder(kind string) int {
+	switch kind {
+	case "lecture":
+		return 1
+	case "seminar":
+		return 2
+	case "lab":
+		return 3
+	default:
+		return 0
+	}
+}
+
+func at(a engine.Assignment, week int) int { return (week*7+int(a.Slot.Day))*256 + int(a.Slot.Period) }
+
+// BadOrder compares teaching times in each two-week cycle shared by the lessons.
+func BadOrder(s *engine.Schedule, l int32, a engine.Assignment, o int32, b engine.Assignment) bool {
+	x, y := s.P.Lessons[l], s.P.Lessons[o]
+	k, j := kindOrder(x.Kind), kindOrder(y.Kind)
+	if x.Discipline != y.Discipline || k == j || k == 0 || j == 0 {
+		return false
+	}
+	if k > j {
+		a, b = b, a
+	}
+	for _, cycle := range s.Semester.Cycles {
+		early, late := a.Weeks&cycle, b.Weeks&cycle
+		if early != 0 && late != 0 && at(a, bits.TrailingZeros64(early))+a.Length() > at(b, bits.TrailingZeros64(late)) {
+			return true
+		}
+	}
+	return false
+}
+
+// DailyLimit finds a set of classes a single student could attend. A student belongs
+// to one part per division. Memberships in different divisions may intersect.
+func DailyLimit(s *engine.Schedule, l int32, a engine.Assignment, group int32, sameDay []int32) []int32 {
+	if len(sameDay) == 0 {
+		return nil
+	}
+	for weeks := a.Weeks; weeks != 0; weeks &= weeks - 1 {
+		week := weeks & -weeks
+		var entries []int32
+		pairs, subject := a.Length(), a.Length()
+		discipline := s.P.Lessons[l].Discipline
+		for _, o := range sameDay {
+			b := s.Assignment(o)
+			if b.Weeks&week == 0 {
+				continue
+			}
+			entries = append(entries, o)
+			pairs += b.Length()
+			if s.P.Lessons[o].Discipline == discipline {
+				subject += b.Length()
+			}
+		}
+		if pairs <= 6 && subject <= 3 {
+			continue
+		}
+		selected := []int32{l}
+		membership := make([]uint8, s.P.Divisions)
+		var find func(int, int, int) bool
+		find = func(idx, total, subject int) bool {
+			if total > 6 || subject > 3 {
+				return true
+			}
+			for j := idx; j < len(entries); j++ {
+				o := entries[j]
+				length := s.Assignment(o).Length()
+				next := subject
+				if s.P.Lessons[o].Discipline == discipline {
+					next += length
+				}
+				for _, u := range s.P.Lessons[o].Units {
+					unit := s.P.Units[u]
+					if unit.Group != group {
+						continue
+					}
+					old := uint8(0)
+					if unit.Division != engine.None {
+						old = membership[unit.Division]
+						if old != 0 && old != unit.Part {
+							continue
+						}
+						membership[unit.Division] = unit.Part
+					}
+					selected = append(selected, o)
+					if find(j+1, total+length, next) {
+						return true
+					}
+					selected = selected[:len(selected)-1]
+					if unit.Division != engine.None {
+						membership[unit.Division] = old
+					}
+				}
+			}
+			return false
+		}
+		for _, u := range s.P.Lessons[l].Units {
+			unit := s.P.Units[u]
+			if unit.Group != group {
+				continue
+			}
+			if unit.Division != engine.None {
+				membership[unit.Division] = unit.Part
+			}
+			if find(0, a.Length(), a.Length()) {
+				return selected
+			}
+			if unit.Division != engine.None {
+				membership[unit.Division] = 0
+			}
+		}
+	}
+	return nil
+}
+
+func MissingSemesterHours(s *engine.Schedule) (hours int, active int) {
+	for i, plan := range s.Semester.Plans {
+		if plan.Duration == 0 {
+			continue
+		}
+		active++
+		if a := s.Assignment(int32(i)); !a.Placed || a.Room == engine.None {
+			hours += plan.Hours
+		}
+	}
+	return
+}
+
+func MissingReason(s *engine.Schedule, l int32) string {
+	plan := s.Semester.Plans[l]
+	if reason := s.MissingReasons[s.P.Lessons[l].ID]; reason != "" {
+		return fmt.Sprintf("%s (%d ак. ч.)", reason, plan.Hours)
+	}
+	if len(plan.Rooms) == 0 {
+		return fmt.Sprintf("Нет аудитории нужного типа, вместимости и оборудования (%d ак. ч.)", plan.Hours)
+	}
+	return fmt.Sprintf("Не найден разрешённый слот без накладок и нарушений дневных лимитов или порядка занятий (%d ак. ч.)", plan.Hours)
+}

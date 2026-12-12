@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import type { Day, Lesson } from '@/entities/review-report'
 import type { HalfWeek, ParityTab } from '../model/parity'
 import { dayShort, pluralPairs } from '../model/labels'
-import { findGaps, type EntityWeek } from '../model/schedule'
+import { addOccupiedPeriods, findGaps, type EntityWeek } from '../model/schedule'
 import type { ScheduleOrientation } from '../model/viewPreferences'
 import type { LessonCardVariant } from './LessonCard.tsx'
 import { GridTable, type GridProps } from './ScheduleGridTable.tsx'
@@ -25,10 +25,7 @@ function splitWeek(week: EntityWeek, half: HalfWeek): EntityWeek {
   )
   const grid = new Map<string, Lesson[]>()
   for (const lesson of lessons) {
-    const key = `${lesson.day}-${lesson.period}`
-    const cell = grid.get(key)
-    if (cell) cell.push(lesson)
-    else grid.set(key, [lesson])
+    addOccupiedPeriods(grid, lesson, '')
   }
   return { ...week, lessons, grid }
 }

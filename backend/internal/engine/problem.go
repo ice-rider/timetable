@@ -113,14 +113,16 @@ type Discipline struct {
 
 // Lesson is one schedulable occurrence from the curriculum.
 type Lesson struct {
-	ID         domain.LessonID
-	Item       int64 // curriculum item ID; lessons of one item are siblings
-	Discipline int32
-	Kind       string
-	Teacher    int32
-	Units      []int32
-	Biweekly   bool
-	RoomType   string
+	ID            domain.LessonID
+	Item          int64 // curriculum item ID; lessons of one item are siblings
+	Discipline    int32
+	Kind          string
+	Teacher       int32
+	Units         []int32
+	SemesterHours int
+	Sequence      int
+	Biweekly      bool
+	RoomType      string
 	// Size is the number of students attending.
 	Size int
 	// Rooms lists rooms of the required type, regardless of capacity.
@@ -179,14 +181,16 @@ type SubgroupInput struct {
 
 // LessonInput describes a lesson.
 type LessonInput struct {
-	ID         domain.LessonID
-	Item       int64
-	Discipline domain.DisciplineID
-	Kind       string
-	Teacher    domain.TeacherID
-	Audience   domain.Audience
-	Biweekly   bool
-	RoomType   string
+	ID            domain.LessonID
+	Item          int64
+	Discipline    domain.DisciplineID
+	Kind          string
+	Teacher       domain.TeacherID
+	Audience      domain.Audience
+	SemesterHours int
+	Sequence      int
+	Biweekly      bool
+	RoomType      string
 }
 
 // ErrInvalidInput wraps every validation error returned by NewProblem.
@@ -351,7 +355,7 @@ func (b *problemBuilder) addLessons(in Input) error {
 		}
 		l := Lesson{
 			ID: x.ID, Item: x.Item, Discipline: di, Kind: x.Kind, Teacher: ti,
-			Biweekly: x.Biweekly, RoomType: x.RoomType, Rooms: roomsByType[x.RoomType],
+			SemesterHours: x.SemesterHours, Sequence: x.Sequence, Biweekly: x.Biweekly, RoomType: x.RoomType, Rooms: roomsByType[x.RoomType],
 		}
 		for _, m := range x.Audience {
 			u, err := b.unit(m)

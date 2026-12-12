@@ -194,6 +194,11 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 		if err != nil {
 			return fmt.Errorf("curriculum item %s: %w", d.Disciplines[it.Discipline], err)
 		}
+		if it.SemesterHours > 0 {
+			if err := q.SetCurriculumSemesterHours(ctx, db.SetCurriculumSemesterHoursParams{ID: row.ID, SemesterHours: pgtype.Int4{Int32: int32(it.SemesterHours), Valid: true}}); err != nil {
+				return err
+			}
+		}
 		for _, m := range it.Audience {
 			if err := q.AddCurriculumAudience(ctx, db.AddCurriculumAudienceParams{
 				CurriculumItemID: row.ID, GroupID: groups[m.Group], Division: m.Division, Part: int16(m.Part),

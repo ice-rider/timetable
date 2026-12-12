@@ -18,6 +18,10 @@ export function halvesFor(tab: ParityTab): HalfWeek[] {
 
 export function isSlotBusy(lessons: Lesson[], day: Day, period: number, half: HalfWeek): boolean {
   return lessons.some(
-    (l) => l.day === day && l.period === period && (l.parity === 'every' || l.parity === half),
+    (l) =>
+      l.day === day &&
+      l.period <= period &&
+      period < l.period + (l.duration ?? 1) &&
+      (l.parity === 'every' || l.parity === half),
   )
 }

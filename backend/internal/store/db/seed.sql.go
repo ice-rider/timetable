@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const deleteSeedDisciplines = `-- name: DeleteSeedDisciplines :exec
@@ -69,6 +71,20 @@ ALTER TABLE teachers ALTER COLUMN id RESTART WITH 1
 
 func (q *Queries) ResetSeedTeacherIDs(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, resetSeedTeacherIDs)
+	return err
+}
+
+const setCurriculumSemesterHours = `-- name: SetCurriculumSemesterHours :exec
+UPDATE curriculum_items SET semester_hours = $2 WHERE id = $1
+`
+
+type SetCurriculumSemesterHoursParams struct {
+	ID            int64
+	SemesterHours pgtype.Int4
+}
+
+func (q *Queries) SetCurriculumSemesterHours(ctx context.Context, arg SetCurriculumSemesterHoursParams) error {
+	_, err := q.db.Exec(ctx, setCurriculumSemesterHours, arg.ID, arg.SemesterHours)
 	return err
 }
 

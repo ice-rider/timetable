@@ -1,0 +1,6 @@
+# Use with docker-compose.yml to inspect locally published semester runs.
+# The normal timetable database and its schedules remain untouched.
+services:
+  api:
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-timetable}:${POSTGRES_PASSWORD:-timetable}@postgres:5432/timetable_preview?sslmode=disable

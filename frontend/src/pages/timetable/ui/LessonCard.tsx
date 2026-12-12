@@ -7,6 +7,7 @@ export type LessonCardVariant = 'teacher' | 'group' | 'room'
 
 interface Props {
   lesson: Lesson
+  rows?: Lesson[]
   violated: boolean
   variant?: LessonCardVariant
   group?: string
@@ -19,6 +20,7 @@ interface Props {
 
 export function LessonCard({
   lesson,
+  rows = [lesson],
   variant = 'teacher',
   group,
   showWeek,
@@ -50,9 +52,36 @@ export function LessonCard({
       subject={lesson.discipline}
       kind={lesson.lesson_type}
       people={people}
-      room={room}
+      room={rows.length > 1 ? undefined : room}
+      periodRange={
+        (lesson.duration ?? 1) > 1
+          ? `${lesson.period}–${lesson.period + lesson.duration! - 1}`
+          : undefined
+      }
+      alternating={Boolean(lesson.alternating_with)}
+      calendarRows={rows
+        .flatMap((row) =>
+          row.weeks
+            ? [
+                [
+                  subgroupLabels(
+                    row.audience.map((member) => ({
+                      group: member.group,
+                      part: member.subgroup ?? undefined,
+                    })),
+                    group,
+                  ).join(', '),
+                  `Недели ${row.weeks.join(', ')}`,
+                  rows.length > 1 ? row.room : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              ]
+            : [],
+        )
+        .sort((a, b) => a.localeCompare(b, 'ru'))}
       parity={showWeek ? lesson.parity : undefined}
-      subgroups={subgroupLabels(audience, group)}
+      subgroups={lesson.weeks ? [] : subgroupLabels(audience, group)}
       subgroupAccent={emphasizeSubgroups ? subgroupEmphasis(audience, group) : undefined}
       note={lesson.note}
       {...appearance}

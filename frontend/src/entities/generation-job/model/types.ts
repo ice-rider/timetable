@@ -1,6 +1,9 @@
 import type { Schedule } from '@/entities/schedule/@x/generation-job'
 
 export interface GenerationResult {
+  ready?: boolean
+  missing_hours?: number
+  optional_saturday_pairs?: number
   schedule_id: number
   name: string
   lessons: number
@@ -36,6 +39,7 @@ export interface GenerationJob {
 }
 
 export interface GenerationPreview {
+  teaching_weeks?: number[]
   days: number
   periods_per_day: number
   lessons: Schedule['lessons']

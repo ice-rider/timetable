@@ -234,3 +234,40 @@ func TestMapErrorPassesThrough(t *testing.T) {
 		t.Fatal("MapError(nil) != nil")
 	}
 }
+
+func TestExactWeekBlockExclusions(t *testing.T) {
+	for _, resource := range []string{"teacher", "room", "group"} {
+		t.Run(resource, func(t *testing.T) {
+			e := newBookingEnv(t)
+			teacher := e.teacher()
+			group := e.group("G1")
+			room := e.room("R1")
+			otherTeacher, otherGroup, otherRoom := e.teacher(), e.group("G2"), e.room("R2")
+			var conflict error
+			switch resource {
+			case "teacher":
+				otherTeacher = teacher
+				conflict = store.ErrTeacherBusy
+			case "room":
+				otherRoom = room
+				conflict = store.ErrRoomBusy
+			case "group":
+				otherGroup = group
+				conflict = store.ErrGroupBusy
+			}
+			a := e.lesson(teacher, true, whole(group))
+			b := e.lesson(otherTeacher, true, whole(otherGroup))
+			place := func(l, r int64, period, duration int16, weeks int64) error {
+				return store.MapError(e.s.InsertTeachingAssignment(e.ctx, db.InsertTeachingAssignmentParams{
+					ScheduleID: e.schedule, LessonID: l, Day: 0, Period: period, Parity: db.ParityOdd,
+					RoomID: pgtype.Int8{Int64: r, Valid: true}, Duration: duration, Weeks: weeks,
+				}))
+			}
+			e.must(place(a, room, 1, 2, 0b0001))
+			if err := place(b, otherRoom, 2, 1, 0b0001); !errors.Is(err, conflict) {
+				t.Fatalf("second period collision: %v", err)
+			}
+			e.must(place(b, otherRoom, 2, 1, 0b0100))
+		})
+	}
+}

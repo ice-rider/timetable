@@ -44,16 +44,19 @@ export function GenerationProgress({
     currentJob.preview.placed === currentJob.lessons &&
     currentJob.preview.hard_violations === 0,
   )
+  const diagnostic = currentJob.status === 'completed' && currentJob.result?.ready === false
   return (
     <section className="panel progress-panel" aria-live="polite">
       <div className="progress-heading">
         <div>
           <span className="eyebrow">ЗАДАЧА · {currentJob.id.slice(0, 8)}</span>
-          <h2>{STATUS_LABELS[currentJob.status]}</h2>
+          <h2>{diagnostic ? 'Сохранена диагностика' : STATUS_LABELS[currentJob.status]}</h2>
           <p className="muted">
-            {currentJob.status === 'queued'
-              ? STAGE_LABELS.queued
-              : (STAGE_LABELS[currentJob.stage] ?? currentJob.stage)}
+            {diagnostic
+              ? `Непроставленные часы · ${currentJob.result?.missing_hours ?? 0}`
+              : currentJob.status === 'queued'
+                ? STAGE_LABELS.queued
+                : (STAGE_LABELS[currentJob.stage] ?? currentJob.stage)}
           </p>
         </div>
         {busy && (

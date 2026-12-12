@@ -3,6 +3,7 @@ const TYPE_LABELS: Record<string, string> = {
   practice: 'Практика',
   seminar: 'Семинар',
   lab: 'Лабораторная',
+  pe: 'ОФП',
   curator: 'Кураторский час',
   internship: 'Практика',
   credit: 'Зачёт',
@@ -20,6 +21,9 @@ interface Props {
   subgroupAccent?: 'first' | 'second' | 'mixed'
   parity?: 'every' | 'odd' | 'even'
   note?: string
+  periodRange?: string
+  calendarRows?: string[]
+  alternating?: boolean
   violated?: boolean
   highlighted?: boolean
   dense?: boolean
@@ -35,6 +39,9 @@ export function LessonCard({
   subgroupAccent,
   parity,
   note,
+  periodRange,
+  calendarRows = [],
+  alternating,
   violated,
   highlighted,
   dense,
@@ -45,7 +52,10 @@ export function LessonCard({
   const header = (
     <>
       <span className="slot-lesson-label">
-        <span>{type}</span>
+        <span>
+          {type}
+          {periodRange && ` · ${periodRange}`}
+        </span>
         {room && <strong className="slot-lesson-room">{room}</strong>}
       </span>
       <span className="slot-lesson-subject">{subject}</span>
@@ -59,6 +69,12 @@ export function LessonCard({
           {week && <span className="slot-lesson-week">{week}</span>}
         </span>
       )}
+      {alternating && <span className="slot-lesson-meta">Подгруппы чередуются</span>}
+      {calendarRows.map((row) => (
+        <span key={row} className="slot-lesson-meta">
+          {row}
+        </span>
+      ))}
       {violated && <span className="slot-lesson-conflict">Накладка</span>}
     </>
   )

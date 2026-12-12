@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
@@ -70,6 +71,7 @@ type Progress struct {
 
 // Preview is the current best in-memory timetable. It is not persisted until generation ends.
 type Preview struct {
+	TeachingWeeks  []int           `json:"teaching_weeks,omitempty"`
 	Days           int             `json:"days"`
 	PeriodsPerDay  int             `json:"periods_per_day"`
 	Lessons        []PreviewLesson `json:"lessons"`
@@ -80,8 +82,12 @@ type Preview struct {
 
 // PreviewLesson is one lesson and its current solver assignment.
 type PreviewLesson struct {
+	Weeks           []int            `json:"weeks,omitempty"`
+	Duration        int              `json:"duration,omitempty"`
+	AlternatingWith domain.LessonID  `json:"alternating_with,omitempty"`
 	ID              int64            `json:"id"`
 	Placed          bool             `json:"placed"`
+	Pinned          bool             `json:"pinned,omitempty"`
 	Day             string           `json:"day,omitempty"`
 	Period          int              `json:"period,omitempty"`
 	Parity          string           `json:"parity,omitempty"`
@@ -120,16 +126,21 @@ type SoftCriterion struct {
 
 // Result describes the saved best schedule.
 type Result struct {
-	ScheduleID     int64       `json:"schedule_id"`
-	Name           string      `json:"name"`
-	Lessons        int         `json:"lessons"`
-	Placed         int         `json:"placed"`
-	HardViolations int         `json:"hard_violations"`
-	SoftPenalty    float64     `json:"soft_penalty"`
-	Steps          int64       `json:"steps"`
-	Duration       string      `json:"duration"`
-	Cancelled      bool        `json:"cancelled"`
-	Violations     []Violation `json:"violations"`
+	Ready                 bool           `json:"ready"`
+	MissingHours          int            `json:"missing_hours"`
+	MissingReasonCounts   map[string]int `json:"missing_reason_counts,omitempty"`
+	SaturdayPairs         int            `json:"saturday_pairs"`
+	OptionalSaturdayPairs int            `json:"optional_saturday_pairs"`
+	ScheduleID            int64          `json:"schedule_id"`
+	Name                  string         `json:"name"`
+	Lessons               int            `json:"lessons"`
+	Placed                int            `json:"placed"`
+	HardViolations        int            `json:"hard_violations"`
+	SoftPenalty           float64        `json:"soft_penalty"`
+	Steps                 int64          `json:"steps"`
+	Duration              string         `json:"duration"`
+	Cancelled             bool           `json:"cancelled"`
+	Violations            []Violation    `json:"violations"`
 	// Soft lists every soft criterion with its value, effective weight and weighted contribution.
 	Soft []SoftCriterion `json:"soft,omitempty"`
 	// WeightsSnapshot is the effective soft-criterion weights used for this run.
@@ -185,7 +196,19 @@ func (s *Service) Generate(
 		}
 	}
 	opt.Weights = &weights
-	solved, err := Solve(ctx, p, opt, report)
+	var solved *Solved
+	if path := os.Getenv("TIMETABLE_SEMESTER_CONFIG"); path != "" {
+		if opt.Resume != nil {
+			return Result{}, fmt.Errorf("exact-week generation requires a new run")
+		}
+		cfg, readErr := readSemester(path)
+		if readErr != nil {
+			return Result{}, readErr
+		}
+		solved, err = solveSemester(ctx, p, cfg, opt, report)
+	} else {
+		solved, err = Solve(ctx, p, opt, report)
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -295,7 +318,8 @@ func Solve(ctx context.Context, p *engine.Problem, opt Options, report func(Prog
 	hardViolations, _ := hard.Split(violations)
 	breakdown := soft.New(p).Full(sch)
 	result := Result{
-		Name: opt.Name, Lessons: len(p.Lessons), Placed: placedCount(sch.Assignments()),
+		Ready: len(hardViolations) == 0,
+		Name:  opt.Name, Lessons: len(p.Lessons), Placed: placedCount(sch.Assignments()),
 		HardViolations: len(hardViolations), SoftPenalty: breakdown.Total(weights),
 		Steps: totalSteps, Duration: time.Since(started).Round(time.Millisecond).String(),
 		Cancelled: ctx.Err() != nil, Violations: convertViolations(p, violations),
@@ -552,7 +576,9 @@ func (s *Service) save(
 	weights soft.Weights,
 	weightProfileID *int64,
 ) (int64, error) {
-	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	// Saving a full university timetable may require thousands of assignment upserts.
+	// Keep persistence independent from solver cancellation, with enough time for local Postgres.
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
 	var scheduleID int64
 	snapshot := weightsSnapshot(weights)
@@ -576,6 +602,15 @@ func (s *Service) save(
 		}); err != nil {
 			return err
 		}
+		if sch.Semester != nil {
+			raw, err := json.Marshal(engine.SemesterSnapshot{Config: sch.Semester.Config, MoreDays: sch.Semester.MoreDays, MissingReasons: sch.MissingReasons})
+			if err != nil {
+				return err
+			}
+			if err := q.SetTeachingCalendar(persistCtx, db.SetTeachingCalendarParams{ID: schedule.ID, TeachingCalendar: raw}); err != nil {
+				return err
+			}
+		}
 		for i, assignment := range sch.Assignments() {
 			if !assignment.Placed {
 				continue
@@ -584,12 +619,12 @@ func (s *Service) save(
 			if assignment.Room != engine.None {
 				roomID = pgtype.Int8{Int64: int64(p.Rooms[assignment.Room].ID), Valid: true}
 			}
-			if err := q.UpsertAssignment(persistCtx, db.UpsertAssignmentParams{
+			if err := store.WriteAssignment(persistCtx, q, db.UpsertAssignmentParams{
 				ScheduleID: schedule.ID, LessonID: int64(p.Lessons[i].ID),
 				Day: int16(assignment.Slot.Day), Period: int16(assignment.Slot.Period),
 				Parity: db.Parity(assignment.Slot.Parity.String()), RoomID: roomID,
-				Pinned: false,
-			}); err != nil {
+				Pinned: assignment.Pinned,
+			}, assignment); err != nil {
 				return fmt.Errorf("save lesson %d: %w", p.Lessons[i].ID, err)
 			}
 		}
@@ -598,7 +633,11 @@ func (s *Service) save(
 		result.WeightsSnapshot = snapshot
 		result.WeightProfileID = weightProfileID
 		change.EntityID = fmt.Sprint(schedule.ID)
-		change.After = result
+		if sch.Semester != nil {
+			change.After = map[string]any{"schedule_id": schedule.ID, "ready": result.Ready, "missing_hours": result.MissingHours, "hard_violations": result.HardViolations}
+		} else {
+			change.After = result
+		}
 		return nil
 	})
 	if err != nil {
@@ -659,6 +698,15 @@ func previewFor(p *engine.Problem, assignments []engine.Assignment, hardViolatio
 	return preview
 }
 
+// DescribeScheduleLesson supplies the display kind of a fixed event.
+func DescribeScheduleLesson(s *engine.Schedule, i int32) PreviewLesson {
+	view := DescribeLesson(s.P, s.P.Lessons[i], s.Assignment(i))
+	if s.Semester != nil && s.Semester.Plans[i].EventKind != "" {
+		view.Kind = s.Semester.Plans[i].EventKind
+	}
+	return view
+}
+
 // DescribeLesson builds the lesson representation shared by saved and live schedules.
 func DescribeLesson(p *engine.Problem, lesson engine.Lesson, assignment engine.Assignment) PreviewLesson {
 	item := PreviewLesson{
@@ -680,6 +728,10 @@ func DescribeLesson(p *engine.Problem, lesson engine.Lesson, assignment engine.A
 		item.AudienceMembers = append(item.AudienceMembers, member)
 	}
 	if assignment.Placed {
+		item.Weeks = assignment.TeachingWeeks()
+		item.Duration = assignment.Length()
+		item.AlternatingWith = assignment.AlternatingWith
+		item.Pinned = assignment.Pinned
 		item.Day = assignment.Slot.Day.String()
 		item.Period = int(assignment.Slot.Period)
 		item.Parity = assignment.Slot.Parity.String()

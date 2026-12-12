@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Timetable 0.2 · Задачи</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: light-dark(#f6f7f9, #14171c);
+      --ink: light-dark(#162331, #edf1f7);
+      --muted: light-dark(#536378, #abb6c6);
+      --line: light-dark(#d9e0e6, #363f4d);
+      --surface: light-dark(white, #1c222b);
+      font:
+        16px/1.45 system-ui,
+        sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+    }
+    body {
+      max-width: 980px;
+      margin: auto;
+      padding: clamp(14px, 4vw, 48px);
+      font-variant-numeric: tabular-nums;
+    }
+    header,
+    section,
+    summary,
+    .item,
+    aside,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header,
+    footer {
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    header {
+      color: var(--muted);
+      font-size: 14px;
+    }
+    header b {
+      color: var(--ink);
+      font-size: 17px;
+    }
+    h1 {
+      font-size: clamp(26px, 5vw, 42px);
+      letter-spacing: -0.04em;
+      margin: 24px 0 14px;
+    }
+    h1 span {
+      color: var(--muted);
+      font-weight: 400;
+    }
+    #track,
+    .bar {
+      display: flex;
+      gap: 3px;
+      flex: 1;
+    }
+    i {
+      display: inline-block;
+      background: var(--status);
+      height: 10px;
+      width: 10px;
+      border-radius: 3px;
+      flex: 1;
+    }
+    #track i {
+      height: 17px;
+      min-width: 0;
+    }
+    .DONE {
+      --status: #13956d;
+    }
+    .IN_PROGRESS {
+      --status: #407ceb;
+    }
+    .REVIEW {
+      --status: #df9423;
+    }
+    .BLOCKED {
+      --status: #da5062;
+    }
+    .TODO {
+      --status: light-dark(#cfd7e0, #445062);
+    }
+    aside {
+      flex-wrap: wrap;
+      gap: 8px 22px;
+      margin: 17px 0 28px;
+      font-size: 14px;
+    }
+    aside i,
+    .item i {
+      margin-right: 6px;
+      flex: none;
+    }
+    main {
+      background: var(--surface);
+      border-radius: 16px;
+      padding: 0 20px;
+    }
+    details + details,
+    .item {
+      border-top: 1px solid var(--line);
+    }
+    summary {
+      cursor: pointer;
+      min-height: 58px;
+      padding: 5px 0;
+      font-weight: 550;
+      list-style: none;
+    }
+    summary:before {
+      content: "›";
+      color: var(--muted);
+      font-size: 22px;
+    }
+    details[open] summary:before {
+      transform: rotate(90deg);
+    }
+    summary:hover {
+      color: light-dark(#2461c6, #91b6ff);
+    }
+    summary span {
+      flex: 2;
+    }
+    summary small {
+      width: 54px;
+      text-align: right;
+    }
+    .item {
+      padding: 11px 0;
+      font-size: 14px;
+    }
+    .item div {
+      flex: 1;
+    }
+    .item small {
+      display: block;
+      margin-top: 3px;
+    }
+    .item code,
+    small,
+    footer {
+      color: var(--muted);
+    }
+    .item span {
+      white-space: nowrap;
+    }
+    footer {
+      font-size: 13px;
+      margin-top: 16px;
+    }
+    @media (max-width: 670px) {
+      #track {
+        gap: 1px;
+      }
+      main {
+        padding: 0 12px;
+      }
+      summary {
+        font-size: 14px;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 12px 0;
+      }
+      .bar {
+        flex-basis: 100%;
+      }
+      .item {
+        flex-wrap: wrap;
+        gap: 5px 10px;
+      }
+      .item div {
+        flex-basis: 100%;
+        order: 3;
+      }
+      .item span {
+        margin-left: auto;
+      }
+    }
+  </style>
+  <header>
+    <b>Timetable · 0.2</b><span id="sync" role="status">Загрузка…</span>
+  </header>
+  <h1 id="total"></h1>
+  <div id="track" aria-hidden="true"></div>
+  <aside id="legend"></aside>
+  <main id="stages"></main>
+  <footer>
+    Нажмите на этап, чтобы посмотреть задачи и зависимости.<span
+      >Обновление каждые 5 секунд</span
+    >
+  </footer>
+  <script>
+    const labels = {
+      DONE: "Готово",
+      IN_PROGRESS: "В работе",
+      REVIEW: "На проверке",
+      BLOCKED: "Заблокировано",
+      TODO: "В очереди",
+    };
+    const el = (tag, txt = "", cls = "") => {
+      const n = document.createElement(tag);
+      n.textContent = txt;
+      n.className = cls;
+      return n;
+    };
+    const byId = (id) => document.getElementById(id);
+    const count = (rows) => rows.filter((t) => t.status === "DONE").length;
+    const segments = (rows) => rows.map((t) => el("i", "", t.status));
+    let previous = "";
+    function draw(rows) {
+      const done = count(rows);
+      byId("total").replaceChildren(
+        "Готово " + done + " из " + rows.length,
+        el("span", " · " + Math.round((100 * done) / rows.length) + "%"),
+      );
+      byId("track").replaceChildren(...segments(rows));
+      byId("legend").replaceChildren(
+        ...Object.entries(labels).map(([status, label]) => {
+          const node = el("span");
+          node.append(
+            el("i", "", status),
+            label + " " + rows.filter((t) => t.status === status).length,
+          );
+          return node;
+        }),
+      );
+      const states = new Map(rows.map((t) => [t.id, t.status]));
+      const stages = byId("stages");
+      const opened = new Set(
+        [...stages.querySelectorAll("details[open]")].map((d) => d.dataset.key),
+      );
+      const focused = document.activeElement.closest("details")?.dataset.key;
+      const groups = new Map();
+      for (const t of rows) {
+        if (!groups.has(t.stage)) groups.set(t.stage, []);
+        groups.get(t.stage).push(t);
+      }
+      const blocks = [];
+      for (const [stage, tasks] of groups) {
+        const d = el("details"),
+          s = el("summary"),
+          bar = el("div", "", "bar");
+        d.dataset.key = stage.split(".")[0];
+        d.open = previous
+          ? opened.has(d.dataset.key)
+          : tasks.some((t) =>
+              ["IN_PROGRESS", "REVIEW", "BLOCKED"].includes(t.status),
+            );
+        bar.setAttribute("aria-hidden", "true");
+        bar.append(...segments(tasks));
+        s.append(
+          el("span", stage),
+          el("small", count(tasks) + " / " + tasks.length),
+          bar,
+        );
+        d.append(s);
+        for (const t of tasks) {
+          const row = el("div", "", "item"),
+            description = el("div", t.title),
+            status = el("span", labels[t.status] || t.status);
+          status.prepend(el("i", "", t.status));
+          const waiting = t.deps.filter((id) => states.get(id) !== "DONE");
+          const note =
+            t.status === "TODO"
+              ? waiting.length
+                ? "Ожидает " + waiting.join(", ")
+                : "Можно начать"
+              : t.owner;
+          if (note !== "—") description.append(el("small", note));
+          row.append(el("code", t.id), description, status);
+          d.append(row);
+        }
+        blocks.push(d);
+      }
+      stages.replaceChildren(...blocks);
+      blocks
+        .find((d) => d.dataset.key === focused)
+        ?.querySelector("summary")
+        .focus({ preventScroll: true });
+    }
+    async function refresh() {
+      try {
+        const res = await fetch("/tasks.json", {
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!res.ok) throw Error();
+        const raw = await res.text(),
+          rows = JSON.parse(raw);
+        if (!rows.length) throw Error();
+        if (raw !== previous) {
+          draw(rows);
+          previous = raw;
+        }
+        byId("sync").textContent =
+          "Проверено в " + new Date().toLocaleTimeString("ru-RU");
+      } catch {
+        byId("sync").textContent = "Нет обновлений · повтор через 5 с";
+      }
+      setTimeout(refresh, 5000);
+    }
+    refresh();
+  </script>
+</html>

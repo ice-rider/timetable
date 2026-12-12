@@ -47,3 +47,7 @@ up:
 
 down:
 	docker compose -f deploy/docker-compose.yml down
+
+.PHONY: roadmap
+roadmap:
+	python3 docs/roadmap/board.py

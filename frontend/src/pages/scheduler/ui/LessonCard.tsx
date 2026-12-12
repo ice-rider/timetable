@@ -18,6 +18,18 @@ export function LessonCard({
 }) {
   const audience = lessonAudience(lesson)
   const groups = group ? '' : [...new Set(audience.map((member) => member.group))].join(', ')
+  const teachers = lesson.teacher_names?.length ? lesson.teacher_names : [lesson.teacher]
+  const visibleTeachers =
+    teachers.length > 2
+      ? `${teachers.slice(0, 2).join(', ')} +${teachers.length - 2}`
+      : teachers.join(', ')
+  const teacherMode = lesson.teacher_mode
+    ? {
+        single: 'Преподаватель',
+        joint: 'Совместное ведение',
+        reserved_all: 'Зарезервированы все преподаватели',
+      }[lesson.teacher_mode]
+    : undefined
   return (
     <SlotLesson
       subject={lesson.discipline}
@@ -44,7 +56,10 @@ export function LessonCard({
             : [],
         )
         .sort((a, b) => a.localeCompare(b, 'ru'))}
-      people={[groups, lesson.teacher].filter(Boolean).join(' · ')}
+      people={[groups, visibleTeachers].filter(Boolean).join(' · ')}
+      peopleDetails={teachers.length > 2 ? teachers : undefined}
+      peopleDetailsLabel={teachers.length > 2 ? 'Показать состав преподавателей' : undefined}
+      peopleCaption={teacherMode}
       subgroups={lesson.weeks ? [] : subgroupLabels(audience, group)}
       subgroupAccent={emphasizeSubgroups ? subgroupEmphasis(audience, group) : undefined}
     />

@@ -16,6 +16,7 @@ var (
 )
 
 var constraintErrors = map[string]error{
+	"team_teacher_no_overlap":           ErrTeacherBusy,
 	"assignments_teacher_no_overlap":    ErrTeacherBusy,
 	"assignments_group_no_overlap":      ErrGroupBusy,
 	"assignments_room_no_overlap":       ErrRoomBusy,

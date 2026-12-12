@@ -1,5 +1,5 @@
 -- name: TruncateSeedData :exec
-TRUNCATE archived_assignments, assignment_audience, assignments, search_checkpoints, schedule_jobs, schedules, lessons, curriculum_audience,
+TRUNCATE assignment_teachers, additional_teachers, archived_assignments, assignment_audience, assignments, search_checkpoints, schedule_jobs, schedules, lessons, curriculum_audience,
     curriculum_items, room_availability, rooms, buildings, room_types, periods, time_grid,
     teacher_availability
     RESTART IDENTITY;

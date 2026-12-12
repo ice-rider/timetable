@@ -306,17 +306,18 @@ func build(b *ttx.Batch) (*model, error) {
 			items[itemKey] = item
 		}
 
-		var teacher domain.TeacherID
-		switch len(l.Teachers) {
-		case 0:
-			teacher = m.teacher(fmt.Sprintf("(не указан, занятие %d)", l.ID))
-			m.stand[teacher] = true
-		case 1:
-			teacher = m.teacherID[l.Teachers[0]]
-		default:
-			teacher = m.teacher(strings.Join(l.Teachers, ", "))
+		var team []domain.TeacherID
+		for _, name := range l.Teachers {
+			id := m.teacher(name)
+			if !slices.Contains(team, id) {
+				team = append(team, id)
+			}
 		}
-
+		if len(team) == 0 {
+			id := m.teacher(fmt.Sprintf("(не указан, занятие %d)", l.ID))
+			m.stand[id] = true
+			team = append(team, id)
+		}
 		roomType := ""
 		if l.Room != "" {
 			r := rooms[l.Room]
@@ -330,7 +331,7 @@ func build(b *ttx.Batch) (*model, error) {
 			}
 		}
 		m.in.Lessons = append(m.in.Lessons, engine.LessonInput{
-			ID: domain.LessonID(l.ID), Item: item, Discipline: d, Kind: l.LessonType, Teacher: teacher,
+			ID: domain.LessonID(l.ID), Item: item, Discipline: d, Kind: l.LessonType, TeacherIDs: team,
 			Audience: aud, Biweekly: l.Parity != "every", RoomType: roomType,
 		})
 	}
@@ -417,8 +418,10 @@ func (r *Report) scores(m *model, p *engine.Problem, s *engine.Schedule, vs []ha
 		}
 		bit := uint32(1) << a.Slot.Period
 		for _, w := range weeks(a.Slot.Parity) {
-			teacherDay[dayKey{les.Teacher, a.Slot.Day, w}] |= bit
-			teacherLessons[les.Teacher]++
+			for _, t := range les.Teachers {
+				teacherDay[dayKey{t, a.Slot.Day, w}] |= bit
+				teacherLessons[t]++
+			}
 			for _, g := range groups {
 				groupDay[dayKey{g, a.Slot.Day, w}] |= bit
 				groupLessons[g]++

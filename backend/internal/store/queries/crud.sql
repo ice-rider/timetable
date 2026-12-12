@@ -44,7 +44,7 @@ DELETE FROM periods WHERE number = $1;
 
 -- name: ListCurriculumItemsFiltered :many
 SELECT * FROM curriculum_items ci
-WHERE (sqlc.narg(teacher_id)::bigint IS NULL OR ci.teacher_id = sqlc.narg(teacher_id))
+WHERE (sqlc.narg(teacher_id)::bigint IS NULL OR ci.teacher_id = sqlc.narg(teacher_id) OR EXISTS (SELECT 1 FROM additional_teachers atc WHERE atc.curriculum_item_id=ci.id AND atc.teacher_id=sqlc.narg(teacher_id)))
   AND (sqlc.narg(discipline_id)::bigint IS NULL OR ci.discipline_id = sqlc.narg(discipline_id))
   AND (sqlc.narg(group_id)::bigint IS NULL OR EXISTS (
         SELECT 1 FROM curriculum_audience ca

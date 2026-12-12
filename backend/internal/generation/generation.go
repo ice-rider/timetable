@@ -97,6 +97,9 @@ type PreviewLesson struct {
 	Parity          string           `json:"parity,omitempty"`
 	Discipline      string           `json:"discipline"`
 	Kind            string           `json:"kind"`
+	TeacherIDs      []int64          `json:"teacher_ids"`
+	TeacherNames    []string         `json:"teacher_names"`
+	TeacherMode     string           `json:"teacher_mode"`
 	Teacher         string           `json:"teacher"`
 	Audience        []string         `json:"audience"`
 	AudienceMembers []AudienceMember `json:"audience_members,omitempty"`
@@ -793,6 +796,11 @@ func DescribeLesson(p *engine.Problem, lesson engine.Lesson, assignment engine.A
 		Kind: lesson.Kind, Teacher: p.Teachers[lesson.Teacher].Name, Placed: assignment.Placed,
 		Audience:        make([]string, 0, len(lesson.Units)),
 		AudienceMembers: make([]AudienceMember, 0, len(lesson.Units)),
+	}
+	item.TeacherMode = lesson.TeacherMode
+	for _, idx := range lesson.Teachers {
+		item.TeacherIDs = append(item.TeacherIDs, int64(p.Teachers[idx].ID))
+		item.TeacherNames = append(item.TeacherNames, p.Teachers[idx].Name)
 	}
 	for _, unitIndex := range lesson.Units {
 		unit := p.Units[unitIndex]

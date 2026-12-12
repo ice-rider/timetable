@@ -3,7 +3,9 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 )
@@ -117,7 +119,9 @@ type Lesson struct {
 	Item          int64 // curriculum item ID; lessons of one item are siblings
 	Discipline    int32
 	Kind          string
-	Teacher       int32
+	Teacher       int32 // First member for legacy consumers.
+	Teachers      []int32
+	TeacherMode   string
 	Units         []int32
 	SemesterHours int
 	Sequence      int
@@ -186,6 +190,8 @@ type LessonInput struct {
 	Discipline    domain.DisciplineID
 	Kind          string
 	Teacher       domain.TeacherID
+	TeacherIDs    []domain.TeacherID
+	TeacherMode   string
 	Audience      domain.Audience
 	SemesterHours int
 	Sequence      int
@@ -342,9 +348,23 @@ func (b *problemBuilder) addLessons(in Input) error {
 		if _, dup := b.p.lessonIndex[x.ID]; dup {
 			return invalid("duplicate lesson %d", x.ID)
 		}
-		ti, ok := b.teachers[x.Teacher]
-		if !ok {
-			return invalid("lesson %d: unknown teacher %d", x.ID, x.Teacher)
+		ids := x.TeacherIDs
+		if len(ids) == 0 {
+			ids = []domain.TeacherID{x.Teacher}
+		} else if x.Teacher != 0 && x.Teacher != ids[0] {
+			return invalid("lesson %d: inconsistent first teacher", x.ID)
+		}
+		team := make([]int32, 0, len(ids))
+		for _, id := range ids {
+			t, ok := b.teachers[id]
+			if !ok || slices.Contains(team, t) {
+				return invalid("lesson %d: unknown or repeated teacher %d", x.ID, id)
+			}
+			team = append(team, t)
+		}
+		mode := domain.TeacherMode(x.Kind, len(team))
+		if x.TeacherMode != "" && x.TeacherMode != mode {
+			return invalid("lesson %d: invalid teacher mode", x.ID)
 		}
 		di, ok := b.discs[x.Discipline]
 		if !ok {
@@ -354,7 +374,7 @@ func (b *problemBuilder) addLessons(in Input) error {
 			return invalid("lesson %d: empty audience", x.ID)
 		}
 		l := Lesson{
-			ID: x.ID, Item: x.Item, Discipline: di, Kind: x.Kind, Teacher: ti,
+			ID: x.ID, Item: x.Item, Discipline: di, Kind: x.Kind, Teacher: team[0], Teachers: team, TeacherMode: mode,
 			SemesterHours: x.SemesterHours, Sequence: x.Sequence, Biweekly: x.Biweekly, RoomType: x.RoomType, Rooms: roomsByType[x.RoomType],
 		}
 		for _, m := range x.Audience {
@@ -441,4 +461,33 @@ func (p *Problem) RoomAvail(r int32, cell int) Availability {
 		return a[cell]
 	}
 	return Available
+}
+
+// HasTeacher checks membership by persistent ID.
+func (p *Problem) HasTeacher(l *Lesson, id domain.TeacherID) bool {
+	for _, t := range l.Teachers {
+		if p.Teachers[t].ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// TeamUnavailable reports whether any reserved teacher is unavailable.
+func (p *Problem) TeamUnavailable(l *Lesson, cell int) bool {
+	for _, t := range l.Teachers {
+		if p.TeacherAvail(t, cell) == Unavailable {
+			return true
+		}
+	}
+	return false
+}
+
+// TeacherNames returns the full ordered roster for display.
+func (p *Problem) TeacherNames(l *Lesson) string {
+	names := make([]string, len(l.Teachers))
+	for i, t := range l.Teachers {
+		names[i] = p.Teachers[t].Name
+	}
+	return strings.Join(names, ", ")
 }

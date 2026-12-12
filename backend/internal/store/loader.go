@@ -146,6 +146,18 @@ func (s *Store) loadLessons(ctx context.Context, in *engine.Input) error {
 	for _, it := range items {
 		byID[it.ID] = it
 	}
+	extra, err := s.ListAdditionalTeachers(ctx)
+	if err != nil {
+		return fmt.Errorf("load teacher teams: %w", err)
+	}
+	teams := map[int64][]domain.TeacherID{}
+	for _, m := range extra {
+		id := m.CurriculumItemID
+		if teams[id] == nil {
+			teams[id] = []domain.TeacherID{domain.TeacherID(byID[id].TeacherID)}
+		}
+		teams[id] = append(teams[id], domain.TeacherID(m.TeacherID))
+	}
 	aud, err := s.ListCurriculumAudience(ctx)
 	if err != nil {
 		return fmt.Errorf("load audience: %w", err)
@@ -164,7 +176,7 @@ func (s *Store) loadLessons(ctx context.Context, in *engine.Input) error {
 		it := byID[l.CurriculumItemID]
 		in.Lessons = append(in.Lessons, engine.LessonInput{
 			ID: domain.LessonID(l.ID), Item: it.ID, Discipline: domain.DisciplineID(it.DisciplineID),
-			Kind: string(it.Kind), Teacher: domain.TeacherID(it.TeacherID), Audience: audience[it.ID],
+			Kind: string(it.Kind), Teacher: domain.TeacherID(it.TeacherID), TeacherIDs: teams[it.ID], Audience: audience[it.ID],
 			SemesterHours: int(it.SemesterHours.Int32), Sequence: int(l.Seq), Biweekly: l.Biweekly, RoomType: it.RoomType,
 		})
 	}

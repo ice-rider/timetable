@@ -38,7 +38,10 @@ func newChecker(p *engine.Problem, pol hard.Policy, siblings [][]int32) *checker
 	for li := range p.Lessons {
 		l := int32(li)
 		les := &p.Lessons[l]
-		c.byTeacher[les.Teacher] = append(c.byTeacher[les.Teacher], l)
+		for _, member := range les.Teachers {
+			c.byTeacher[member] = append(c.byTeacher[member], l)
+		}
+
 		for _, u := range les.Units {
 			g := p.Units[u].Group
 			if !contains(c.groupsOf[l], g) {
@@ -73,7 +76,10 @@ func (c *checker) local(s *engine.Schedule, l int32) int {
 	n := 0
 	for _, cell := range p.Grid.Cells(a.Slot) {
 		if c.on[hard.H1TeacherBusy] {
-			n += s.TeacherLoad(les.Teacher, cell) - 1
+			for _, member := range les.Teachers {
+				n += s.TeacherLoad(member, cell) - 1
+			}
+
 		}
 		if c.on[hard.H2GroupBusy] {
 			n += c.studentClashes(s, l, cell)
@@ -82,8 +88,11 @@ func (c *checker) local(s *engine.Schedule, l int32) int {
 			n += s.RoomLoad(a.Room, cell) - 1
 		}
 		if c.on[hard.H4Availability] {
-			if p.TeacherAvail(les.Teacher, cell) == engine.Unavailable {
-				n++
+			for _, member := range les.Teachers {
+				if p.TeacherAvail(member, cell) == engine.Unavailable {
+					n++
+				}
+
 			}
 			if a.Room != engine.None && p.RoomAvail(a.Room, cell) == engine.Unavailable {
 				n++
@@ -156,8 +165,11 @@ func (c *checker) sameDay(s *engine.Schedule, l int32, slot domain.Slot) int {
 	if limit := c.p.MaxLessonsPerDay; limit > 0 {
 		les := &c.p.Lessons[l]
 		for _, week := range weeks(slot.Parity) {
-			if c.dayLoad(s, c.byTeacher[les.Teacher], slot.Day, week) > limit {
-				n++
+			for _, member := range les.Teachers {
+				if c.dayLoad(s, c.byTeacher[member], slot.Day, week) > limit {
+					n++
+				}
+
 			}
 			for _, g := range c.groupsOf[l] {
 				if c.dayLoad(s, c.byGroup[g], slot.Day, week) > limit {

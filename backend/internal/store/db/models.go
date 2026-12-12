@@ -329,6 +329,12 @@ type ActiveDataset struct {
 	DatasetVersionID pgtype.Int8
 }
 
+type AdditionalTeacher struct {
+	CurriculumItemID int64
+	Position         int32
+	TeacherID        int64
+}
+
 type ArchivedAssignment struct {
 	ScheduleID int64
 	Placements []byte
@@ -357,6 +363,13 @@ type AssignmentAudience struct {
 	Part          int16
 	Box           interface{}
 	TeachingCells pgtype.Multirange[pgtype.Range[pgtype.Int4]]
+}
+
+type AssignmentTeacher struct {
+	ScheduleID int64
+	LessonID   int64
+	TeacherID  int64
+	Occupied   pgtype.Multirange[pgtype.Range[pgtype.Int4]]
 }
 
 type AuditLog struct {

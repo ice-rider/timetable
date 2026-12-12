@@ -130,7 +130,10 @@ func New(p *engine.Problem) *Evaluator {
 	}
 	for li, l := range p.Lessons {
 		idx := int32(li)
-		e.byTeacher[l.Teacher] = append(e.byTeacher[l.Teacher], idx)
+		for _, member := range l.Teachers {
+			e.byTeacher[member] = append(e.byTeacher[member], idx)
+		}
+
 		if _, ok := e.byItem[l.Item]; !ok {
 			e.items = append(e.items, l.Item)
 		}
@@ -206,8 +209,10 @@ func (e *Evaluator) AddLesson(ss *ScopeSet, l int32, a engine.Assignment) {
 		for _, g := range e.groupsOf[l] {
 			ss.add(Scope{Kind: GroupDay, ID: int64(g), Day: a.Slot.Day, Week: w})
 		}
-		ss.add(Scope{Kind: TeacherDay, ID: int64(les.Teacher), Day: a.Slot.Day, Week: w})
-		ss.add(Scope{Kind: TeacherWeek, ID: int64(les.Teacher), Week: w})
+		for _, member := range les.Teachers {
+			ss.add(Scope{Kind: TeacherDay, ID: int64(member), Day: a.Slot.Day, Week: w})
+			ss.add(Scope{Kind: TeacherWeek, ID: int64(member), Week: w})
+		}
 	}
 	if a.Room != engine.None {
 		ss.add(Scope{Kind: Room, ID: int64(a.Room)})
@@ -227,6 +232,7 @@ func (e *Evaluator) Measure(s *engine.Schedule, ss *ScopeSet) Breakdown {
 func (e *Evaluator) Full(s *engine.Schedule) Breakdown {
 	var b Breakdown
 	for _, w := range scheduleWeeks(s) {
+
 		for d := range e.p.Grid.Days {
 			for g := range e.p.Groups {
 				e.measure(s, Scope{Kind: GroupDay, ID: int64(g), Day: domain.Day(d), Week: w}, &b)
@@ -402,8 +408,11 @@ func (e *Evaluator) measureLesson(s *engine.Schedule, l int32, b *Breakdown) {
 	}
 	undesired := false
 	for _, c := range a.AvailabilityCells(e.p.Grid) {
-		if e.p.TeacherAvail(les.Teacher, c) == engine.Undesired {
-			undesired = true
+		for _, member := range les.Teachers {
+			if e.p.TeacherAvail(member, c) == engine.Undesired {
+				undesired = true
+			}
+
 		}
 		if a.Room != engine.None && e.p.RoomAvail(a.Room, c) == engine.Undesired {
 			undesired = true

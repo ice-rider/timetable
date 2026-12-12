@@ -12,6 +12,8 @@ import (
 
 type Querier interface {
 	AddCurriculumAudience(ctx context.Context, arg AddCurriculumAudienceParams) error
+	AddTeacher(ctx context.Context, arg AddTeacherParams) error
+	AdditionalTeachersOf(ctx context.Context, curriculumItemID int64) ([]int64, error)
 	ArchiveIssues(ctx context.Context, arg ArchiveIssuesParams) error
 	ArchiveSchedule(ctx context.Context, arg ArchiveScheduleParams) error
 	ClearActiveBuildings(ctx context.Context) error
@@ -20,6 +22,7 @@ type Querier interface {
 	ClearActivePlacements(ctx context.Context) error
 	ClearActiveRoomTypes(ctx context.Context) error
 	ClearActiveRooms(ctx context.Context) error
+	ClearAdditionalTeachers(ctx context.Context, curriculumItemID int64) error
 	ClearCurriculumAudience(ctx context.Context, curriculumItemID int64) error
 	ClearRoomAvailability(ctx context.Context, roomID int64) error
 	ClearTeacherAvailability(ctx context.Context, teacherID int64) error
@@ -92,6 +95,7 @@ type Querier interface {
 	IssueDataset(ctx context.Context, id int64) (int64, error)
 	IssueDocument(ctx context.Context, arg IssueDocumentParams) (int64, error)
 	LinkDatasetDocument(ctx context.Context, arg LinkDatasetDocumentParams) error
+	ListAdditionalTeachers(ctx context.Context) ([]AdditionalTeacher, error)
 	ListAssignments(ctx context.Context, scheduleID int64) ([]Assignment, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	ListBuildings(ctx context.Context) ([]Building, error)

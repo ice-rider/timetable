@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
@@ -131,6 +132,8 @@ type PortableCurriculumItem struct {
 	Discipline    string             `json:"discipline"`
 	Kind          db.LessonKind      `json:"kind"`
 	Teacher       string             `json:"teacher"`
+	TeacherIDs    []string           `json:"teacher_ids,omitempty"`
+	TeacherMode   string             `json:"teacher_mode,omitempty"`
 	RoomType      string             `json:"room_type"`
 	SemesterHours int                `json:"semester_hours"`
 	Audience      []PortableAudience `json:"audience"`
@@ -274,13 +277,39 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 	}
 	for i, v := range p.CurriculumItems {
 		disc, hasDisc := disciplineIndex[v.Discipline]
-		teacher, hasTeacher := teacherIndex[v.Teacher]
-		if !hasDisc || !hasTeacher {
-			return nil, fmt.Errorf("curriculum_items[%d] references unknown discipline or teacher", i)
+		if !hasDisc {
+			return nil, fmt.Errorf("curriculum_items[%d] references unknown discipline", i)
 		}
 		if !v.Kind.Valid() {
 			return nil, fmt.Errorf("curriculum_items[%d] kind must be lecture, seminar, or lab", i)
 		}
+		teacherKeys := append([]string(nil), v.TeacherIDs...)
+		if len(teacherKeys) == 0 {
+			if strings.TrimSpace(v.Teacher) == "" {
+				return nil, fmt.Errorf("curriculum_items[%d] requires teacher or teacher_ids", i)
+			}
+			teacherKeys = []string{v.Teacher}
+		} else if v.Teacher != "" && v.Teacher != teacherKeys[0] {
+			return nil, fmt.Errorf("curriculum_items[%d] teacher must match the first teacher_id", i)
+		}
+		teacherIDs := make([]int, 0, len(teacherKeys))
+		seenTeachers := make(map[string]struct{}, len(teacherKeys))
+		for _, key := range teacherKeys {
+			if _, duplicate := seenTeachers[key]; duplicate {
+				return nil, fmt.Errorf("curriculum_items[%d] contains duplicate teacher_id %q", i, key)
+			}
+			seenTeachers[key] = struct{}{}
+			teacherID, ok := teacherIndex[key]
+			if !ok {
+				return nil, fmt.Errorf("curriculum_items[%d] references unknown teacher %q", i, key)
+			}
+			teacherIDs = append(teacherIDs, teacherID)
+		}
+		teacherMode := teacherModeFor(v.Kind, len(teacherIDs))
+		if v.TeacherMode != "" && v.TeacherMode != teacherMode {
+			return nil, fmt.Errorf("curriculum_items[%d] teacher_mode %q does not match %q", i, v.TeacherMode, teacherMode)
+		}
+		teacher := teacherIDs[0]
 		if _, ok := roomTypeIndex[v.RoomType]; !ok {
 			return nil, fmt.Errorf("curriculum_items[%d] references unknown room_type %q", i, v.RoomType)
 		}
@@ -301,7 +330,10 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 				weekly = 1
 			}
 		}
-		it := Item{Discipline: disc, Kind: v.Kind, Teacher: teacher, RoomType: v.RoomType, SemesterHours: v.SemesterHours, Weekly: weekly, Biweekly: biweekly}
+		it := Item{
+			Discipline: disc, Kind: v.Kind, Teacher: teacher, TeacherIDs: teacherIDs, TeacherMode: teacherMode,
+			RoomType: v.RoomType, SemesterHours: v.SemesterHours, Weekly: weekly, Biweekly: biweekly,
+		}
 		seenAudience := map[string]bool{}
 		for _, member := range v.Audience {
 			g, ok := groupIndex[member.Group]
@@ -392,13 +424,29 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 				Group: d.Groups[m.Group].Name, Division: m.Division, Part: m.Part,
 			})
 		}
+		teacherIDs := v.TeacherIDs
+		if len(teacherIDs) == 0 {
+			teacherIDs = []int{v.Teacher}
+		}
+		portableTeachers := make([]string, 0, len(teacherIDs))
+		for _, teacherID := range teacherIDs {
+			portableTeachers = append(portableTeachers, fmt.Sprintf("teacher-%d", teacherID+1))
+		}
+		teacherMode := v.TeacherMode
+		if teacherMode == "" {
+			teacherMode = teacherModeFor(v.Kind, len(teacherIDs))
+		}
 		p.CurriculumItems = append(p.CurriculumItems, PortableCurriculumItem{
 			Discipline: fmt.Sprintf("discipline-%d", v.Discipline+1), Kind: v.Kind,
-			Teacher: fmt.Sprintf("teacher-%d", v.Teacher+1), RoomType: v.RoomType,
+			Teacher: portableTeachers[0], TeacherIDs: portableTeachers, TeacherMode: teacherMode, RoomType: v.RoomType,
 			SemesterHours: exactHours(v, p.SemesterWeeks), Audience: audience,
 		})
 	}
 	return p
+}
+
+func teacherModeFor(kind db.LessonKind, teacherCount int) string {
+	return domain.TeacherMode(string(kind), teacherCount)
 }
 
 // ProjectSemesterHours maps semester academic hours to supported weekly and alternating pairs.

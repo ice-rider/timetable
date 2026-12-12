@@ -33,7 +33,10 @@ func NewGraph(p *engine.Problem) *Graph {
 	byItem := map[int64][]int32{}
 	for li, l := range p.Lessons {
 		idx := int32(li)
-		byTeacher[l.Teacher] = append(byTeacher[l.Teacher], idx)
+		for _, member := range l.Teachers {
+			byTeacher[member] = append(byTeacher[member], idx)
+		}
+
 		byItem[l.Item] = append(byItem[l.Item], idx)
 		var seen []int32
 		for _, u := range l.Units {
@@ -127,7 +130,7 @@ func allowedSlots(p *engine.Problem, l int32) []domain.Slot {
 	var out []domain.Slot
 	for _, s := range p.Grid.Slots(parities...) {
 		cells := p.Grid.Cells(s)
-		if slices.ContainsFunc(cells, func(c int) bool { return p.TeacherAvail(les.Teacher, c) == engine.Unavailable }) {
+		if slices.ContainsFunc(cells, func(c int) bool { return p.TeamUnavailable(les, c) }) {
 			continue
 		}
 		roomOK := slices.ContainsFunc(les.Rooms, func(r int32) bool {

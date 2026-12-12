@@ -56,3 +56,65 @@ it('renders a linked lab once and shows only the attending subgroup in a teachin
   fireEvent.change(screen.getByLabelText('Учебная неделя'), { target: { value: '3' } })
   expect(screen.queryByText('Тестовая лабораторная')).toBeNull()
 })
+
+it('shows all assigned teachers and filters lessons by each teacher', () => {
+  const schedule: Schedule = {
+    id: 9,
+    name: 'Synthetic joint schedule',
+    created_at: '2026-01-01T00:00:00Z',
+    days: 1,
+    periods_per_day: 2,
+    periods: [],
+    lessons: [
+      {
+        id: 1,
+        placed: true,
+        day: 'MO',
+        period: 1,
+        parity: 'every',
+        discipline: 'Joint course',
+        kind: 'lecture',
+        teacher: 'Legacy Teacher',
+        teacher_ids: [10, 11],
+        teacher_names: ['Alpha Teacher', 'Beta Teacher'],
+        teacher_mode: 'joint',
+        audience: ['Group A'],
+      },
+      {
+        id: 2,
+        placed: true,
+        day: 'MO',
+        period: 2,
+        parity: 'every',
+        discipline: 'Reserved course',
+        kind: 'seminar',
+        teacher: 'Legacy Teacher',
+        teacher_ids: [12, 13, 14],
+        teacher_names: ['Gamma Teacher', 'Delta Teacher', 'Epsilon Teacher'],
+        teacher_mode: 'reserved_all',
+        audience: ['Group B'],
+      },
+    ],
+    placed: 2,
+    hard_violations: 0,
+    soft_penalty: 0,
+  }
+  function ScheduleView() {
+    return <Timetable schedule={schedule} filters={useScheduleFilters()} />
+  }
+  render(<ScheduleView />)
+
+  expect(screen.getByText(/Alpha Teacher, Beta Teacher/)).toBeVisible()
+  expect(screen.getByText('Совместное ведение')).toBeVisible()
+  expect(screen.getByText(/Gamma Teacher, Delta Teacher \+1/)).toBeVisible()
+  expect(screen.getByText('Зарезервированы все преподаватели')).toBeVisible()
+  fireEvent.click(screen.getByText('Показать состав преподавателей'))
+  expect(screen.getByText('Gamma Teacher, Delta Teacher, Epsilon Teacher')).toBeVisible()
+
+  fireEvent.change(screen.getByLabelText('Тип фильтра'), { target: { value: 'teacher' } })
+  fireEvent.change(screen.getByLabelText('Фильтр расписания'), {
+    target: { value: 'Beta Teacher' },
+  })
+  expect(screen.getByText('Joint course')).toBeVisible()
+  expect(screen.queryByText('Reserved course')).not.toBeInTheDocument()
+})

@@ -45,7 +45,13 @@ export function Timetable({
       ].sort()
     }
     if (kind === 'teacher') {
-      return [...new Set(schedule.lessons.map((lesson) => lesson.teacher))].sort()
+      return [
+        ...new Set(
+          schedule.lessons.flatMap((lesson) =>
+            lesson.teacher_names?.length ? lesson.teacher_names : [lesson.teacher],
+          ),
+        ),
+      ].sort()
     }
     return [
       ...new Set(schedule.lessons.flatMap((lesson) => (lesson.room ? [lesson.room] : []))),
@@ -73,7 +79,12 @@ export function Timetable({
         if (actualWeek && !lesson.weeks?.includes(actualWeek)) continue
       } else if (lesson.parity !== 'every' && lesson.parity !== week) continue
       if (group && !matchesSubgroupMode(lessonAudience(lesson), group, subgroupMode)) continue
-      if (selected && kind === 'teacher' && lesson.teacher !== selected) continue
+      if (
+        selected &&
+        kind === 'teacher' &&
+        !(lesson.teacher_names?.length ? lesson.teacher_names : [lesson.teacher]).includes(selected)
+      )
+        continue
       if (selected && kind === 'room' && lesson.room !== selected) continue
       if (!lesson.period) continue
       for (let period = lesson.period; period < lesson.period + (lesson.duration ?? 1); period++) {

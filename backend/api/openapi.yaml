@@ -1595,11 +1595,14 @@ components:
           type: array
           items:
             type: object
-            required: [discipline, kind, teacher, room_type, semester_hours, audience]
+            required: [discipline, kind, room_type, semester_hours, audience]
+            anyOf: [{ required: [teacher] }, { required: [teacher_ids] }]
             properties:
               discipline: { type: string }
               kind: { type: string, enum: [lecture, seminar, lab] }
               teacher: { type: string }
+              teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: string } }
+              teacher_mode: { type: string, enum: [single, joint, reserved_all] }
               room_type: { type: string }
               semester_hours:
                 type: integer
@@ -1782,6 +1785,9 @@ components:
                   discipline: { type: string }
                   kind: { type: string }
                   teacher: { type: string }
+                  teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: integer } }
+                  teacher_mode: { type: string, enum: [single, joint, reserved_all] }
+                  teacher_names: { type: array, items: { type: string } }
                   audience: { type: array, items: { type: string } }
                   room: { type: string }
             placed: { type: integer }
@@ -1893,6 +1899,9 @@ components:
               discipline: { type: string }
               kind: { type: string }
               teacher: { type: string }
+              teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: integer } }
+              teacher_mode: { type: string, enum: [single, joint, reserved_all] }
+              teacher_names: { type: array, items: { type: string } }
               audience: { type: array, items: { type: string } }
               room: { type: string }
         placed: { type: integer }
@@ -2221,11 +2230,14 @@ components:
     CurriculumItemInput:
       type: object
       additionalProperties: false
-      required: [discipline_id, kind, teacher_id, room_type, audience]
+      required: [discipline_id, kind, room_type, audience]
+      anyOf: [{ required: [teacher_id] }, { required: [teacher_ids] }]
       properties:
         discipline_id: { $ref: "#/components/schemas/ID" }
         kind: { $ref: "#/components/schemas/LessonKind" }
         teacher_id: { $ref: "#/components/schemas/ID" }
+        teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: integer } }
+        teacher_mode: { type: string, enum: [single, joint, reserved_all] }
         room_type: { $ref: "#/components/schemas/Code" }
         weekly_count: { type: integer, minimum: 0, maximum: 20, default: 0 }
         biweekly_count: { type: integer, minimum: 0, maximum: 20, default: 0, description: weekly_count + biweekly_count must be positive. }
@@ -2242,6 +2254,8 @@ components:
         discipline_id: { $ref: "#/components/schemas/ID" }
         kind: { $ref: "#/components/schemas/LessonKind" }
         teacher_id: { $ref: "#/components/schemas/ID" }
+        teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: integer } }
+        teacher_mode: { type: string, enum: [single, joint, reserved_all] }
         room_type: { $ref: "#/components/schemas/Code" }
         weekly_count: { type: integer }
         biweekly_count: { type: integer }

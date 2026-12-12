@@ -41,7 +41,7 @@ type memberKey struct {
 
 type curriculumKey struct {
 	discipline string
-	teacher    string
+	teachers   string
 	kind       string
 	roomType   string
 	audience   string
@@ -105,7 +105,8 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 	}
 	for _, lesson := range batch.Lessons {
 		kind, ok := workloadKind(lesson.LessonType)
-		if !ok || strings.TrimSpace(lesson.Discipline) == "" || len(lesson.Teachers) != 1 {
+		teacherNames := orderedTeachers(lesson.Teachers)
+		if !ok || strings.TrimSpace(lesson.Discipline) == "" || len(teacherNames) == 0 {
 			continue
 		}
 		members := make([]memberKey, 0, len(lesson.Audience))
@@ -177,7 +178,7 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 			buildings[building] = true
 		}
 		key := curriculumKey{
-			discipline: strings.TrimSpace(lesson.Discipline), teacher: strings.TrimSpace(lesson.Teachers[0]),
+			discipline: strings.TrimSpace(lesson.Discipline), teachers: teacherTeamKey(teacherNames),
 			kind: kind, roomType: roomType, audience: audienceString(members),
 		}
 		count := counts[key]
@@ -196,7 +197,9 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 		default:
 			return seed.PortableDataset{}, fmt.Errorf("lesson %d has unsupported parity %q", lesson.ID, lesson.Parity)
 		}
-		teachers[key.teacher] = true
+		for _, teacher := range teacherNames {
+			teachers[teacher] = true
+		}
 		disciplines[key.discipline] = true
 	}
 	if len(counts) == 0 {
@@ -211,7 +214,7 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 			"Нагрузка агрегирована из расписания " + batch.Source.File + " по первым " + strconv.Itoa(len(groupKeys)) + " группам.",
 			"Семестровые академические часы восстановлены по меткам чётности/нечётности исходного расписания при длительности семестра 18 учебных недель; одна пара равна двум академическим часам.",
 			"Размер каждой группы принят равным 25 студентам; вместимость оценена по типу аудитории и увеличена до расчётной посещаемости из расписания.",
-			"В набор включены лекции, практические и лабораторные занятия; зачёты, экзамены и записи без ровно одного преподавателя исключены.",
+			"В набор включены лекции, практические и лабораторные занятия со всеми указанными преподавателями; зачёты и экзамены исключены.",
 		},
 	}
 	for _, period := range batch.Periods {
@@ -354,8 +357,22 @@ func FromBatch(batch *ttx.Batch, groupLimit int) (seed.PortableDataset, error) {
 				Group: member.group, Division: member.division, Part: member.part,
 			})
 		}
+		team := teacherTeamMembers(key.teachers)
+		portableTeacherIDs := make([]string, 0, len(team))
+		for _, teacher := range team {
+			portableTeacherIDs = append(portableTeacherIDs, teacherIDs[teacher])
+		}
+		teacherMode := "single"
+		if len(team) > 1 {
+			if key.kind == "lab" {
+				teacherMode = "reserved_all"
+			} else {
+				teacherMode = "joint"
+			}
+		}
 		d.CurriculumItems = append(d.CurriculumItems, seed.PortableCurriculumItem{
-			Discipline: disciplineIDs[key.discipline], Kind: kindForDB(key.kind), Teacher: teacherIDs[key.teacher],
+			Discipline: disciplineIDs[key.discipline], Kind: kindForDB(key.kind), Teacher: portableTeacherIDs[0],
+			TeacherIDs: portableTeacherIDs, TeacherMode: teacherMode,
 			RoomType: key.roomType, SemesterHours: seed.ProjectedSemesterHours(weekly, biweekly, d.SemesterWeeks), Audience: audience,
 		})
 	}
@@ -466,7 +483,30 @@ func audienceString(members []memberKey) string {
 }
 
 func keyString(key curriculumKey) string {
-	return strings.Join([]string{key.discipline, key.teacher, key.kind, key.roomType, key.audience}, "\x00")
+	return strings.Join([]string{key.discipline, key.teachers, key.kind, key.roomType, key.audience}, "\x00")
+}
+
+func orderedTeachers(names []string) []string {
+	result := make([]string, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if _, exists := seen[name]; exists {
+			continue
+		}
+		seen[name] = struct{}{}
+		result = append(result, name)
+	}
+	return result
+}
+
+func teacherTeamKey(teachers []string) string { return strings.Join(teachers, "\x00") }
+
+func teacherTeamMembers(key string) []string {
+	return strings.Split(key, "\x00")
 }
 
 func sortedMapKeys[V any](values map[string]V) []string {

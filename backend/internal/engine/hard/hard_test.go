@@ -412,3 +412,31 @@ func filter(vs []Violation, r Rule) []Violation {
 	}
 	return out
 }
+
+func TestTeamOverlapAndAvailability(t *testing.T) {
+	p, err := engine.NewProblem(engine.Input{
+		Grid:        domain.Grid{Days: 6, PeriodsPerDay: 7},
+		Teachers:    []engine.TeacherInput{{ID: 1}, {ID: 2}, {ID: 3, Avail: []engine.SlotAvailability{{Slot: slot(domain.Monday, 1), Status: engine.Unavailable}}}},
+		Groups:      []engine.Group{{ID: 1, Size: 10}, {ID: 2, Size: 10}},
+		Disciplines: []engine.Discipline{{ID: 1}},
+		Lessons: []engine.LessonInput{
+			{ID: 1, Item: 1, Discipline: 1, Kind: "lecture", TeacherIDs: []domain.TeacherID{1, 3}, Audience: domain.Audience{domain.WholeGroup(1)}},
+			{ID: 2, Item: 2, Discipline: 1, Kind: "lab", TeacherIDs: []domain.TeacherID{2, 3}, Audience: domain.Audience{domain.WholeGroup(2)}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Lessons[0].TeacherMode != "joint" || p.Lessons[1].TeacherMode != "reserved_all" {
+		t.Fatal("wrong participation mode")
+	}
+	s := engine.NewSchedule(p)
+	for i := range p.Lessons {
+		place(t, s, int32(i), slot(domain.Monday, 1), engine.None)
+	}
+	vs := Check(s, nil)
+	only(t, filter(vs, H1TeacherBusy), H1TeacherBusy, 0, 1)
+	if len(filter(vs, H4Availability)) != 2 {
+		t.Fatal("missing team availability violation")
+	}
+}

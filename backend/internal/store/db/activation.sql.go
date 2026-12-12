@@ -171,7 +171,7 @@ func (q *Queries) LockCurrentSchedules(ctx context.Context) ([]int64, error) {
 }
 
 const lockWorkingProjection = `-- name: LockWorkingProjection :exec
-LOCK TABLE time_grid, periods, buildings, room_types, rooms, groups, subgroups, teachers,
+LOCK TABLE additional_teachers, time_grid, periods, buildings, room_types, rooms, groups, subgroups, teachers,
     disciplines, teacher_availability, room_availability, curriculum_items, curriculum_audience,
     lessons, users IN SHARE ROW EXCLUSIVE MODE
 `
@@ -188,6 +188,7 @@ SELECT jsonb_build_object(
     'subgroups', (SELECT jsonb_agg(s ORDER BY s.id) FROM subgroups s),
     'teachers', (SELECT jsonb_agg(t ORDER BY t.id) FROM teachers t),
     'room_types', (SELECT jsonb_agg(r ORDER BY r.code) FROM room_types r),
+    'additional_teachers', (SELECT jsonb_agg(t ORDER BY t.curriculum_item_id,t.position) FROM additional_teachers t),
     'items', (SELECT jsonb_agg(i ORDER BY i.id) FROM curriculum_items i),
     'audience', (SELECT jsonb_agg(a ORDER BY a.curriculum_item_id,a.group_id,a.division,a.part) FROM curriculum_audience a)
 )::jsonb

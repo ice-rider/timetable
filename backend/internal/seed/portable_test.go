@@ -21,6 +21,115 @@ func TestPortableDatasetRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPortableTeacherTeamsRoundTrip(t *testing.T) {
+	portable := PortableFromDataset(Build(), "synthetic teacher teams")
+	for i := range portable.CurriculumItems {
+		item := &portable.CurriculumItems[i]
+		otherTeacher := "teacher-1"
+		if item.Teacher == otherTeacher {
+			otherTeacher = "teacher-2"
+		}
+		item.TeacherIDs = []string{item.Teacher, otherTeacher}
+		if item.Kind == "lab" {
+			item.TeacherMode = "reserved_all"
+		} else {
+			item.TeacherMode = "joint"
+		}
+	}
+
+	got, err := portable.ToDataset()
+	if err != nil {
+		t.Fatalf("ToDataset() with synthetic teacher teams: %v", err)
+	}
+	for i, item := range got.Items {
+		wantMode := "joint"
+		if item.Kind == "lab" {
+			wantMode = "reserved_all"
+		}
+		if item.TeacherMode != wantMode || len(item.TeacherIDs) != 2 {
+			t.Fatalf("item %d teacher team has unexpected mode or size", i)
+		}
+		if item.Teacher != item.TeacherIDs[0] {
+			t.Errorf("item %d legacy teacher is not the first team member", i)
+		}
+	}
+
+	encoded := PortableFromDataset(got, "synthetic teacher teams round trip")
+	for i, item := range encoded.CurriculumItems {
+		if item.Teacher != item.TeacherIDs[0] || len(item.TeacherIDs) != 2 {
+			t.Errorf("portable item %d did not preserve teacher order and legacy first teacher", i)
+		}
+	}
+}
+
+func TestPortableDatasetReadsLegacySingleTeacherPayload(t *testing.T) {
+	portable := PortableFromDataset(Build(), "synthetic legacy single teacher")
+	for i := range portable.CurriculumItems {
+		portable.CurriculumItems[i].TeacherIDs = nil
+		portable.CurriculumItems[i].TeacherMode = ""
+	}
+
+	got, err := portable.ToDataset()
+	if err != nil {
+		t.Fatalf("ToDataset() with legacy teacher field: %v", err)
+	}
+	for i, item := range got.Items {
+		if len(item.TeacherIDs) != 1 || item.TeacherIDs[0] != item.Teacher || item.TeacherMode != "single" {
+			t.Errorf("legacy item %d did not normalize to its single teacher", i)
+		}
+	}
+}
+
+func TestPortableDatasetRejectsDuplicateTeacherIDs(t *testing.T) {
+	portable := PortableFromDataset(Build(), "synthetic duplicate teachers")
+	item := &portable.CurriculumItems[0]
+	item.TeacherIDs = []string{item.Teacher, item.Teacher}
+	item.TeacherMode = "joint"
+	if _, err := portable.ToDataset(); err == nil {
+		t.Fatal("ToDataset() accepted duplicate teacher IDs")
+	}
+}
+
+func TestPortableDatasetValidatesTeacherCompatibilityAndMode(t *testing.T) {
+	t.Run("legacy teacher must match first ID", func(t *testing.T) {
+		portable := PortableFromDataset(Build(), "synthetic mismatched primary teacher")
+		item := &portable.CurriculumItems[0]
+		otherTeacher := "teacher-1"
+		if item.Teacher == otherTeacher {
+			otherTeacher = "teacher-2"
+		}
+		item.TeacherIDs = []string{item.Teacher, otherTeacher}
+		item.Teacher = "teacher-3"
+		portable.CurriculumItems[0].TeacherMode = "joint"
+		if _, err := portable.ToDataset(); err == nil {
+			t.Fatal("ToDataset() accepted teacher different from first teacher_id")
+		}
+	})
+
+	t.Run("mode must match item kind and team size", func(t *testing.T) {
+		portable := PortableFromDataset(Build(), "synthetic mismatched mode")
+		var item *PortableCurriculumItem
+		for i := range portable.CurriculumItems {
+			if portable.CurriculumItems[i].Kind != "lab" {
+				item = &portable.CurriculumItems[i]
+				break
+			}
+		}
+		if item == nil {
+			t.Fatal("synthetic fixture has no non-lab curriculum item")
+		}
+		otherTeacher := "teacher-1"
+		if item.Teacher == otherTeacher {
+			otherTeacher = "teacher-2"
+		}
+		item.TeacherIDs = []string{item.Teacher, otherTeacher}
+		item.TeacherMode = "reserved_all"
+		if _, err := portable.ToDataset(); err == nil {
+			t.Fatal("ToDataset() accepted reserved_all for a non-lab teacher team")
+		}
+	})
+}
+
 func TestPortableDatasetRejectsUnknownReferences(t *testing.T) {
 	portable := PortableFromDataset(Build(), "demo")
 	portable.CurriculumItems[0].Teacher = "missing-teacher"

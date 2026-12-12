@@ -96,7 +96,7 @@ func (c *checker) semesterRules() {
 		var lessons []int32
 		for l, les := range s.P.Lessons {
 			a := s.Assignment(int32(l))
-			if les.Teacher == int32(t) && a.Placed {
+			if slices.Contains(les.Teachers, int32(t)) && a.Placed {
 				days |= 1 << a.Slot.Day
 				lessons = append(lessons, int32(l))
 			}

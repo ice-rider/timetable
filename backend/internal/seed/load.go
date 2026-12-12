@@ -197,6 +197,20 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 		if err != nil {
 			return fmt.Errorf("curriculum item %s: %w", d.Disciplines[it.Discipline], err)
 		}
+		for pos, idx := range it.TeacherIDs {
+			if pos == 0 {
+				if idx != it.Teacher {
+					return fmt.Errorf("inconsistent first teacher")
+				}
+				continue
+			}
+			if idx < 0 || idx >= len(teachers) {
+				return fmt.Errorf("unknown team member")
+			}
+			if err := q.AddTeacher(ctx, db.AddTeacherParams{CurriculumItemID: row.ID, Position: int32(pos), TeacherID: teachers[idx]}); err != nil {
+				return fmt.Errorf("load team: %w", err)
+			}
+		}
 		if it.SemesterHours > 0 {
 			if err := q.SetCurriculumSemesterHours(ctx, db.SetCurriculumSemesterHoursParams{ID: row.ID, SemesterHours: pgtype.Int4{Int32: int32(it.SemesterHours), Valid: true}}); err != nil {
 				return err

@@ -159,7 +159,10 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 		s.Plans[idx].EventKind = f.Kind
 		s.Plans[idx].Fixed = &Assignment{Placed: true, Pinned: true, Slot: domain.Slot{Day: day, Period: f.Period, Parity: parity}, Room: r, Weeks: weeks}
 	}
-	type labKey struct{ group, division, discipline, teacher int32 }
+	type labKey struct {
+		group, division, discipline int32
+		teachers                    string
+	}
 	type labParts struct{ one, two []int32 }
 	labs := map[labKey]labParts{}
 	var labOrder []labKey
@@ -246,7 +249,7 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 			if u.Division == None || u.Part < 1 || u.Part > 2 {
 				continue
 			}
-			k := labKey{u.Group, u.Division, first.Discipline, first.Teacher}
+			k := labKey{u.Group, u.Division, first.Discipline, fmt.Sprint(first.Teachers)}
 			entry, ok := labs[k]
 			if !ok {
 				labOrder = append(labOrder, k)
@@ -367,7 +370,7 @@ func validateSlotRule(p *Problem, rule SlotRule, calendar uint64, items map[int6
 
 func (r SlotRule) matches(p *Problem, l Lesson) bool {
 	return (r.Item == 0 || r.Item == l.Item) &&
-		(r.Teacher == 0 || r.Teacher == p.Teachers[l.Teacher].ID) &&
+		(r.Teacher == 0 || p.HasTeacher(&l, r.Teacher)) &&
 		(r.Group == 0 || slices.ContainsFunc(l.Units, func(u int32) bool { return p.Groups[p.Units[u].Group].ID == r.Group }))
 }
 

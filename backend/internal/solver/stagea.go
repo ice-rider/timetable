@@ -125,7 +125,7 @@ func forceCost(g *Graph, s *engine.Schedule, l int32, sl domain.Slot) (int, int3
 		}
 	}
 	cells := p.Grid.Cells(sl)
-	if slices.ContainsFunc(cells, func(c int) bool { return p.TeacherAvail(les.Teacher, c) == engine.Unavailable }) {
+	if slices.ContainsFunc(cells, func(c int) bool { return p.TeamUnavailable(les, c) }) {
 		cost += 5 // H4
 	}
 

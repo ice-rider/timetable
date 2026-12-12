@@ -74,6 +74,96 @@ func TestFromBatchConvertsWeeklyRhythmToSemesterHours(t *testing.T) {
 	}
 }
 
+func TestFromBatchPreservesTeacherTeamsWithoutMultiplyingGroupHours(t *testing.T) {
+	batch := &ttx.Batch{
+		Source:  ttx.Source{File: "synthetic-teams.xls"},
+		Periods: []ttx.Period{{N: 1, Start: "08:30", End: "10:00"}},
+		Groups:  []ttx.Group{{Key: "Б26-071-1"}},
+		Lessons: []ttx.Lesson{
+			{
+				ID: 1, Day: "mon", Period: 1, Parity: "every", LessonType: "lecture",
+				Discipline: "Synthetic shared lecture", Teachers: []string{"Synthetic Teacher B", "Synthetic Teacher A"},
+				Audience: []ttx.Member{{Group: "Б26-071-1"}},
+			},
+			{
+				ID: 2, Day: "tue", Period: 1, Parity: "every", LessonType: "lecture",
+				Discipline: "Synthetic shared lecture", Teachers: []string{"Synthetic Teacher B", "Synthetic Teacher A"},
+				Audience: []ttx.Member{{Group: "Б26-071-1"}},
+			},
+			{
+				ID: 3, Day: "wed", Period: 1, Parity: "odd", LessonType: "lab",
+				Discipline: "Synthetic reserved lab", Teachers: []string{"Synthetic Teacher B", "Synthetic Teacher A"},
+				Audience: []ttx.Member{{Group: "Б26-071-1"}},
+			},
+		},
+	}
+
+	got, err := FromBatch(batch, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.CurriculumItems) != 2 {
+		t.Fatalf("curriculum items = %d, want one per team/discipline", len(got.CurriculumItems))
+	}
+	lecture := findLoad(t, got, "Synthetic shared lecture")
+	if lecture.TeacherMode != "joint" || len(lecture.TeacherIDs) != 2 {
+		t.Errorf("joint lecture team was not preserved")
+	}
+	if got.Teachers[teacherIndexForKey(t, got, lecture.TeacherIDs[0])].FullName != "Synthetic Teacher B" ||
+		got.Teachers[teacherIndexForKey(t, got, lecture.TeacherIDs[1])].FullName != "Synthetic Teacher A" {
+		t.Errorf("joint teacher order did not match the source order")
+	}
+	if lecture.Teacher != lecture.TeacherIDs[0] {
+		t.Errorf("legacy teacher field is not the first joint teacher")
+	}
+	if lecture.SemesterHours != 72 {
+		t.Errorf("joint lecture group load = %d semester hours, want 72 counted once per observed lesson", lecture.SemesterHours)
+	}
+	lab := findLoad(t, got, "Synthetic reserved lab")
+	if lab.TeacherMode != "reserved_all" || len(lab.TeacherIDs) != 2 {
+		t.Errorf("laboratory reservation team was not preserved")
+	}
+}
+
+func TestFromBatchSkipsEmptyTeamsAndDeduplicatesTeacherNamesInOrder(t *testing.T) {
+	batch := &ttx.Batch{
+		Source:  ttx.Source{File: "synthetic-team-order.xls"},
+		Periods: []ttx.Period{{N: 1, Start: "08:30", End: "10:00"}},
+		Groups:  []ttx.Group{{Key: "Б26-071-1"}},
+		Lessons: []ttx.Lesson{
+			{ID: 1, Parity: "every", LessonType: "lecture", Discipline: "Synthetic empty team", Audience: []ttx.Member{{Group: "Б26-071-1"}}},
+			{ID: 2, Parity: "every", LessonType: "lecture", Discipline: "Synthetic ordered team", Teachers: []string{"Synthetic Teacher B", "Synthetic Teacher A", "Synthetic Teacher B"}, Audience: []ttx.Member{{Group: "Б26-071-1"}}},
+		},
+	}
+
+	got, err := FromBatch(batch, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.CurriculumItems) != 1 {
+		t.Fatalf("curriculum items = %d, want only the non-empty team", len(got.CurriculumItems))
+	}
+	item := got.CurriculumItems[0]
+	if len(item.TeacherIDs) != 2 || item.TeacherMode != "joint" || item.Teacher != item.TeacherIDs[0] {
+		t.Fatalf("synthetic ordered team was not normalized")
+	}
+	if got.Teachers[teacherIndexForKey(t, got, item.TeacherIDs[0])].FullName != "Synthetic Teacher B" ||
+		got.Teachers[teacherIndexForKey(t, got, item.TeacherIDs[1])].FullName != "Synthetic Teacher A" {
+		t.Errorf("teacher order/deduplication did not preserve first source occurrence")
+	}
+}
+
+func teacherIndexForKey(t *testing.T, dataset seed.PortableDataset, key string) int {
+	t.Helper()
+	for i, teacher := range dataset.Teachers {
+		if teacher.Key == key {
+			return i
+		}
+	}
+	t.Fatalf("synthetic teacher key not found")
+	return -1
+}
+
 func findLoad(t *testing.T, dataset seed.PortableDataset, discipline string) seed.PortableCurriculumItem {
 	t.Helper()
 	for _, item := range dataset.CurriculumItems {

@@ -271,3 +271,25 @@ func TestExactWeekBlockExclusions(t *testing.T) {
 		})
 	}
 }
+
+func TestTeamTeacherExclusion(t *testing.T) {
+	e := newBookingEnv(t)
+	shared := e.teacher()
+	a := e.lesson(e.teacher(), false, whole(e.group("team-a")))
+	b := e.lesson(e.teacher(), false, whole(e.group("team-b")))
+	items, err := e.s.ListCurriculumItems(e.ctx)
+	e.must(err)
+	for _, it := range items {
+		e.must(e.s.AddTeacher(e.ctx, db.AddTeacherParams{CurriculumItemID: it.ID, Position: 1, TeacherID: shared}))
+	}
+	e.must(e.place(a, 0, 1, db.ParityEvery, 0))
+	if err := e.place(b, 0, 1, db.ParityEvery, 0); !errors.Is(err, store.ErrTeacherBusy) {
+		t.Fatalf("secondary member overlap: %v", err)
+	}
+	e.must(e.s.ClearAdditionalTeachers(e.ctx, items[1].ID))
+	e.must(e.place(b, 0, 1, db.ParityEvery, 0))
+	err = e.s.AddTeacher(e.ctx, db.AddTeacherParams{CurriculumItemID: items[1].ID, Position: 1, TeacherID: shared})
+	if !errors.Is(store.MapError(err), store.ErrTeacherBusy) {
+		t.Fatalf("adding a busy member: %v", err)
+	}
+}

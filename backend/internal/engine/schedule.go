@@ -209,7 +209,10 @@ func (s *Schedule) apply(l int32, delta int) {
 	a := s.asg[l]
 	les := &s.P.Lessons[l]
 	for _, c := range a.AvailabilityCells(s.P.Grid) {
-		bump(s.teacherOcc, int(les.Teacher)*s.cells+c, delta)
+		for _, member := range les.Teachers {
+			bump(s.teacherOcc, int(member)*s.cells+c, delta)
+		}
+
 		if a.Room != None {
 			bump(s.roomOcc, int(a.Room)*s.cells+c, delta)
 		}

@@ -123,7 +123,7 @@ func eligibleRooms(s *engine.Schedule, l int32, a engine.Assignment, fixed *int3
 	}
 	cells := a.AvailabilityCells(s.P.Grid)
 	for _, cell := range cells {
-		if s.P.TeacherAvail(s.P.Lessons[l].Teacher, cell) == engine.Unavailable {
+		if s.P.TeamUnavailable(&s.P.Lessons[l], cell) {
 			return nil
 		}
 	}
@@ -226,8 +226,9 @@ func newSemesterAttempt(p *engine.Problem, sem *engine.Semester) *semesterAttemp
 
 func (a *semesterAttempt) place(l int32, v engine.Assignment) {
 	_ = a.s.Set(l, v)
-	t := a.s.P.Lessons[l].Teacher
-	a.teachers[t] = append(a.teachers[t], l)
+	for _, t := range a.s.P.Lessons[l].Teachers {
+		a.teachers[t] = append(a.teachers[t], l)
+	}
 	a.rooms[v.Room] = append(a.rooms[v.Room], l)
 	for _, g := range a.lessonGroups[l] {
 		a.groups[g] = append(a.groups[g], l)
@@ -236,18 +237,19 @@ func (a *semesterAttempt) place(l int32, v engine.Assignment) {
 
 func (a *semesterAttempt) placementIssue(l int32, v engine.Assignment) string {
 	s, p := a.s, a.s.P
-	teacher := p.Lessons[l].Teacher
-	days := uint8(1 << v.Slot.Day)
-	for _, o := range a.teachers[teacher] {
-		b := s.Assignment(o)
-		if b.Overlaps(v) {
-			return "накладка преподавателя"
+	for _, teacher := range p.Lessons[l].Teachers {
+		days := uint8(1 << v.Slot.Day)
+		for _, o := range a.teachers[teacher] {
+			b := s.Assignment(o)
+			if b.Overlaps(v) {
+				return "накладка преподавателя"
+			}
+			days |= 1 << b.Slot.Day
 		}
-		days |= 1 << b.Slot.Day
-	}
-	t := p.Teachers[teacher].ID
-	if bits.OnesCount8(days) > 4 && slices.Contains(s.Semester.Config.PartTime, t) && !s.Semester.MoreDays[t] {
-		return "более четырёх рабочих дней у совместителя"
+		t := p.Teachers[teacher].ID
+		if bits.OnesCount8(days) > 4 && slices.Contains(s.Semester.Config.PartTime, t) && !s.Semester.MoreDays[t] {
+			return "более четырёх рабочих дней у совместителя"
+		}
 	}
 	for _, g := range a.lessonGroups[l] {
 		var sameDay []int32
@@ -544,7 +546,7 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 	for _, id := range cfg.PartTime {
 		var teacherTasks []semesterTask
 		for _, task := range tasks {
-			if p.Teachers[p.Lessons[task.lessons[0]].Teacher].ID == id {
+			if p.HasTeacher(&p.Lessons[task.lessons[0]], id) {
 				teacherTasks = append(teacherTasks, task)
 			}
 		}

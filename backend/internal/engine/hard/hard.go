@@ -189,7 +189,10 @@ func (c *checker) conflicts() {
 			slot := a.Slot
 			slot.Period += uint8(offset)
 			t := c.p.Grid.TimeIndex(slot)
-			push(bucketKey{TeacherResource, les.Teacher, t}, l)
+			for _, member := range les.Teachers {
+				push(bucketKey{TeacherResource, member, t}, l)
+			}
+
 			if a.Room != engine.None {
 				push(bucketKey{RoomResource, a.Room, t}, l)
 			}
@@ -306,13 +309,15 @@ func (c *checker) perLesson() {
 		when := describeSlot(a.Slot)
 		cells := a.AvailabilityCells(c.p.Grid)
 
-		if slices.ContainsFunc(cells, func(cell int) bool { return c.p.TeacherAvail(les.Teacher, cell) == engine.Unavailable }) {
-			c.add(Violation{
-				Rule: H4Availability, Lessons: []int32{l}, Kind: TeacherResource, Resource: les.Teacher, Slot: a.Slot,
-				Message: fmt.Sprintf("Преподаватель %s недоступен: %s (%s)", c.p.Teachers[les.Teacher].Name, when, name),
-			})
-		}
+		for _, member := range les.Teachers {
+			if slices.ContainsFunc(cells, func(cell int) bool { return c.p.TeacherAvail(member, cell) == engine.Unavailable }) {
+				c.add(Violation{
+					Rule: H4Availability, Lessons: []int32{l}, Kind: TeacherResource, Resource: member, Slot: a.Slot,
+					Message: fmt.Sprintf("Преподаватель %s недоступен: %s (%s)", c.p.Teachers[member].Name, when, name),
+				})
+			}
 
+		}
 		if a.Room == engine.None {
 			c.add(Violation{Rule: H7Completeness, Lessons: []int32{l}, Slot: a.Slot, Message: "Не назначена аудитория: " + name})
 			continue
@@ -373,7 +378,10 @@ func (c *checker) sameDay() {
 			if c.p.MaxLessonsPerDay <= 0 {
 				continue
 			}
-			keys := []dayKey{{TeacherResource, les.Teacher, a.Slot.Day, week}}
+			var keys []dayKey
+			for _, t := range les.Teachers {
+				keys = append(keys, dayKey{TeacherResource, t, a.Slot.Day, week})
+			}
 			for _, g := range c.lessonGroups(l) {
 				keys = append(keys, dayKey{GroupResource, g, a.Slot.Day, week})
 			}
@@ -440,7 +448,7 @@ func weeks(p domain.Parity) []int {
 
 func (c *checker) lessonName(l int32) string {
 	les := &c.p.Lessons[l]
-	return fmt.Sprintf("%s (%s, %s)", c.p.Disciplines[les.Discipline].Name, les.Kind, c.p.Teachers[les.Teacher].Name)
+	return fmt.Sprintf("%s (%s, %s)", c.p.Disciplines[les.Discipline].Name, les.Kind, c.p.TeacherNames(les))
 }
 
 var dayNames = [...]string{"понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"}

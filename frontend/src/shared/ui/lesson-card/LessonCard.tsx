@@ -17,6 +17,9 @@ interface Props {
   kind: string
   room?: string
   people?: string
+  peopleDetails?: string[]
+  peopleDetailsLabel?: string
+  peopleCaption?: string
   subgroups?: string[]
   subgroupAccent?: 'first' | 'second' | 'mixed'
   parity?: 'every' | 'odd' | 'even'
@@ -35,6 +38,9 @@ export function LessonCard({
   kind,
   room,
   people,
+  peopleDetails,
+  peopleDetailsLabel,
+  peopleCaption,
   subgroups = [],
   subgroupAccent,
   parity,
@@ -78,7 +84,18 @@ export function LessonCard({
       {violated && <span className="slot-lesson-conflict">Накладка</span>}
     </>
   )
-  const metadata = <div className="slot-lesson-meta">{people && <span>{people}</span>}</div>
+  const metadata = (
+    <div className="slot-lesson-meta">
+      {people && <span>{people}</span>}
+      {peopleDetails && peopleDetailsLabel && (
+        <details>
+          <summary>{peopleDetailsLabel}</summary>
+          <span>{peopleDetails.join(', ')}</span>
+        </details>
+      )}
+      {peopleCaption && <span>{peopleCaption}</span>}
+    </div>
+  )
   const className = [
     'slot-lesson',
     dense && 'slot-lesson-dense',
@@ -88,7 +105,7 @@ export function LessonCard({
     .filter(Boolean)
     .join(' ')
 
-  if (compact && (people || note)) {
+  if (compact && (people || peopleDetails || peopleCaption || note)) {
     return (
       <details className={className} data-kind={kind} data-subgroup={subgroupAccent}>
         <summary>{header}</summary>

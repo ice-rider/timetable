@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
@@ -32,6 +33,8 @@ type curriculumItem struct {
 	ID            int64            `json:"id"`
 	DisciplineID  int64            `json:"discipline_id"`
 	Kind          db.LessonKind    `json:"kind"`
+	TeacherIDs    []int64          `json:"teacher_ids"`
+	TeacherMode   string           `json:"teacher_mode"`
 	TeacherID     int64            `json:"teacher_id"`
 	RoomType      string           `json:"room_type"`
 	WeeklyCount   int16            `json:"weekly_count"`
@@ -43,6 +46,8 @@ type curriculumItem struct {
 type curriculumInput struct {
 	DisciplineID  int64            `json:"discipline_id"`
 	Kind          db.LessonKind    `json:"kind"`
+	TeacherIDs    []int64          `json:"teacher_ids"`
+	TeacherMode   string           `json:"teacher_mode"`
 	TeacherID     int64            `json:"teacher_id"`
 	RoomType      string           `json:"room_type"`
 	WeeklyCount   int16            `json:"weekly_count"`
@@ -55,6 +60,30 @@ func (in *curriculumInput) validate() error {
 	v.positive("discipline_id", in.DisciplineID)
 	if !in.Kind.Valid() {
 		v.addf("kind", "must be one of lecture, seminar, lab")
+	}
+	if in.TeacherIDs == nil {
+		in.TeacherIDs = []int64{in.TeacherID}
+	}
+	if len(in.TeacherIDs) == 0 {
+		v.addf("teacher_ids", "must not be empty")
+	} else {
+		if in.TeacherID == 0 {
+			in.TeacherID = in.TeacherIDs[0]
+		}
+		if in.TeacherID != in.TeacherIDs[0] {
+			v.addf("teacher_id", "must match the first team member")
+		}
+	}
+	seenTeachers := map[int64]bool{}
+	for _, id := range in.TeacherIDs {
+		v.positive("teacher_ids", id)
+		if seenTeachers[id] {
+			v.addf("teacher_ids", "duplicate teacher")
+		}
+		seenTeachers[id] = true
+	}
+	if in.TeacherMode != "" && in.TeacherMode != domain.TeacherMode(string(in.Kind), len(in.TeacherIDs)) {
+		v.addf("teacher_mode", "inconsistent with team or lesson kind")
 	}
 	v.positive("teacher_id", in.TeacherID)
 	v.code("room_type", in.RoomType)
@@ -86,8 +115,9 @@ func (in *curriculumInput) validate() error {
 	return v.err()
 }
 
-func toCurriculumItem(it db.CurriculumItem, aud []db.CurriculumAudience, les []db.Lesson) curriculumItem {
+func toCurriculumItem(it db.CurriculumItem, aud []db.CurriculumAudience, les []db.Lesson, extra []int64) curriculumItem {
 	return curriculumItem{
+		TeacherIDs: append([]int64{it.TeacherID}, extra...), TeacherMode: domain.TeacherMode(string(it.Kind), 1+len(extra)),
 		ID: it.ID, DisciplineID: it.DisciplineID, Kind: it.Kind, TeacherID: it.TeacherID, RoomType: it.RoomType,
 		WeeklyCount: it.WeeklyCount, BiweeklyCount: it.BiweeklyCount,
 		Audience: mapSlice(aud, func(a db.CurriculumAudience) audienceMember {
@@ -110,7 +140,11 @@ func loadCurriculumItem(ctx context.Context, q *db.Queries, id int64) (curriculu
 	if err != nil {
 		return curriculumItem{}, err
 	}
-	return toCurriculumItem(it, aud, les), nil
+	extra, err := q.AdditionalTeachersOf(ctx, id)
+	if err != nil {
+		return curriculumItem{}, err
+	}
+	return toCurriculumItem(it, aud, les, extra), nil
 }
 
 func (s *server) listCurriculumItems(w http.ResponseWriter, r *http.Request) {
@@ -146,9 +180,17 @@ func (s *server) listCurriculumItems(w http.ResponseWriter, r *http.Request) {
 		for _, l := range lessons {
 			lesBy[l.CurriculumItemID] = append(lesBy[l.CurriculumItemID], l)
 		}
+		members, err := q.ListAdditionalTeachers(ctx)
+		if err != nil {
+			return nil, err
+		}
+		extra := map[int64][]int64{}
+		for _, m := range members {
+			extra[m.CurriculumItemID] = append(extra[m.CurriculumItemID], m.TeacherID)
+		}
 		out := make([]curriculumItem, len(items))
 		for i, it := range items {
-			out[i] = toCurriculumItem(it, audBy[it.ID], lesBy[it.ID])
+			out[i] = toCurriculumItem(it, audBy[it.ID], lesBy[it.ID], extra[it.ID])
 		}
 		return out, nil
 	})
@@ -185,6 +227,9 @@ func (s *server) createCurriculumItem(w http.ResponseWriter, r *http.Request) {
 			if err := generateLessons(ctx, q, it); err != nil {
 				return nil, err
 			}
+			if err := saveTeam(ctx, q, it.ID, in.TeacherIDs); err != nil {
+				return nil, err
+			}
 			out, err := loadCurriculumItem(ctx, q, it.ID)
 			c.EntityID, c.After = idString(it.ID), out
 			return out, err
@@ -211,6 +256,9 @@ func (s *server) updateCurriculumItem(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
+			if err := q.ClearAdditionalTeachers(ctx, id); err != nil {
+				return nil, err
+			}
 			it, err := q.UpdateCurriculumItem(ctx, db.UpdateCurriculumItemParams{
 				ID: id, DisciplineID: in.DisciplineID, Kind: in.Kind, TeacherID: in.TeacherID, RoomType: in.RoomType,
 				WeeklyCount: in.WeeklyCount, BiweeklyCount: in.BiweeklyCount,
@@ -233,6 +281,9 @@ func (s *server) updateCurriculumItem(w http.ResponseWriter, r *http.Request) {
 				if err := generateLessons(ctx, q, it); err != nil {
 					return nil, err
 				}
+			}
+			if err := saveTeam(ctx, q, it.ID, in.TeacherIDs); err != nil {
+				return nil, err
 			}
 			out, err := loadCurriculumItem(ctx, q, id)
 			c.Before, c.After = before, out
@@ -289,4 +340,13 @@ func sameAudience(a, b []audienceMember) bool {
 	slices.Sort(ka)
 	slices.Sort(kb)
 	return slices.Equal(ka, kb)
+}
+
+func saveTeam(ctx context.Context, q *db.Queries, id int64, team []int64) error {
+	for i, t := range team[1:] {
+		if err := q.AddTeacher(ctx, db.AddTeacherParams{CurriculumItemID: id, Position: int32(i + 1), TeacherID: t}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

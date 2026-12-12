@@ -319,6 +319,11 @@ func AllUserRoleValues() []UserRole {
 	}
 }
 
+type AcademicPeriod struct {
+	ID    int64
+	Label string
+}
+
 type Assignment struct {
 	ScheduleID      int64
 	LessonID        int64
@@ -380,6 +385,18 @@ type CurriculumItem struct {
 	WeeklyCount   int16
 	BiweeklyCount int16
 	SemesterHours pgtype.Int4
+}
+
+type DatasetDocument struct {
+	DatasetVersionID  int64
+	DocumentVersionID int64
+	Kind              string
+}
+
+type DatasetVersion struct {
+	ID               int64
+	AcademicPeriodID int64
+	CreatedAt        pgtype.Timestamptz
 }
 
 type Discipline struct {
@@ -489,6 +506,13 @@ type Session struct {
 	TokenHash []byte
 	CreatedAt pgtype.Timestamptz
 	ExpiresAt pgtype.Timestamptz
+}
+
+type SourceDocumentVersion struct {
+	ID        int64
+	Kind      string
+	Payload   []byte
+	CreatedAt pgtype.Timestamptz
 }
 
 type Subgroup struct {

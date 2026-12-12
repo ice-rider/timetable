@@ -18,6 +18,7 @@ type Querier interface {
 	CountActiveAdmins(ctx context.Context) (int64, error)
 	CreateBuilding(ctx context.Context, arg CreateBuildingParams) (Building, error)
 	CreateCurriculumItem(ctx context.Context, arg CreateCurriculumItemParams) (CurriculumItem, error)
+	CreateDatasetVersion(ctx context.Context, label string) (int64, error)
 	CreateDiscipline(ctx context.Context, name string) (Discipline, error)
 	CreateGroup(ctx context.Context, arg CreateGroupParams) (Group, error)
 	CreateLesson(ctx context.Context, arg CreateLessonParams) (Lesson, error)
@@ -25,6 +26,7 @@ type Querier interface {
 	CreateRoomType(ctx context.Context, arg CreateRoomTypeParams) (RoomType, error)
 	CreateSchedule(ctx context.Context, name string) (Schedule, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
+	CreateSourceDocumentVersion(ctx context.Context, arg CreateSourceDocumentVersionParams) (int64, error)
 	CreateSubgroup(ctx context.Context, arg CreateSubgroupParams) (Subgroup, error)
 	CreateTeacher(ctx context.Context, arg CreateTeacherParams) (Teacher, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
@@ -48,9 +50,11 @@ type Querier interface {
 	DeleteSubgroupOf(ctx context.Context, arg DeleteSubgroupOfParams) (int64, error)
 	DeleteTeacher(ctx context.Context, id int64) (int64, error)
 	DeleteWeightProfile(ctx context.Context, id int64) (int64, error)
+	EnsureAcademicPeriod(ctx context.Context, label string) error
 	FinishSearch(ctx context.Context, arg FinishSearchParams) (int64, error)
 	GetBuilding(ctx context.Context, id int64) (Building, error)
 	GetCurriculumItem(ctx context.Context, id int64) (CurriculumItem, error)
+	GetDatasetDocument(ctx context.Context, arg GetDatasetDocumentParams) ([]byte, error)
 	GetDiscipline(ctx context.Context, id int64) (Discipline, error)
 	GetGroup(ctx context.Context, id int64) (Group, error)
 	GetPeriod(ctx context.Context, number int16) (Period, error)
@@ -68,6 +72,7 @@ type Querier interface {
 	GetWeightProfile(ctx context.Context, id int64) (WeightProfile, error)
 	InsertAudit(ctx context.Context, arg InsertAuditParams) (AuditLog, error)
 	InsertTeachingAssignment(ctx context.Context, arg InsertTeachingAssignmentParams) error
+	LinkDatasetDocument(ctx context.Context, arg LinkDatasetDocumentParams) error
 	ListAssignments(ctx context.Context, scheduleID int64) ([]Assignment, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	ListBuildings(ctx context.Context) ([]Building, error)

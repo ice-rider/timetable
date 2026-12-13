@@ -75,7 +75,7 @@ func (s *Store) loadRooms(ctx context.Context, in *engine.Input) error {
 	for _, r := range rows {
 		in.Rooms = append(in.Rooms, engine.RoomInput{
 			ID: domain.RoomID(r.ID), Name: r.Name, Building: domain.BuildingID(r.BuildingID),
-			Type: r.RoomType, Capacity: int(r.Capacity), Avail: byRoom[r.ID],
+			Type: r.RoomType, Equipment: r.Equipment, Capacity: int(r.Capacity), Avail: byRoom[r.ID],
 		})
 	}
 	return nil
@@ -177,7 +177,7 @@ func (s *Store) loadLessons(ctx context.Context, in *engine.Input) error {
 		in.Lessons = append(in.Lessons, engine.LessonInput{
 			ID: domain.LessonID(l.ID), Item: it.ID, Discipline: domain.DisciplineID(it.DisciplineID),
 			Kind: string(it.Kind), Teacher: domain.TeacherID(it.TeacherID), TeacherIDs: teams[it.ID], Audience: audience[it.ID],
-			SemesterHours: int(it.SemesterHours.Int32), Sequence: int(l.Seq), Biweekly: l.Biweekly, RoomType: it.RoomType,
+			SemesterHours: int(it.SemesterHours.Int32), Sequence: int(l.Seq), Biweekly: l.Biweekly, RoomType: it.RoomType, RequiredEquipment: it.RequiredEquipment,
 		})
 	}
 	return nil

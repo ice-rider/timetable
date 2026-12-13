@@ -329,7 +329,9 @@ func (c *checker) perLesson() {
 				Message: fmt.Sprintf("Аудитория %s недоступна: %s (%s)", room.Name, when, name),
 			})
 		}
-		if room.Type != les.RoomType {
+		if !room.HasEquipment(les.RequiredEquipment) {
+			c.add(Violation{Rule: H5RoomType, Lessons: []int32{l}, Kind: RoomResource, Resource: a.Room, Slot: a.Slot, Message: fmt.Sprintf("В аудитории %s нет обязательного оборудования для занятия %s", room.Name, name)})
+		} else if room.Type != les.RoomType {
 			c.add(Violation{
 				Rule: H5RoomType, Lessons: []int32{l}, Kind: RoomResource, Resource: a.Room, Slot: a.Slot,
 				Message: fmt.Sprintf("Тип аудитории %s (%s) не подходит, нужен %s: %s", room.Name, room.Type, les.RoomType, name),

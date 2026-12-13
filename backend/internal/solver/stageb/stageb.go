@@ -468,7 +468,7 @@ func (o *Optimizer) pickRoom(l int32, slot domain.Slot, keep int32) (int32, bool
 	}
 	cells := o.p.Grid.Cells(slot)
 	free := func(r int32) bool {
-		if o.p.Rooms[r].Capacity < les.Size {
+		if !o.p.Rooms[r].HasEquipment(les.RequiredEquipment) || o.p.Rooms[r].Capacity < les.Size {
 			return false
 		}
 		cur := o.s.Assignment(l)

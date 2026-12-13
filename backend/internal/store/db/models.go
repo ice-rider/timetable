@@ -400,14 +400,15 @@ type CurriculumAudience struct {
 }
 
 type CurriculumItem struct {
-	ID            int64
-	DisciplineID  int64
-	Kind          LessonKind
-	TeacherID     int64
-	RoomType      string
-	WeeklyCount   int16
-	BiweeklyCount int16
-	SemesterHours pgtype.Int4
+	ID                int64
+	DisciplineID      int64
+	Kind              LessonKind
+	TeacherID         int64
+	RoomType          string
+	WeeklyCount       int16
+	BiweeklyCount     int16
+	SemesterHours     pgtype.Int4
+	RequiredEquipment []string
 }
 
 type DatasetDocument struct {
@@ -509,6 +510,7 @@ type Room struct {
 	Name       string
 	RoomType   string
 	Capacity   int32
+	Equipment  []string
 }
 
 type RoomAvailability struct {

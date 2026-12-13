@@ -67,11 +67,12 @@ type PortableBuilding struct {
 
 // PortableRoom describes a room and references its building and type by key.
 type PortableRoom struct {
-	Key      string `json:"key"`
-	Building string `json:"building"`
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	Capacity int    `json:"capacity"`
+	Key       string   `json:"key"`
+	Building  string   `json:"building"`
+	Name      string   `json:"name"`
+	Type      string   `json:"type"`
+	Capacity  int      `json:"capacity"`
+	Equipment []string `json:"equipment,omitempty"`
 }
 
 // PortableGroup describes a student group.
@@ -129,14 +130,15 @@ type PortableAudience struct {
 
 // PortableCurriculumItem describes a subject's academic-hour load for one semester.
 type PortableCurriculumItem struct {
-	Discipline    string             `json:"discipline"`
-	Kind          db.LessonKind      `json:"kind"`
-	Teacher       string             `json:"teacher"`
-	TeacherIDs    []string           `json:"teacher_ids,omitempty"`
-	TeacherMode   string             `json:"teacher_mode,omitempty"`
-	RoomType      string             `json:"room_type"`
-	SemesterHours int                `json:"semester_hours"`
-	Audience      []PortableAudience `json:"audience"`
+	Discipline        string             `json:"discipline"`
+	Kind              db.LessonKind      `json:"kind"`
+	Teacher           string             `json:"teacher"`
+	TeacherIDs        []string           `json:"teacher_ids,omitempty"`
+	TeacherMode       string             `json:"teacher_mode,omitempty"`
+	RequiredEquipment []string           `json:"required_equipment,omitempty"`
+	RoomType          string             `json:"room_type"`
+	SemesterHours     int                `json:"semester_hours"`
+	Audience          []PortableAudience `json:"audience"`
 }
 
 // ToDataset validates references and converts the portable names/keys into the indexed
@@ -210,7 +212,10 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 		if strings.TrimSpace(v.Name) == "" {
 			return nil, fmt.Errorf("room %q name cannot be empty", v.Key)
 		}
-		d.Rooms = append(d.Rooms, Room{Building: b, Name: v.Name, Type: v.Type, Capacity: v.Capacity})
+		d.Rooms = append(d.Rooms, Room{
+			Building: b, Name: v.Name, Type: v.Type, Capacity: v.Capacity,
+			Equipment: domain.NormalizeEquipment(v.Equipment),
+		})
 	}
 	groupIndex := map[string]int{}
 	for _, v := range p.Groups {
@@ -332,7 +337,8 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 		}
 		it := Item{
 			Discipline: disc, Kind: v.Kind, Teacher: teacher, TeacherIDs: teacherIDs, TeacherMode: teacherMode,
-			RoomType: v.RoomType, SemesterHours: v.SemesterHours, Weekly: weekly, Biweekly: biweekly,
+			RequiredEquipment: domain.NormalizeEquipment(v.RequiredEquipment),
+			RoomType:          v.RoomType, SemesterHours: v.SemesterHours, Weekly: weekly, Biweekly: biweekly,
 		}
 		seenAudience := map[string]bool{}
 		for _, member := range v.Audience {
@@ -386,7 +392,7 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 	for i, v := range d.Rooms {
 		p.Rooms = append(p.Rooms, PortableRoom{
 			Key: fmt.Sprintf("room-%d", i+1), Building: fmt.Sprintf("building-%d", v.Building+1),
-			Name: v.Name, Type: v.Type, Capacity: v.Capacity,
+			Name: v.Name, Type: v.Type, Capacity: v.Capacity, Equipment: domain.NormalizeEquipment(v.Equipment),
 		})
 	}
 	for _, v := range d.Groups {
@@ -439,7 +445,8 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 		p.CurriculumItems = append(p.CurriculumItems, PortableCurriculumItem{
 			Discipline: fmt.Sprintf("discipline-%d", v.Discipline+1), Kind: v.Kind,
 			Teacher: portableTeachers[0], TeacherIDs: portableTeachers, TeacherMode: teacherMode, RoomType: v.RoomType,
-			SemesterHours: exactHours(v, p.SemesterWeeks), Audience: audience,
+			RequiredEquipment: domain.NormalizeEquipment(v.RequiredEquipment),
+			SemesterHours:     exactHours(v, p.SemesterWeeks), Audience: audience,
 		})
 	}
 	return p

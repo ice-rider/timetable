@@ -57,10 +57,11 @@ type Building struct{ Name, Address string }
 
 // Room belongs to Buildings[Building].
 type Room struct {
-	Building int
-	Name     string
-	Type     string
-	Capacity int
+	Building  int
+	Name      string
+	Type      string
+	Capacity  int
+	Equipment []string
 }
 
 // Group is a student group.
@@ -114,16 +115,17 @@ type Member struct {
 
 // Item is a curriculum item: Weekly lessons every week plus Biweekly lessons every other week.
 type Item struct {
-	Discipline    int
-	Kind          db.LessonKind
-	Teacher       int
-	TeacherIDs    []int
-	TeacherMode   string
-	RoomType      string
-	SemesterHours int
-	Weekly        int
-	Biweekly      int
-	Audience      []Member
+	Discipline        int
+	Kind              db.LessonKind
+	Teacher           int
+	TeacherIDs        []int
+	TeacherMode       string
+	RequiredEquipment []string
+	RoomType          string
+	SemesterHours     int
+	Weekly            int
+	Biweekly          int
+	Audience          []Member
 }
 
 // Load is the weekly load of an item in pairs, counting a biweekly lesson as half a pair.

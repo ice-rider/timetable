@@ -394,7 +394,7 @@ func (r *reconciliation) addRoom(ref sourceRef, v map[string]string) {
 		r.dataset.Rooms = nil
 		r.calendar.RoomEquipment = nil
 	}
-	r.dataset.Rooms = append(r.dataset.Rooms, seed.PortableRoom{Key: key, Name: name, Building: building, Type: kind, Capacity: capacity})
+	r.dataset.Rooms = append(r.dataset.Rooms, seed.PortableRoom{Key: key, Name: name, Building: building, Type: kind, Capacity: capacity, Equipment: domain.NormalizeEquipment(split(v["equipment"]))})
 	if equipment := split(v["equipment"]); len(equipment) > 0 {
 		if r.calendar.RoomEquipment == nil {
 			r.calendar.RoomEquipment = map[domain.RoomID][]string{}

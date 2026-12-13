@@ -42,7 +42,7 @@ func (q *Queries) ClearCurriculumAudience(ctx context.Context, curriculumItemID 
 const createCurriculumItem = `-- name: CreateCurriculumItem :one
 INSERT INTO curriculum_items (discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours
+RETURNING id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours, required_equipment
 `
 
 type CreateCurriculumItemParams struct {
@@ -73,6 +73,7 @@ func (q *Queries) CreateCurriculumItem(ctx context.Context, arg CreateCurriculum
 		&i.WeeklyCount,
 		&i.BiweeklyCount,
 		&i.SemesterHours,
+		&i.RequiredEquipment,
 	)
 	return i, err
 }
@@ -121,7 +122,7 @@ func (q *Queries) DeleteLessonsOfItem(ctx context.Context, curriculumItemID int6
 }
 
 const getCurriculumItem = `-- name: GetCurriculumItem :one
-SELECT id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours FROM curriculum_items WHERE id = $1
+SELECT id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours, required_equipment FROM curriculum_items WHERE id = $1
 `
 
 func (q *Queries) GetCurriculumItem(ctx context.Context, id int64) (CurriculumItem, error) {
@@ -136,6 +137,7 @@ func (q *Queries) GetCurriculumItem(ctx context.Context, id int64) (CurriculumIt
 		&i.WeeklyCount,
 		&i.BiweeklyCount,
 		&i.SemesterHours,
+		&i.RequiredEquipment,
 	)
 	return i, err
 }
@@ -170,7 +172,7 @@ func (q *Queries) ListCurriculumAudience(ctx context.Context) ([]CurriculumAudie
 }
 
 const listCurriculumItems = `-- name: ListCurriculumItems :many
-SELECT id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours FROM curriculum_items ORDER BY id
+SELECT id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours, required_equipment FROM curriculum_items ORDER BY id
 `
 
 func (q *Queries) ListCurriculumItems(ctx context.Context) ([]CurriculumItem, error) {
@@ -191,6 +193,7 @@ func (q *Queries) ListCurriculumItems(ctx context.Context) ([]CurriculumItem, er
 			&i.WeeklyCount,
 			&i.BiweeklyCount,
 			&i.SemesterHours,
+			&i.RequiredEquipment,
 		); err != nil {
 			return nil, err
 		}
@@ -235,7 +238,7 @@ const updateCurriculumItem = `-- name: UpdateCurriculumItem :one
 UPDATE curriculum_items
 SET discipline_id = $2, kind = $3, teacher_id = $4, room_type = $5, weekly_count = $6, biweekly_count = $7
 WHERE id = $1
-RETURNING id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours
+RETURNING id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours, required_equipment
 `
 
 type UpdateCurriculumItemParams struct {
@@ -268,6 +271,7 @@ func (q *Queries) UpdateCurriculumItem(ctx context.Context, arg UpdateCurriculum
 		&i.WeeklyCount,
 		&i.BiweeklyCount,
 		&i.SemesterHours,
+		&i.RequiredEquipment,
 	)
 	return i, err
 }

@@ -76,11 +76,12 @@ type Building struct {
 
 // Room is a teaching room.
 type Room struct {
-	ID       domain.RoomID
-	Name     string
-	Building int32
-	Type     string
-	Capacity int
+	ID        domain.RoomID
+	Name      string
+	Building  int32
+	Type      string
+	Capacity  int
+	Equipment []string
 	// Avail has one entry per grid cell.
 	Avail []Availability
 }
@@ -115,18 +116,19 @@ type Discipline struct {
 
 // Lesson is one schedulable occurrence from the curriculum.
 type Lesson struct {
-	ID            domain.LessonID
-	Item          int64 // curriculum item ID; lessons of one item are siblings
-	Discipline    int32
-	Kind          string
-	Teacher       int32 // First member for legacy consumers.
-	Teachers      []int32
-	TeacherMode   string
-	Units         []int32
-	SemesterHours int
-	Sequence      int
-	Biweekly      bool
-	RoomType      string
+	ID                domain.LessonID
+	Item              int64 // curriculum item ID; lessons of one item are siblings
+	Discipline        int32
+	Kind              string
+	Teacher           int32 // First member for legacy consumers.
+	Teachers          []int32
+	TeacherMode       string
+	Units             []int32
+	SemesterHours     int
+	Sequence          int
+	Biweekly          bool
+	RequiredEquipment []string
+	RoomType          string
 	// Size is the number of students attending.
 	Size int
 	// Rooms lists rooms of the required type, regardless of capacity.
@@ -160,12 +162,13 @@ type SlotAvailability struct {
 
 // RoomInput describes a room.
 type RoomInput struct {
-	ID       domain.RoomID
-	Name     string
-	Building domain.BuildingID
-	Type     string
-	Capacity int
-	Avail    []SlotAvailability
+	ID        domain.RoomID
+	Name      string
+	Building  domain.BuildingID
+	Type      string
+	Capacity  int
+	Equipment []string
+	Avail     []SlotAvailability
 }
 
 // TeacherInput describes a teacher.
@@ -185,18 +188,19 @@ type SubgroupInput struct {
 
 // LessonInput describes a lesson.
 type LessonInput struct {
-	ID            domain.LessonID
-	Item          int64
-	Discipline    domain.DisciplineID
-	Kind          string
-	Teacher       domain.TeacherID
-	TeacherIDs    []domain.TeacherID
-	TeacherMode   string
-	Audience      domain.Audience
-	SemesterHours int
-	Sequence      int
-	Biweekly      bool
-	RoomType      string
+	ID                domain.LessonID
+	Item              int64
+	Discipline        domain.DisciplineID
+	Kind              string
+	Teacher           domain.TeacherID
+	TeacherIDs        []domain.TeacherID
+	TeacherMode       string
+	Audience          domain.Audience
+	SemesterHours     int
+	Sequence          int
+	Biweekly          bool
+	RequiredEquipment []string
+	RoomType          string
 }
 
 // ErrInvalidInput wraps every validation error returned by NewProblem.
@@ -280,7 +284,7 @@ func (b *problemBuilder) addRooms(in Input) error {
 		}
 		b.p.roomIndex[x.ID] = int32(len(b.p.Rooms))
 		b.p.Rooms = append(b.p.Rooms, Room{
-			ID: x.ID, Name: x.Name, Building: bi, Type: x.Type, Capacity: x.Capacity, Avail: avail,
+			ID: x.ID, Name: x.Name, Building: bi, Type: x.Type, Capacity: x.Capacity, Equipment: domain.NormalizeEquipment(x.Equipment), Avail: avail,
 		})
 	}
 	return nil
@@ -375,7 +379,16 @@ func (b *problemBuilder) addLessons(in Input) error {
 		}
 		l := Lesson{
 			ID: x.ID, Item: x.Item, Discipline: di, Kind: x.Kind, Teacher: team[0], Teachers: team, TeacherMode: mode,
-			SemesterHours: x.SemesterHours, Sequence: x.Sequence, Biweekly: x.Biweekly, RoomType: x.RoomType, Rooms: roomsByType[x.RoomType],
+			SemesterHours: x.SemesterHours, Sequence: x.Sequence, Biweekly: x.Biweekly, RoomType: x.RoomType, RequiredEquipment: domain.NormalizeEquipment(x.RequiredEquipment),
+		}
+		l.Rooms = roomsByType[x.RoomType]
+		if len(l.RequiredEquipment) > 0 {
+			l.Rooms = nil
+			for _, idx := range roomsByType[x.RoomType] {
+				if b.p.Rooms[idx].HasEquipment(l.RequiredEquipment) {
+					l.Rooms = append(l.Rooms, idx)
+				}
+			}
 		}
 		for _, m := range x.Audience {
 			u, err := b.unit(m)
@@ -490,4 +503,14 @@ func (p *Problem) TeacherNames(l *Lesson) string {
 		names[i] = p.Teachers[t].Name
 	}
 	return strings.Join(names, ", ")
+}
+
+// HasEquipment checks every mandatory item against the room inventory.
+func (r *Room) HasEquipment(required []string) bool {
+	for _, item := range required {
+		if !slices.Contains(r.Equipment, item) {
+			return false
+		}
+	}
+	return true
 }

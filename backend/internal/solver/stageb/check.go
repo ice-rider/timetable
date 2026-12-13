@@ -105,7 +105,7 @@ func (c *checker) local(s *engine.Schedule, l int32) int {
 		}
 	} else {
 		room := &p.Rooms[a.Room]
-		if c.on[hard.H5RoomType] && room.Type != les.RoomType {
+		if c.on[hard.H5RoomType] && (room.Type != les.RoomType || !room.HasEquipment(les.RequiredEquipment)) {
 			n++
 		}
 		if c.on[hard.H6Capacity] && room.Capacity < les.Size {

@@ -14,6 +14,7 @@ export interface PortableDataset {
     name: string
     type: string
     capacity: number
+    equipment?: string[]
   }[]
   groups: { key: string; course: number; size: number }[]
   subgroups: { group: string; division: string; part: number; size: number }[]
@@ -38,6 +39,7 @@ export interface PortableDataset {
     kind: 'lecture' | 'seminar' | 'lab'
     teacher: string
     room_type: string
+    required_equipment?: string[]
     semester_hours: number
     audience: { group: string; division?: string; part?: number }[]
   }[]

@@ -144,7 +144,7 @@ func (q *Queries) ListCurriculumAudienceOf(ctx context.Context, curriculumItemID
 }
 
 const listCurriculumItemsFiltered = `-- name: ListCurriculumItemsFiltered :many
-SELECT id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours FROM curriculum_items ci
+SELECT id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours, required_equipment FROM curriculum_items ci
 WHERE ($1::bigint IS NULL OR ci.teacher_id = $1 OR EXISTS (SELECT 1 FROM additional_teachers atc WHERE atc.curriculum_item_id=ci.id AND atc.teacher_id=$1))
   AND ($2::bigint IS NULL OR ci.discipline_id = $2)
   AND ($3::bigint IS NULL OR EXISTS (
@@ -177,6 +177,7 @@ func (q *Queries) ListCurriculumItemsFiltered(ctx context.Context, arg ListCurri
 			&i.WeeklyCount,
 			&i.BiweeklyCount,
 			&i.SemesterHours,
+			&i.RequiredEquipment,
 		); err != nil {
 			return nil, err
 		}
@@ -248,7 +249,7 @@ func (q *Queries) ListRoomAvailabilityOf(ctx context.Context, roomID int64) ([]R
 }
 
 const listRoomsFiltered = `-- name: ListRoomsFiltered :many
-SELECT id, building_id, name, room_type, capacity FROM rooms
+SELECT id, building_id, name, room_type, capacity, equipment FROM rooms
 WHERE ($1::bigint IS NULL OR building_id = $1)
   AND ($2::text IS NULL OR room_type = $2)
 ORDER BY building_id, name
@@ -274,6 +275,7 @@ func (q *Queries) ListRoomsFiltered(ctx context.Context, arg ListRoomsFilteredPa
 			&i.Name,
 			&i.RoomType,
 			&i.Capacity,
+			&i.Equipment,
 		); err != nil {
 			return nil, err
 		}

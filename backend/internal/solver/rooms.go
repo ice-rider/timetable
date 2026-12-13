@@ -161,7 +161,7 @@ func roomCost(s *engine.Schedule, l, r int32, taken [][2]bool, weeks []int) int6
 	p := s.P
 	les := &p.Lessons[l]
 	room := &p.Rooms[r]
-	if room.Type != les.RoomType || room.Capacity < les.Size {
+	if !room.HasEquipment(les.RequiredEquipment) || room.Type != les.RoomType || room.Capacity < les.Size {
 		return infeasible
 	}
 	a := s.Assignment(l)

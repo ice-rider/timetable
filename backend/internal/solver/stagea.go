@@ -139,7 +139,7 @@ func forceCost(g *Graph, s *engine.Schedule, l int32, sl domain.Slot) (int, int3
 	pick := func(ok func(r int32) bool, candidates []int32) int32 {
 		best := engine.None
 		for _, r := range candidates {
-			if ok(r) && free(r) && (best == engine.None || fit(p, l, r) < fit(p, l, best)) {
+			if ok(r) && p.Rooms[r].HasEquipment(les.RequiredEquipment) && free(r) && (best == engine.None || fit(p, l, r) < fit(p, l, best)) {
 				best = r
 			}
 		}

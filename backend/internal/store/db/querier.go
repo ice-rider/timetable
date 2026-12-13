@@ -144,7 +144,9 @@ type Querier interface {
 	SaveIssue(ctx context.Context, arg SaveIssueParams) error
 	SetActiveDataset(ctx context.Context, datasetVersionID pgtype.Int8) error
 	SetCurriculumSemesterHours(ctx context.Context, arg SetCurriculumSemesterHoursParams) error
+	SetRequiredEquipment(ctx context.Context, arg SetRequiredEquipmentParams) error
 	SetRoomAvailability(ctx context.Context, arg SetRoomAvailabilityParams) error
+	SetRoomEquipment(ctx context.Context, arg SetRoomEquipmentParams) error
 	SetTeacherAvailability(ctx context.Context, arg SetTeacherAvailabilityParams) error
 	SetTeachingCalendar(ctx context.Context, arg SetTeachingCalendarParams) error
 	ShareActiveDataset(ctx context.Context) (pgtype.Int8, error)

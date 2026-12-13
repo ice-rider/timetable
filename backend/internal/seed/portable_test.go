@@ -130,6 +130,33 @@ func TestPortableDatasetValidatesTeacherCompatibilityAndMode(t *testing.T) {
 	})
 }
 
+func TestPortableEquipmentRoundTripNormalizesValues(t *testing.T) {
+	portable := PortableFromDataset(Build(), "synthetic equipment")
+	portable.Rooms[0].Equipment = []string{" Projector ", "whiteboard", "", "PROJECTOR", "  HDMI "}
+	portable.CurriculumItems[0].RequiredEquipment = []string{" Laptop ", "MIC", "laptop", " "}
+
+	decoded, err := portable.ToDataset()
+	if err != nil {
+		t.Fatalf("ToDataset() with synthetic equipment: %v", err)
+	}
+	wantRoomEquipment := []string{"projector", "whiteboard", "hdmi"}
+	wantRequired := []string{"laptop", "mic"}
+	if !reflect.DeepEqual(decoded.Rooms[0].Equipment, wantRoomEquipment) {
+		t.Errorf("room equipment = %v, want normalized unique values", decoded.Rooms[0].Equipment)
+	}
+	if !reflect.DeepEqual(decoded.Items[0].RequiredEquipment, wantRequired) {
+		t.Errorf("required equipment = %v, want normalized unique values", decoded.Items[0].RequiredEquipment)
+	}
+
+	encoded := PortableFromDataset(decoded, "synthetic equipment round trip")
+	if !reflect.DeepEqual(encoded.Rooms[0].Equipment, wantRoomEquipment) {
+		t.Errorf("portable room equipment = %v, want normalized unique values", encoded.Rooms[0].Equipment)
+	}
+	if !reflect.DeepEqual(encoded.CurriculumItems[0].RequiredEquipment, wantRequired) {
+		t.Errorf("portable required equipment = %v, want normalized unique values", encoded.CurriculumItems[0].RequiredEquipment)
+	}
+}
+
 func TestPortableDatasetRejectsUnknownReferences(t *testing.T) {
 	portable := PortableFromDataset(Build(), "demo")
 	portable.CurriculumItems[0].Teacher = "missing-teacher"

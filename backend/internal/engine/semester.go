@@ -236,7 +236,7 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 				}
 			}
 			for _, r := range l.Rooms {
-				if p.Rooms[r].Capacity >= l.Size && equipmentFits(cfg, p.Rooms[r].ID, item) {
+				if p.Rooms[r].Capacity >= l.Size && equipmentFits(cfg, &p.Rooms[r], item) {
 					plan.Rooms = append(plan.Rooms, r)
 				}
 			}
@@ -327,9 +327,16 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 	return s, nil
 }
 
-func equipmentFits(cfg SemesterConfig, room domain.RoomID, item int64) bool {
-	for _, requirement := range cfg.RequiredEquipment[item] {
-		if !slices.Contains(cfg.RoomEquipment[room], requirement) {
+func equipmentFits(cfg SemesterConfig, room *Room, item int64) bool {
+	if len(cfg.RequiredEquipment[item]) == 0 {
+		return true
+	}
+	inventory := room.Equipment
+	if override, ok := cfg.RoomEquipment[room.ID]; ok {
+		inventory = domain.NormalizeEquipment(override)
+	}
+	for _, requirement := range domain.NormalizeEquipment(cfg.RequiredEquipment[item]) {
+		if !slices.Contains(inventory, requirement) {
 			return false
 		}
 	}

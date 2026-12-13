@@ -138,6 +138,11 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 			return fmt.Errorf("room %s: %w", r.Name, err)
 		}
 		rooms[i] = row.ID
+		if len(r.Equipment) > 0 {
+			if err := q.SetRoomEquipment(ctx, db.SetRoomEquipmentParams{ID: row.ID, Equipment: r.Equipment}); err != nil {
+				return fmt.Errorf("room equipment: %w", err)
+			}
+		}
 	}
 	groups := make([]int64, len(d.Groups))
 	for i, g := range d.Groups {
@@ -196,6 +201,11 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 		})
 		if err != nil {
 			return fmt.Errorf("curriculum item %s: %w", d.Disciplines[it.Discipline], err)
+		}
+		if len(it.RequiredEquipment) > 0 {
+			if err := q.SetRequiredEquipment(ctx, db.SetRequiredEquipmentParams{ID: row.ID, RequiredEquipment: it.RequiredEquipment}); err != nil {
+				return fmt.Errorf("required equipment: %w", err)
+			}
 		}
 		for pos, idx := range it.TeacherIDs {
 			if pos == 0 {

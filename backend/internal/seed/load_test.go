@@ -129,3 +129,31 @@ func TestLoadIsIdempotent(t *testing.T) {
 		t.Fatalf("lessons weekly/biweekly = %d/%d, want %d/%d", weekly, biweekly, wantWeekly, wantBiweekly)
 	}
 }
+
+func TestEquipmentSurvivesLoad(t *testing.T) {
+	s := storetest.New(t)
+	d := seed.Build()
+	d.Items[0].RequiredEquipment = []string{"Проектор"}
+	room := -1
+	for i, r := range d.Rooms {
+		if r.Type == d.Items[0].RoomType {
+			room = i
+			d.Rooms[i].Equipment = []string{"проектор"}
+			break
+		}
+	}
+	if room < 0 {
+		t.Fatal("missing demo room")
+	}
+	if _, err := seed.Load(t.Context(), s, d); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.LoadProblem(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := p.Lessons[0]
+	if len(l.RequiredEquipment) != 1 || len(l.Rooms) != 1 || p.Rooms[l.Rooms[0]].Name != d.Rooms[room].Name {
+		t.Fatalf("unexpected equipment after load: %v, rooms %v", l.RequiredEquipment, l.Rooms)
+	}
+}

@@ -112,7 +112,7 @@ func (s *Store) loadGroups(ctx context.Context, in *engine.Input) error {
 		return fmt.Errorf("load groups: %w", err)
 	}
 	for _, g := range rows {
-		in.Groups = append(in.Groups, engine.Group{ID: domain.GroupID(g.ID), Name: g.Name, Size: int(g.Size)})
+		in.Groups = append(in.Groups, engine.Group{Course: int(g.Course), StudyForm: g.StudyForm, EducationLevel: g.EducationLevel, Program: g.Program, Faculty: g.Faculty, DepartmentKey: g.DepartmentKey, CalendarKey: g.CalendarKey, ID: domain.GroupID(g.ID), Name: g.Name, Size: int(g.Size)})
 	}
 	subs, err := s.ListSubgroups(ctx)
 	if err != nil {

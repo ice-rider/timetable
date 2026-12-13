@@ -16,7 +16,17 @@ export interface PortableDataset {
     capacity: number
     equipment?: string[]
   }[]
-  groups: { key: string; course: number; size: number }[]
+  groups: {
+    key: string
+    course: number
+    size: number
+    study_form?: string
+    education_level?: string
+    program?: string
+    faculty?: string
+    department_key?: string
+    calendar_key?: string
+  }[]
   subgroups: { group: string; division: string; part: number; size: number }[]
   teachers: { key: string; full_name: string; short_name?: string }[]
   disciplines: { key: string; name: string }[]
@@ -44,6 +54,32 @@ export interface PortableDataset {
     semester_hours: number
     audience: { group: string; division?: string; part?: number }[]
   }[]
+}
+
+export interface GroupDTO {
+  id: number
+  name: string
+  course: number
+  size: number
+  study_form?: string
+  education_level?: string
+  education_level_hint?: string
+  program?: string
+  faculty?: string
+  department_key?: string
+  calendar_key?: string
+}
+
+export interface GroupInputDTO {
+  name: string
+  course?: number
+  size: number
+  study_form?: string
+  education_level?: string
+  program?: string
+  faculty?: string
+  department_key?: string
+  calendar_key?: string
 }
 
 export interface DatasetImportCounts {

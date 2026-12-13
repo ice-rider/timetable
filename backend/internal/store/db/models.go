@@ -445,10 +445,16 @@ type Discipline struct {
 }
 
 type Group struct {
-	ID     int64
-	Name   string
-	Course int16
-	Size   int32
+	ID             int64
+	Name           string
+	Course         int16
+	Size           int32
+	StudyForm      string
+	EducationLevel string
+	Program        string
+	Faculty        string
+	DepartmentKey  string
+	CalendarKey    string
 }
 
 type GroupDivision struct {

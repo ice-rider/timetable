@@ -2,9 +2,12 @@ package seed_test
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/seed"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
@@ -155,5 +158,55 @@ func TestEquipmentSurvivesLoad(t *testing.T) {
 	l := p.Lessons[0]
 	if len(l.RequiredEquipment) != 1 || len(l.Rooms) != 1 || p.Rooms[l.Rooms[0]].Name != d.Rooms[room].Name {
 		t.Fatalf("unexpected equipment after load: %v, rooms %v", l.RequiredEquipment, l.Rooms)
+	}
+}
+
+func TestGroupEducationLoad(t *testing.T) {
+	s := storetest.New(t)
+	p := seed.PortableFromDataset(seed.Build(), "synthetic")
+	first := &p.Groups[0]
+	first.Course = 0
+	first.StudyForm = "очн-заочн"
+	first.EducationLevel = "специалитет"
+	first.Faculty = "F"
+	first.DepartmentKey = "dept"
+	first.CalendarKey = "term"
+	first.Program = "P"
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded seed.PortableDataset
+	if err = json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	d, err := decoded.ToDataset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = seed.Load(t.Context(), s, d); err != nil {
+		t.Fatal(err)
+	}
+	problem, err := s.LoadProblem(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(problem.Groups, func(g engine.Group) bool { return g.Name == first.Key })
+	if idx < 0 {
+		t.Fatal("missing imported group")
+	}
+	g := problem.Groups[idx]
+	if g.Name != first.Key || g.StudyForm != "part_time" || g.EducationLevel != "specialist" || g.Course != 0 || g.Program != "P" || g.Faculty != "F" || g.CalendarKey != "term" || g.DepartmentKey != "dept" {
+		t.Fatalf("metadata lost: %+v", g)
+	}
+	subs, err := s.ListSubgroups(t.Context())
+	if err != nil || len(subs) != len(p.Subgroups) {
+		t.Fatalf("subgroups: %d, err=%v", len(subs), err)
+	}
+	for i, sub := range subs {
+		want := p.Subgroups[i]
+		if sub.Division != want.Division || int(sub.Part) != int(want.Part) || int(sub.Size) != int(want.Size) {
+			t.Fatalf("subgroup changed at %d", i)
+		}
 	}
 }

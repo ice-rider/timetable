@@ -147,7 +147,7 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 	}
 	groups := make([]int64, len(d.Groups))
 	for i, g := range d.Groups {
-		row, err := q.CreateGroup(ctx, db.CreateGroupParams{Name: g.Name, Course: int16(g.Course), Size: int32(g.Size)})
+		row, err := q.CreateGroup(ctx, db.CreateGroupParams{StudyForm: g.StudyForm, EducationLevel: g.EducationLevel, Program: g.Program, Faculty: g.Faculty, DepartmentKey: g.DepartmentKey, CalendarKey: g.CalendarKey, Name: g.Name, Course: int16(g.Course), Size: int32(g.Size)})
 		if err != nil {
 			return fmt.Errorf("group %s: %w", g.Name, err)
 		}

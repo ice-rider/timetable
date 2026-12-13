@@ -77,9 +77,15 @@ type PortableRoom struct {
 
 // PortableGroup describes a student group.
 type PortableGroup struct {
-	Key    string `json:"key"`
-	Course int    `json:"course"`
-	Size   int    `json:"size"`
+	Key            string `json:"key"`
+	Course         int    `json:"course"`
+	Size           int    `json:"size"`
+	StudyForm      string `json:"study_form,omitempty"`
+	EducationLevel string `json:"education_level,omitempty"`
+	Program        string `json:"program,omitempty"`
+	Faculty        string `json:"faculty,omitempty"`
+	DepartmentKey  string `json:"department_key,omitempty"`
+	CalendarKey    string `json:"calendar_key,omitempty"`
 }
 
 // PortableSubgroup describes a division and part of a group.
@@ -223,10 +229,23 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 		if err := addPortableKey(groupIndex, v.Key, len(d.Groups), "group"); err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(v.Key) == "" || v.Course < 0 || v.Size < 0 {
-			return nil, fmt.Errorf("group %q requires a name and non-negative course and size", v.Key)
+		if strings.TrimSpace(v.Key) == "" || v.Course < 0 || v.Course > 6 || v.Size < 0 {
+			return nil, fmt.Errorf("group %q requires a name, course between 0 and 6, and non-negative size", v.Key)
 		}
-		d.Groups = append(d.Groups, Group{Name: v.Key, Course: v.Course, Size: v.Size})
+		studyForm, err := domain.NormalizeStudyForm(v.StudyForm)
+		if err != nil {
+			return nil, fmt.Errorf("group %q study_form: %w", v.Key, err)
+		}
+		educationLevel, err := domain.NormalizeEducationLevel(v.EducationLevel)
+		if err != nil {
+			return nil, fmt.Errorf("group %q education_level: %w", v.Key, err)
+		}
+		d.Groups = append(d.Groups, Group{
+			Name: strings.TrimSpace(v.Key), Course: v.Course, Size: v.Size,
+			StudyForm: studyForm, EducationLevel: educationLevel,
+			Program: strings.TrimSpace(v.Program), Faculty: strings.TrimSpace(v.Faculty),
+			DepartmentKey: strings.TrimSpace(v.DepartmentKey), CalendarKey: strings.TrimSpace(v.CalendarKey),
+		})
 	}
 	subgroupIndex := map[string]bool{}
 	for _, v := range p.Subgroups {
@@ -416,7 +435,12 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 		})
 	}
 	for _, v := range d.Groups {
-		p.Groups = append(p.Groups, PortableGroup{Key: v.Name, Course: v.Course, Size: v.Size})
+		p.Groups = append(p.Groups, PortableGroup{
+			Key: v.Name, Course: v.Course, Size: v.Size,
+			StudyForm: v.StudyForm, EducationLevel: v.EducationLevel,
+			Program: v.Program, Faculty: v.Faculty,
+			DepartmentKey: v.DepartmentKey, CalendarKey: v.CalendarKey,
+		})
 	}
 	for _, v := range d.Subgroups {
 		p.Subgroups = append(p.Subgroups, PortableSubgroup{

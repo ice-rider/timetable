@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -347,6 +349,14 @@ func (s *server) deleteRoom(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------- groups and subgroups
 
 type group struct {
+	EducationLevelHint string `json:"education_level_hint,omitempty"`
+	StudyForm          string `json:"study_form,omitempty"`
+	EducationLevel     string `json:"education_level,omitempty"`
+	Program            string `json:"program,omitempty"`
+	Faculty            string `json:"faculty,omitempty"`
+	DepartmentKey      string `json:"department_key,omitempty"`
+	CalendarKey        string `json:"calendar_key,omitempty"`
+
 	ID     int64  `json:"id"`
 	Name   string `json:"name"`
 	Course int16  `json:"course"`
@@ -354,6 +364,13 @@ type group struct {
 }
 
 type groupInput struct {
+	StudyForm      *string `json:"study_form,omitempty"`
+	EducationLevel *string `json:"education_level,omitempty"`
+	Program        *string `json:"program,omitempty"`
+	Faculty        *string `json:"faculty,omitempty"`
+	DepartmentKey  *string `json:"department_key,omitempty"`
+	CalendarKey    *string `json:"calendar_key,omitempty"`
+
 	Name   string `json:"name"`
 	Course *int16 `json:"course"`
 	Size   int32  `json:"size"`
@@ -366,12 +383,59 @@ func (in *groupInput) validate() error {
 		one := int16(1)
 		in.Course = &one
 	}
-	v.between("course", int64(*in.Course), 1, 6)
+	v.between("course", int64(*in.Course), 0, 6)
+	if in.StudyForm != nil {
+		form, err := domain.NormalizeStudyForm(*in.StudyForm)
+		if err != nil {
+			v.addf("study_form", "unknown study form")
+		}
+		in.StudyForm = &form
+	}
+	if in.EducationLevel != nil {
+		level, err := domain.NormalizeEducationLevel(*in.EducationLevel)
+		if err != nil {
+			v.addf("education_level", "unknown education level")
+		}
+		in.EducationLevel = &level
+	}
+	for _, value := range []*string{in.Program, in.Faculty, in.DepartmentKey, in.CalendarKey} {
+		if value != nil {
+			*value = strings.TrimSpace(*value)
+		}
+	}
 	v.between("size", int64(in.Size), 0, maxGroupSize)
 	return v.err()
 }
 
-func toGroup(g db.Group) group { return group{ID: g.ID, Name: g.Name, Course: g.Course, Size: g.Size} }
+func (in groupInput) applyEducation(g db.Group) db.Group {
+	if in.StudyForm != nil {
+		g.StudyForm = *in.StudyForm
+	}
+	if in.EducationLevel != nil {
+		g.EducationLevel = *in.EducationLevel
+	}
+	if in.Program != nil {
+		g.Program = *in.Program
+	}
+	if in.Faculty != nil {
+		g.Faculty = *in.Faculty
+	}
+	if in.DepartmentKey != nil {
+		g.DepartmentKey = *in.DepartmentKey
+	}
+	if in.CalendarKey != nil {
+		g.CalendarKey = *in.CalendarKey
+	}
+	return g
+}
+
+func toGroup(g db.Group) group {
+	hint := ""
+	if g.EducationLevel == "" {
+		hint = domain.EducationLevelHint(g.Name)
+	}
+	return group{EducationLevelHint: hint, StudyForm: g.StudyForm, EducationLevel: g.EducationLevel, Program: g.Program, Faculty: g.Faculty, DepartmentKey: g.DepartmentKey, CalendarKey: g.CalendarKey, ID: g.ID, Name: g.Name, Course: g.Course, Size: g.Size}
+}
 
 func (s *server) listGroups(w http.ResponseWriter, r *http.Request) {
 	s.read(w, r, func(ctx context.Context, q *db.Queries) (any, error) {
@@ -399,7 +463,8 @@ func (s *server) createGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mutate(w, r, mutation{entity: "group", op: opWrite, status: http.StatusCreated,
 		run: func(ctx context.Context, q *db.Queries, c *store.Change) (any, error) {
-			g, err := q.CreateGroup(ctx, db.CreateGroupParams{Name: in.Name, Course: *in.Course, Size: in.Size})
+			attrs := in.applyEducation(db.Group{})
+			g, err := q.CreateGroup(ctx, db.CreateGroupParams{StudyForm: attrs.StudyForm, EducationLevel: attrs.EducationLevel, Program: attrs.Program, Faculty: attrs.Faculty, DepartmentKey: attrs.DepartmentKey, CalendarKey: attrs.CalendarKey, Name: in.Name, Course: *in.Course, Size: in.Size})
 			if err != nil {
 				return nil, err
 			}
@@ -425,7 +490,8 @@ func (s *server) updateGroup(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, orNotFound(err, "group")
 			}
-			g, err := q.UpdateGroup(ctx, db.UpdateGroupParams{ID: id, Name: in.Name, Course: *in.Course, Size: in.Size})
+			attrs := in.applyEducation(before)
+			g, err := q.UpdateGroup(ctx, db.UpdateGroupParams{StudyForm: attrs.StudyForm, EducationLevel: attrs.EducationLevel, Program: attrs.Program, Faculty: attrs.Faculty, DepartmentKey: attrs.DepartmentKey, CalendarKey: attrs.CalendarKey, ID: id, Name: in.Name, Course: *in.Course, Size: in.Size})
 			if err != nil {
 				return nil, err
 			}

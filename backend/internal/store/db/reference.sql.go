@@ -57,23 +57,45 @@ func (q *Queries) CreateDiscipline(ctx context.Context, name string) (Discipline
 }
 
 const createGroup = `-- name: CreateGroup :one
-INSERT INTO groups (name, course, size) VALUES ($1, $2, $3) RETURNING id, name, course, size
+INSERT INTO groups (name, course, size, study_form, education_level, program, faculty, department_key, calendar_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key
 `
 
 type CreateGroupParams struct {
-	Name   string
-	Course int16
-	Size   int32
+	Name           string
+	Course         int16
+	Size           int32
+	StudyForm      string
+	EducationLevel string
+	Program        string
+	Faculty        string
+	DepartmentKey  string
+	CalendarKey    string
 }
 
 func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) (Group, error) {
-	row := q.db.QueryRow(ctx, createGroup, arg.Name, arg.Course, arg.Size)
+	row := q.db.QueryRow(ctx, createGroup,
+		arg.Name,
+		arg.Course,
+		arg.Size,
+		arg.StudyForm,
+		arg.EducationLevel,
+		arg.Program,
+		arg.Faculty,
+		arg.DepartmentKey,
+		arg.CalendarKey,
+	)
 	var i Group
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.Course,
 		&i.Size,
+		&i.StudyForm,
+		&i.EducationLevel,
+		&i.Program,
+		&i.Faculty,
+		&i.DepartmentKey,
+		&i.CalendarKey,
 	)
 	return i, err
 }
@@ -248,7 +270,7 @@ func (q *Queries) GetDiscipline(ctx context.Context, id int64) (Discipline, erro
 }
 
 const getGroup = `-- name: GetGroup :one
-SELECT id, name, course, size FROM groups WHERE id = $1
+SELECT id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key FROM groups WHERE id = $1
 `
 
 func (q *Queries) GetGroup(ctx context.Context, id int64) (Group, error) {
@@ -259,6 +281,12 @@ func (q *Queries) GetGroup(ctx context.Context, id int64) (Group, error) {
 		&i.Name,
 		&i.Course,
 		&i.Size,
+		&i.StudyForm,
+		&i.EducationLevel,
+		&i.Program,
+		&i.Faculty,
+		&i.DepartmentKey,
+		&i.CalendarKey,
 	)
 	return i, err
 }
@@ -352,7 +380,7 @@ func (q *Queries) ListDisciplines(ctx context.Context) ([]Discipline, error) {
 }
 
 const listGroups = `-- name: ListGroups :many
-SELECT id, name, course, size FROM groups ORDER BY name
+SELECT id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key FROM groups ORDER BY name
 `
 
 func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
@@ -369,6 +397,12 @@ func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
 			&i.Name,
 			&i.Course,
 			&i.Size,
+			&i.StudyForm,
+			&i.EducationLevel,
+			&i.Program,
+			&i.Faculty,
+			&i.DepartmentKey,
+			&i.CalendarKey,
 		); err != nil {
 			return nil, err
 		}
@@ -655,14 +689,20 @@ func (q *Queries) UpdateDiscipline(ctx context.Context, arg UpdateDisciplinePara
 }
 
 const updateGroup = `-- name: UpdateGroup :one
-UPDATE groups SET name = $2, course = $3, size = $4 WHERE id = $1 RETURNING id, name, course, size
+UPDATE groups SET name = $2, course = $3, size = $4, study_form = $5, education_level = $6, program = $7, faculty = $8, department_key = $9, calendar_key = $10 WHERE id = $1 RETURNING id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key
 `
 
 type UpdateGroupParams struct {
-	ID     int64
-	Name   string
-	Course int16
-	Size   int32
+	ID             int64
+	Name           string
+	Course         int16
+	Size           int32
+	StudyForm      string
+	EducationLevel string
+	Program        string
+	Faculty        string
+	DepartmentKey  string
+	CalendarKey    string
 }
 
 func (q *Queries) UpdateGroup(ctx context.Context, arg UpdateGroupParams) (Group, error) {
@@ -671,6 +711,12 @@ func (q *Queries) UpdateGroup(ctx context.Context, arg UpdateGroupParams) (Group
 		arg.Name,
 		arg.Course,
 		arg.Size,
+		arg.StudyForm,
+		arg.EducationLevel,
+		arg.Program,
+		arg.Faculty,
+		arg.DepartmentKey,
+		arg.CalendarKey,
 	)
 	var i Group
 	err := row.Scan(
@@ -678,6 +724,12 @@ func (q *Queries) UpdateGroup(ctx context.Context, arg UpdateGroupParams) (Group
 		&i.Name,
 		&i.Course,
 		&i.Size,
+		&i.StudyForm,
+		&i.EducationLevel,
+		&i.Program,
+		&i.Faculty,
+		&i.DepartmentKey,
+		&i.CalendarKey,
 	)
 	return i, err
 }

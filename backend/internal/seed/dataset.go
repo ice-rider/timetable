@@ -67,9 +67,15 @@ type Room struct {
 
 // Group is a student group.
 type Group struct {
-	Name   string
-	Course int
-	Size   int
+	Name           string
+	Course         int
+	Size           int
+	StudyForm      string
+	EducationLevel string
+	Program        string
+	Faculty        string
+	DepartmentKey  string
+	CalendarKey    string
 }
 
 // Subgroup is part Part of division Division of Groups[Group].

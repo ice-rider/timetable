@@ -59,10 +59,10 @@ SELECT * FROM groups ORDER BY name;
 SELECT * FROM groups WHERE id = $1;
 
 -- name: CreateGroup :one
-INSERT INTO groups (name, course, size) VALUES ($1, $2, $3) RETURNING *;
+INSERT INTO groups (name, course, size, study_form, education_level, program, faculty, department_key, calendar_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *;
 
 -- name: UpdateGroup :one
-UPDATE groups SET name = $2, course = $3, size = $4 WHERE id = $1 RETURNING *;
+UPDATE groups SET name = $2, course = $3, size = $4, study_form = $5, education_level = $6, program = $7, faculty = $8, department_key = $9, calendar_key = $10 WHERE id = $1 RETURNING *;
 
 -- name: DeleteGroup :execrows
 DELETE FROM groups WHERE id = $1;

@@ -95,6 +95,14 @@ type Teacher struct {
 
 // Group is a student group.
 type Group struct {
+	Course         int
+	StudyForm      string
+	EducationLevel string
+	Program        string
+	Faculty        string
+	DepartmentKey  string
+	CalendarKey    string
+
 	ID   domain.GroupID
 	Name string
 	Size int

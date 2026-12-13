@@ -1541,8 +1541,18 @@ components:
             required: [key, course, size]
             properties:
               key: { type: string, minLength: 1 }
-              course: { type: integer, minimum: 0 }
+              course: { type: integer, minimum: 0, maximum: 6, description: "0 means unknown; 1–6 are course numbers." }
               size: { type: integer, minimum: 0 }
+              study_form:
+                type: string
+                description: "Canonical values: full_time, part_time, correspondence. Russian aliases are accepted."
+              education_level:
+                type: string
+                description: "Canonical values: bachelor, specialist, master. Russian aliases are accepted."
+              program: { type: string }
+              faculty: { type: string }
+              department_key: { type: string }
+              calendar_key: { type: string }
         subgroups:
           type: array
           items:
@@ -2128,16 +2138,39 @@ components:
       properties:
         id: { $ref: "#/components/schemas/ID" }
         name: { $ref: "#/components/schemas/Name" }
-        course: { type: integer, minimum: 1, maximum: 6 }
+        course: { type: integer, minimum: 0, maximum: 6, description: "0 means unknown; 1–6 are course numbers." }
         size: { type: integer, minimum: 0, maximum: 10000 }
+        study_form:
+          type: string
+          description: "Canonical values: full_time, part_time, correspondence. Russian aliases are accepted."
+        education_level:
+          type: string
+          description: "Canonical values: bachelor, specialist, master. Russian aliases are accepted."
+        education_level_hint:
+          type: string
+          description: "Inferred education level from the group code when education_level is empty."
+        program: { type: string }
+        faculty: { type: string }
+        department_key: { type: string }
+        calendar_key: { type: string }
     GroupInput:
       type: object
       additionalProperties: false
       required: [name, size]
       properties:
         name: { $ref: "#/components/schemas/Name" }
-        course: { type: integer, minimum: 1, maximum: 6, default: 1 }
+        course: { type: integer, minimum: 0, maximum: 6, default: 1, description: "0 means unknown; omitted values default to 1." }
         size: { type: integer, minimum: 0, maximum: 10000 }
+        study_form:
+          type: string
+          description: "Canonical values: full_time, part_time, correspondence. Russian aliases are accepted."
+        education_level:
+          type: string
+          description: "Canonical values: bachelor, specialist, master. Russian aliases are accepted."
+        program: { type: string }
+        faculty: { type: string }
+        department_key: { type: string }
+        calendar_key: { type: string }
 
     Subgroup:
       type: object

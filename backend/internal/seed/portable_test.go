@@ -21,6 +21,46 @@ func TestPortableDatasetRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPortableGroupMetadataRoundTripAndNormalization(t *testing.T) {
+	portable := PortableFromDataset(Build(), "synthetic group metadata")
+	portable.Groups[0].StudyForm = " full_time "
+	portable.Groups[0].EducationLevel = " bachelor "
+	portable.Groups[0].Program = "  Программная инженерия  "
+	portable.Groups[0].Faculty = "  Факультет ИТ  "
+	portable.Groups[0].DepartmentKey = "  dept-7  "
+	portable.Groups[0].CalendarKey = "  spring-2027  "
+
+	got, err := portable.ToDataset()
+	if err != nil {
+		t.Fatalf("ToDataset() with synthetic group metadata: %v", err)
+	}
+	group := got.Groups[0]
+	if group.StudyForm != "full_time" || group.EducationLevel != "bachelor" {
+		t.Errorf("normalized study metadata = (%q, %q)", group.StudyForm, group.EducationLevel)
+	}
+	if group.Program != "Программная инженерия" || group.Faculty != "Факультет ИТ" ||
+		group.DepartmentKey != "dept-7" || group.CalendarKey != "spring-2027" {
+		t.Errorf("group metadata was not trimmed: %+v", group)
+	}
+
+	encoded := PortableFromDataset(got, "synthetic group metadata round trip")
+	if encoded.Groups[0].StudyForm != group.StudyForm || encoded.Groups[0].EducationLevel != group.EducationLevel ||
+		encoded.Groups[0].Program != group.Program || encoded.Groups[0].Faculty != group.Faculty ||
+		encoded.Groups[0].DepartmentKey != group.DepartmentKey || encoded.Groups[0].CalendarKey != group.CalendarKey {
+		t.Errorf("portable group metadata did not round-trip: %+v", encoded.Groups[0])
+	}
+}
+
+func TestPortableGroupCourseRange(t *testing.T) {
+	for _, course := range []int{-1, 7} {
+		portable := PortableFromDataset(Build(), "synthetic invalid course")
+		portable.Groups[0].Course = course
+		if _, err := portable.ToDataset(); err == nil {
+			t.Errorf("ToDataset() accepted course %d", course)
+		}
+	}
+}
+
 func TestPortableTeacherTeamsRoundTrip(t *testing.T) {
 	portable := PortableFromDataset(Build(), "synthetic teacher teams")
 	for i := range portable.CurriculumItems {

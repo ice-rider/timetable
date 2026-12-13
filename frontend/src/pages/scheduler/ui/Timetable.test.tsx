@@ -118,3 +118,63 @@ it('shows all assigned teachers and filters lessons by each teacher', () => {
   expect(screen.getByText('Joint course')).toBeVisible()
   expect(screen.queryByText('Reserved course')).not.toBeInTheDocument()
 })
+
+it('labels shared, online, and external lesson locations without room names', () => {
+  const schedule: Schedule = {
+    id: 10,
+    name: 'Synthetic locations',
+    created_at: '2026-01-01T00:00:00Z',
+    days: 1,
+    periods_per_day: 3,
+    periods: [],
+    lessons: [
+      {
+        id: 1,
+        placed: true,
+        day: 'MO',
+        period: 1,
+        parity: 'every',
+        discipline: 'Outdoor lesson',
+        kind: 'practice',
+        teacher: 'Synthetic Teacher',
+        audience: ['Group A'],
+        location_kind: 'shared_facility',
+      },
+      {
+        id: 2,
+        placed: true,
+        day: 'MO',
+        period: 2,
+        parity: 'every',
+        discipline: 'Remote lesson',
+        kind: 'lecture',
+        teacher: 'Synthetic Teacher',
+        audience: ['Group A'],
+        location_kind: 'online',
+      },
+      {
+        id: 3,
+        placed: true,
+        day: 'MO',
+        period: 3,
+        parity: 'every',
+        discipline: 'Off-campus lesson',
+        kind: 'seminar',
+        teacher: 'Synthetic Teacher',
+        audience: ['Group A'],
+        location_kind: 'external',
+      },
+    ],
+    placed: 3,
+    hard_violations: 0,
+    soft_penalty: 0,
+  }
+  function ScheduleView() {
+    return <Timetable schedule={schedule} filters={useScheduleFilters()} />
+  }
+  render(<ScheduleView />)
+
+  expect(screen.getByText('Общая площадка')).toBeVisible()
+  expect(screen.getByText('Онлайн')).toBeVisible()
+  expect(screen.getByText('Внешнее место')).toBeVisible()
+})

@@ -128,6 +128,7 @@ type Lesson struct {
 	Sequence          int
 	Biweekly          bool
 	RequiredEquipment []string
+	LocationKind      domain.LocationKind
 	RoomType          string
 	// Size is the number of students attending.
 	Size int
@@ -200,6 +201,7 @@ type LessonInput struct {
 	Sequence          int
 	Biweekly          bool
 	RequiredEquipment []string
+	LocationKind      domain.LocationKind
 	RoomType          string
 }
 
@@ -377,7 +379,10 @@ func (b *problemBuilder) addLessons(in Input) error {
 		if len(x.Audience) == 0 {
 			return invalid("lesson %d: empty audience", x.ID)
 		}
-		l := Lesson{
+		if !x.LocationKind.Valid() {
+			return invalid("lesson %d: invalid location kind", x.ID)
+		}
+		l := Lesson{LocationKind: x.LocationKind.Effective(),
 			ID: x.ID, Item: x.Item, Discipline: di, Kind: x.Kind, Teacher: team[0], Teachers: team, TeacherMode: mode,
 			SemesterHours: x.SemesterHours, Sequence: x.Sequence, Biweekly: x.Biweekly, RoomType: x.RoomType, RequiredEquipment: domain.NormalizeEquipment(x.RequiredEquipment),
 		}
@@ -389,6 +394,9 @@ func (b *problemBuilder) addLessons(in Input) error {
 					l.Rooms = append(l.Rooms, idx)
 				}
 			}
+		}
+		if !l.RequiresRoom() {
+			l.Rooms = nil
 		}
 		for _, m := range x.Audience {
 			u, err := b.unit(m)
@@ -514,3 +522,6 @@ func (r *Room) HasEquipment(required []string) bool {
 	}
 	return true
 }
+
+// RequiresRoom is true for exclusive physical classrooms, including legacy lessons.
+func (l Lesson) RequiresRoom() bool { return l.LocationKind.Effective() == domain.PhysicalRoom }

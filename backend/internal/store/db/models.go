@@ -409,6 +409,7 @@ type CurriculumItem struct {
 	BiweeklyCount     int16
 	SemesterHours     pgtype.Int4
 	RequiredEquipment []string
+	LocationKind      string
 }
 
 type DatasetDocument struct {

@@ -59,6 +59,15 @@ function isPortableDataset(value: unknown): value is PortableDataset {
     isRecord(entry) && typeof entry[key] === 'string'
   const hasNumber = (entry: unknown, key: string) =>
     isRecord(entry) && typeof entry[key] === 'number'
+  const hasValidLocation = (entry: unknown) => {
+    if (!isRecord(entry)) return false
+    const kind = entry.location_kind
+    if (kind === undefined) return typeof entry.room_type === 'string'
+    if (!['physical_room', 'shared_facility', 'online', 'external'].includes(String(kind))) {
+      return false
+    }
+    return kind !== 'physical_room' || typeof entry.room_type === 'string'
+  }
   return (
     all(
       'periods',
@@ -95,7 +104,7 @@ function isPortableDataset(value: unknown): value is PortableDataset {
         hasString(entry, 'discipline') &&
         hasString(entry, 'kind') &&
         hasString(entry, 'teacher') &&
-        hasString(entry, 'room_type') &&
+        hasValidLocation(entry) &&
         hasNumber(entry, 'semester_hours') &&
         isRecord(entry) &&
         Array.isArray(entry.audience) &&

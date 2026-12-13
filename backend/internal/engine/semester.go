@@ -140,6 +140,9 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 	for i, f := range cfg.Fixed {
 		idx, ok := p.LessonIndex(f.Lesson)
 		r, hasRoom := p.RoomIndex(f.Room)
+		if ok && !p.Lessons[idx].RequiresRoom() {
+			r, hasRoom = None, f.Room == 0
+		}
 		day, dayErr := domain.ParseDay(f.Day)
 		weeks, weekErr := weekMask(f.Weeks)
 		if !ok || !hasRoom || dayErr != nil || weekErr != nil || weeks == 0 || weeks&^mask != 0 || s.Plans[idx].Fixed != nil {

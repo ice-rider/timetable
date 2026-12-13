@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
@@ -121,6 +122,7 @@ type Item struct {
 	TeacherIDs        []int
 	TeacherMode       string
 	RequiredEquipment []string
+	LocationKind      string
 	RoomType          string
 	SemesterHours     int
 	Weekly            int
@@ -498,14 +500,15 @@ func (b *builder) discipline(name string) int {
 
 func (b *builder) addItem(disc int, kind db.LessonKind, teacher int, roomType string, n count, aud []Member) {
 	b.d.Items = append(b.d.Items, Item{
-		Discipline:  disc,
-		Kind:        kind,
-		Teacher:     teacher,
-		TeacherIDs:  []int{teacher},
-		TeacherMode: "single",
-		RoomType:    roomType,
-		Weekly:      n.w,
-		Biweekly:    n.bw,
-		Audience:    aud,
+		Discipline:   disc,
+		Kind:         kind,
+		Teacher:      teacher,
+		TeacherIDs:   []int{teacher},
+		TeacherMode:  "single",
+		LocationKind: string(domain.LocationKind("").Effective()),
+		RoomType:     roomType,
+		Weekly:       n.w,
+		Biweekly:     n.bw,
+		Audience:     aud,
 	})
 }

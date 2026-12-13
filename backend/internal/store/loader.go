@@ -177,7 +177,7 @@ func (s *Store) loadLessons(ctx context.Context, in *engine.Input) error {
 		in.Lessons = append(in.Lessons, engine.LessonInput{
 			ID: domain.LessonID(l.ID), Item: it.ID, Discipline: domain.DisciplineID(it.DisciplineID),
 			Kind: string(it.Kind), Teacher: domain.TeacherID(it.TeacherID), TeacherIDs: teams[it.ID], Audience: audience[it.ID],
-			SemesterHours: int(it.SemesterHours.Int32), Sequence: int(l.Seq), Biweekly: l.Biweekly, RoomType: it.RoomType, RequiredEquipment: it.RequiredEquipment,
+			SemesterHours: int(it.SemesterHours.Int32), Sequence: int(l.Seq), Biweekly: l.Biweekly, RoomType: it.RoomType, LocationKind: domain.LocationKind(it.LocationKind), RequiredEquipment: it.RequiredEquipment,
 		})
 	}
 	return nil

@@ -148,6 +148,9 @@ func (c *colouring) free(v int32, i int) bool { return c.blocked[v][i] == 0 }
 func (c *colouring) room(l int32, s domain.Slot) int32 {
 	p := c.g.P
 	les := &p.Lessons[l]
+	if !les.RequiresRoom() {
+		return engine.None
+	}
 	cells := p.Grid.Cells(s)
 	best := engine.None
 	for _, r := range les.Rooms {
@@ -175,7 +178,10 @@ func (c *colouring) candidates(l int32) (slots []domain.Slot, rooms []int32) {
 		if !c.free(l, i) {
 			continue
 		}
-		if r := c.room(l, s); r != engine.None {
+		if !c.g.P.Lessons[l].RequiresRoom() {
+			slots = append(slots, s)
+			rooms = append(rooms, engine.None)
+		} else if r := c.room(l, s); r != engine.None {
 			slots = append(slots, s)
 			rooms = append(rooms, r)
 		}

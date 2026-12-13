@@ -136,7 +136,8 @@ type PortableCurriculumItem struct {
 	TeacherIDs        []string           `json:"teacher_ids,omitempty"`
 	TeacherMode       string             `json:"teacher_mode,omitempty"`
 	RequiredEquipment []string           `json:"required_equipment,omitempty"`
-	RoomType          string             `json:"room_type"`
+	LocationKind      string             `json:"location_kind,omitempty"`
+	RoomType          string             `json:"room_type,omitempty"`
 	SemesterHours     int                `json:"semester_hours"`
 	Audience          []PortableAudience `json:"audience"`
 }
@@ -288,6 +289,10 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 		if !v.Kind.Valid() {
 			return nil, fmt.Errorf("curriculum_items[%d] kind must be lecture, seminar, or lab", i)
 		}
+		locationKind := domain.LocationKind(v.LocationKind).Effective()
+		if !locationKind.Valid() {
+			return nil, fmt.Errorf("curriculum_items[%d] has invalid location_kind %q", i, v.LocationKind)
+		}
 		teacherKeys := append([]string(nil), v.TeacherIDs...)
 		if len(teacherKeys) == 0 {
 			if strings.TrimSpace(v.Teacher) == "" {
@@ -315,8 +320,13 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 			return nil, fmt.Errorf("curriculum_items[%d] teacher_mode %q does not match %q", i, v.TeacherMode, teacherMode)
 		}
 		teacher := teacherIDs[0]
-		if _, ok := roomTypeIndex[v.RoomType]; !ok {
-			return nil, fmt.Errorf("curriculum_items[%d] references unknown room_type %q", i, v.RoomType)
+		if v.RoomType == "" && locationKind == domain.PhysicalRoom {
+			return nil, fmt.Errorf("curriculum_items[%d] requires room_type for physical_room location", i)
+		}
+		if v.RoomType != "" {
+			if _, ok := roomTypeIndex[v.RoomType]; !ok {
+				return nil, fmt.Errorf("curriculum_items[%d] references unknown room_type %q", i, v.RoomType)
+			}
 		}
 		weekly, biweekly, err := ProjectSemesterHours(v.SemesterHours, p.SemesterWeeks)
 		if err != nil {
@@ -338,6 +348,7 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 		it := Item{
 			Discipline: disc, Kind: v.Kind, Teacher: teacher, TeacherIDs: teacherIDs, TeacherMode: teacherMode,
 			RequiredEquipment: domain.NormalizeEquipment(v.RequiredEquipment),
+			LocationKind:      string(locationKind),
 			RoomType:          v.RoomType, SemesterHours: v.SemesterHours, Weekly: weekly, Biweekly: biweekly,
 		}
 		seenAudience := map[string]bool{}
@@ -366,9 +377,18 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 		}
 		d.Items = append(d.Items, it)
 	}
-	if len(d.Buildings) == 0 || len(d.RoomTypes) == 0 || len(d.Rooms) == 0 ||
-		len(d.Groups) == 0 || len(d.Teachers) == 0 || len(d.Disciplines) == 0 || len(d.Items) == 0 {
-		return nil, fmt.Errorf("dataset must include room types, buildings, rooms, groups, teachers, disciplines, and curriculum_items")
+	hasPhysicalRoomItem := false
+	for _, item := range d.Items {
+		if item.LocationKind == string(domain.PhysicalRoom) {
+			hasPhysicalRoomItem = true
+			break
+		}
+	}
+	if len(d.Groups) == 0 || len(d.Teachers) == 0 || len(d.Disciplines) == 0 || len(d.Items) == 0 {
+		return nil, fmt.Errorf("dataset must include groups, teachers, disciplines, and curriculum_items")
+	}
+	if hasPhysicalRoomItem && (len(d.RoomTypes) == 0 || len(d.Buildings) == 0 || len(d.Rooms) == 0) {
+		return nil, fmt.Errorf("dataset with physical_room lessons must include room types, buildings, and rooms")
 	}
 	return d, nil
 }
@@ -442,10 +462,12 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 		if teacherMode == "" {
 			teacherMode = teacherModeFor(v.Kind, len(teacherIDs))
 		}
+		locationKind := domain.LocationKind(v.LocationKind).Effective()
 		p.CurriculumItems = append(p.CurriculumItems, PortableCurriculumItem{
 			Discipline: fmt.Sprintf("discipline-%d", v.Discipline+1), Kind: v.Kind,
 			Teacher: portableTeachers[0], TeacherIDs: portableTeachers, TeacherMode: teacherMode, RoomType: v.RoomType,
 			RequiredEquipment: domain.NormalizeEquipment(v.RequiredEquipment),
+			LocationKind:      string(locationKind),
 			SemesterHours:     exactHours(v, p.SemesterWeeks), Audience: audience,
 		})
 	}

@@ -1596,11 +1596,18 @@ components:
           type: array
           items:
             type: object
-            required: [discipline, kind, room_type, semester_hours, audience]
+            required: [discipline, kind, semester_hours, audience]
             anyOf: [{ required: [teacher] }, { required: [teacher_ids] }]
+            allOf:
+              - if:
+                  properties:
+                    location_kind: { const: physical_room }
+                then:
+                  required: [room_type]
             properties:
               discipline: { type: string }
               kind: { type: string, enum: [lecture, seminar, lab] }
+              location_kind: { type: string, enum: [physical_room, shared_facility, online, external] }
               teacher: { type: string }
               teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: string } }
               teacher_mode: { type: string, enum: [single, joint, reserved_all] }
@@ -1790,6 +1797,7 @@ components:
                   teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: integer } }
                   teacher_mode: { type: string, enum: [single, joint, reserved_all] }
                   teacher_names: { type: array, items: { type: string } }
+                  location_kind: { type: string, enum: [physical_room, shared_facility, online, external] }
                   audience: { type: array, items: { type: string } }
                   room: { type: string }
             placed: { type: integer }
@@ -1904,6 +1912,7 @@ components:
               teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: integer } }
               teacher_mode: { type: string, enum: [single, joint, reserved_all] }
               teacher_names: { type: array, items: { type: string } }
+              location_kind: { type: string, enum: [physical_room, shared_facility, online, external] }
               audience: { type: array, items: { type: string } }
               room: { type: string }
         placed: { type: integer }

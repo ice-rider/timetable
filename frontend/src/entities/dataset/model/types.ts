@@ -37,8 +37,9 @@ export interface PortableDataset {
   curriculum_items: {
     discipline: string
     kind: 'lecture' | 'seminar' | 'lab'
+    location_kind?: 'physical_room' | 'shared_facility' | 'online' | 'external'
     teacher: string
-    room_type: string
+    room_type?: string
     required_equipment?: string[]
     semester_hours: number
     audience: { group: string; division?: string; part?: number }[]

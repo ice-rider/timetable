@@ -28,6 +28,9 @@ func assignRooms(ctx context.Context, s *engine.Schedule) []int32 {
 	byTime := make([][]int32, p.Grid.TimeCount())
 	for l := range p.Lessons {
 		if a := s.Assignment(int32(l)); a.Placed {
+			if !p.Lessons[l].RequiresRoom() {
+				continue
+			}
 			t := p.Grid.TimeIndex(a.Slot)
 			byTime[t] = append(byTime[t], int32(l))
 		}
@@ -59,6 +62,9 @@ func assignTime(s *engine.Schedule, lessons []int32) []int32 {
 	var free [3][]int32 // unpinned lessons by parity
 	for _, l := range lessons {
 		a := s.Assignment(l)
+		if !p.Lessons[l].RequiresRoom() {
+			continue
+		}
 		if a.Pinned && a.Room != engine.None {
 			for _, w := range weeksOfParity(a.Slot.Parity) {
 				taken[a.Room][w] = true
@@ -139,7 +145,7 @@ func assignTime(s *engine.Schedule, lessons []int32) []int32 {
 func missing(s *engine.Schedule, lessons []int32) []int32 {
 	var out []int32
 	for _, l := range lessons {
-		if s.Assignment(l).Room == engine.None {
+		if s.P.Lessons[l].RequiresRoom() && s.Assignment(l).Room == engine.None {
 			out = append(out, l)
 		}
 	}
@@ -161,7 +167,7 @@ func roomCost(s *engine.Schedule, l, r int32, taken [][2]bool, weeks []int) int6
 	p := s.P
 	les := &p.Lessons[l]
 	room := &p.Rooms[r]
-	if !room.HasEquipment(les.RequiredEquipment) || room.Type != les.RoomType || room.Capacity < les.Size {
+	if !les.RequiresRoom() || !room.HasEquipment(les.RequiredEquipment) || room.Type != les.RoomType || room.Capacity < les.Size {
 		return infeasible
 	}
 	a := s.Assignment(l)

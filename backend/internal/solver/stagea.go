@@ -128,6 +128,9 @@ func forceCost(g *Graph, s *engine.Schedule, l int32, sl domain.Slot) (int, int3
 	if slices.ContainsFunc(cells, func(c int) bool { return p.TeamUnavailable(les, c) }) {
 		cost += 5 // H4
 	}
+	if !les.RequiresRoom() {
+		return cost, engine.None
+	}
 
 	// Room: a suitable one that is free and big enough, else free of the right type (H6),
 	// else any free room (H5), else none (H7).

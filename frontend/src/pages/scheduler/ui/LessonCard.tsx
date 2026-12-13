@@ -18,6 +18,15 @@ export function LessonCard({
 }) {
   const audience = lessonAudience(lesson)
   const groups = group ? '' : [...new Set(audience.map((member) => member.group))].join(', ')
+  const nonPhysicalLocation =
+    lesson.location_kind === 'shared_facility'
+      ? 'Общая площадка'
+      : lesson.location_kind === 'online'
+        ? 'Онлайн'
+        : lesson.location_kind === 'external'
+          ? 'Внешнее место'
+          : undefined
+  const place = nonPhysicalLocation ?? (rows.length > 1 ? undefined : lesson.room)
   const teachers = lesson.teacher_names?.length ? lesson.teacher_names : [lesson.teacher]
   const visibleTeachers =
     teachers.length > 2
@@ -34,7 +43,7 @@ export function LessonCard({
     <SlotLesson
       subject={lesson.discipline}
       kind={lesson.kind}
-      room={rows.length > 1 ? undefined : lesson.room}
+      room={place}
       periodRange={
         lesson.period && (lesson.duration ?? 1) > 1
           ? `${lesson.period}–${lesson.period + lesson.duration! - 1}`

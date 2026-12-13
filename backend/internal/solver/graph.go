@@ -133,7 +133,7 @@ func allowedSlots(p *engine.Problem, l int32) []domain.Slot {
 		if slices.ContainsFunc(cells, func(c int) bool { return p.TeamUnavailable(les, c) }) {
 			continue
 		}
-		roomOK := slices.ContainsFunc(les.Rooms, func(r int32) bool {
+		roomOK := !les.RequiresRoom() || slices.ContainsFunc(les.Rooms, func(r int32) bool {
 			return p.Rooms[r].Capacity >= les.Size &&
 				!slices.ContainsFunc(cells, func(c int) bool { return p.RoomAvail(r, c) == engine.Unavailable })
 		})

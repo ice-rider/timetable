@@ -142,7 +142,7 @@ func (s *Schedule) CanSet(l int32, a Assignment) error {
 	if a.Weeks == 0 && s.P.Lessons[l].Biweekly != (a.Slot.Parity != domain.EveryWeek) {
 		return fmt.Errorf("%w: lesson %d, slot %v", ErrParityMismatch, s.P.Lessons[l].ID, a.Slot)
 	}
-	if a.Room != None && (a.Room < 0 || int(a.Room) >= len(s.P.Rooms)) {
+	if a.Room != None && (!s.P.Lessons[l].RequiresRoom() || a.Room < 0 || int(a.Room) >= len(s.P.Rooms)) {
 		return fmt.Errorf("%w: %d", ErrUnknownRoom, a.Room)
 	}
 	return nil

@@ -237,6 +237,9 @@ func toMove(p *engine.Problem, sch *engine.Schedule, changes []Change) (move.Mov
 			if sch.Semester != nil && to.Placed {
 				room = to.Room
 			}
+			if c.Room != 0 && !p.Lessons[l].RequiresRoom() {
+				return m, fmt.Errorf("%w: lesson does not reserve a room", ErrInvalidChange)
+			}
 			if c.Room != 0 {
 				r, ok := p.RoomIndex(c.Room)
 				if !ok {

@@ -144,7 +144,7 @@ func (q *Queries) ListCurriculumAudienceOf(ctx context.Context, curriculumItemID
 }
 
 const listCurriculumItemsFiltered = `-- name: ListCurriculumItemsFiltered :many
-SELECT id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours, required_equipment FROM curriculum_items ci
+SELECT id, discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, semester_hours, required_equipment, location_kind FROM curriculum_items ci
 WHERE ($1::bigint IS NULL OR ci.teacher_id = $1 OR EXISTS (SELECT 1 FROM additional_teachers atc WHERE atc.curriculum_item_id=ci.id AND atc.teacher_id=$1))
   AND ($2::bigint IS NULL OR ci.discipline_id = $2)
   AND ($3::bigint IS NULL OR EXISTS (
@@ -178,6 +178,7 @@ func (q *Queries) ListCurriculumItemsFiltered(ctx context.Context, arg ListCurri
 			&i.BiweeklyCount,
 			&i.SemesterHours,
 			&i.RequiredEquipment,
+			&i.LocationKind,
 		); err != nil {
 			return nil, err
 		}

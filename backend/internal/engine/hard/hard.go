@@ -318,6 +318,9 @@ func (c *checker) perLesson() {
 			}
 
 		}
+		if !les.RequiresRoom() {
+			continue
+		}
 		if a.Room == engine.None {
 			c.add(Violation{Rule: H7Completeness, Lessons: []int32{l}, Slot: a.Slot, Message: "Не назначена аудитория: " + name})
 			continue

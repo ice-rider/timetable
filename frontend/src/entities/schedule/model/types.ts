@@ -22,6 +22,7 @@ export interface ScheduleAudienceMember {
 }
 
 export type ScheduleTeacherMode = 'single' | 'joint' | 'reserved_all'
+export type ScheduleLocationKind = 'physical_room' | 'shared_facility' | 'online' | 'external'
 
 export interface Schedule {
   id: number
@@ -52,6 +53,7 @@ export interface Schedule {
     teacher_ids?: number[]
     teacher_names?: string[]
     teacher_mode?: ScheduleTeacherMode
+    location_kind?: ScheduleLocationKind
     audience: string[]
     audience_members?: ScheduleAudienceMember[]
     room?: string

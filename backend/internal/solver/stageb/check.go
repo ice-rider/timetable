@@ -84,7 +84,7 @@ func (c *checker) local(s *engine.Schedule, l int32) int {
 		if c.on[hard.H2GroupBusy] {
 			n += c.studentClashes(s, l, cell)
 		}
-		if a.Room != engine.None && c.on[hard.H3RoomBusy] {
+		if les.RequiresRoom() && a.Room != engine.None && c.on[hard.H3RoomBusy] {
 			n += s.RoomLoad(a.Room, cell) - 1
 		}
 		if c.on[hard.H4Availability] {
@@ -94,16 +94,16 @@ func (c *checker) local(s *engine.Schedule, l int32) int {
 				}
 
 			}
-			if a.Room != engine.None && p.RoomAvail(a.Room, cell) == engine.Unavailable {
+			if les.RequiresRoom() && a.Room != engine.None && p.RoomAvail(a.Room, cell) == engine.Unavailable {
 				n++
 			}
 		}
 	}
 	if a.Room == engine.None {
-		if c.on[hard.H7Completeness] {
+		if les.RequiresRoom() && c.on[hard.H7Completeness] {
 			n++
 		}
-	} else {
+	} else if les.RequiresRoom() {
 		room := &p.Rooms[a.Room]
 		if c.on[hard.H5RoomType] && (room.Type != les.RoomType || !room.HasEquipment(les.RequiredEquipment)) {
 			n++

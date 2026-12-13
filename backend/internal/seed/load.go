@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
@@ -190,12 +191,30 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 		}
 	}
 
+	noRoomTypeReady := false
 	for _, it := range d.Items {
+		locationKind := domain.LocationKind(it.LocationKind).Effective()
+		if !locationKind.Valid() {
+			return fmt.Errorf("curriculum item has invalid location kind %q", it.LocationKind)
+		}
+		roomType := it.RoomType
+		if roomType == "" {
+			if locationKind == domain.PhysicalRoom {
+				return fmt.Errorf("physical room curriculum item requires a room type")
+			}
+			if !noRoomTypeReady {
+				if _, err := q.UpsertRoomType(ctx, db.UpsertRoomTypeParams{Code: "no_room", Name: "Без аудитории"}); err != nil {
+					return fmt.Errorf("create no-room type: %w", err)
+				}
+				noRoomTypeReady = true
+			}
+			roomType = "no_room"
+		}
 		row, err := q.CreateCurriculumItem(ctx, db.CreateCurriculumItemParams{
 			DisciplineID:  disciplines[it.Discipline],
 			Kind:          it.Kind,
 			TeacherID:     teachers[it.Teacher],
-			RoomType:      it.RoomType,
+			RoomType:      roomType,
 			WeeklyCount:   int16(it.Weekly),
 			BiweeklyCount: int16(it.Biweekly),
 		})
@@ -205,6 +224,11 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 		if len(it.RequiredEquipment) > 0 {
 			if err := q.SetRequiredEquipment(ctx, db.SetRequiredEquipmentParams{ID: row.ID, RequiredEquipment: it.RequiredEquipment}); err != nil {
 				return fmt.Errorf("required equipment: %w", err)
+			}
+		}
+		if it.LocationKind != "" && locationKind != domain.PhysicalRoom {
+			if err := q.SetLocationKind(ctx, db.SetLocationKindParams{ID: row.ID, LocationKind: string(locationKind)}); err != nil {
+				return fmt.Errorf("set curriculum item location kind: %w", err)
 			}
 		}
 		for pos, idx := range it.TeacherIDs {

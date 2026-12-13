@@ -405,6 +405,9 @@ func (o *Optimizer) propose() (move.Move, bool) {
 	a := o.s.Assignment(l)
 	if o.opt.ChangePenalty > 0 && o.rng.IntN(10) == 0 {
 		if b := o.base[l]; differs(a, b) && b.Placed {
+			if !o.p.Lessons[l].RequiresRoom() {
+				b.Room = engine.None
+			}
 			b.Pinned = a.Pinned
 			return move.Move{Changes: []move.Change{{Lesson: l, To: b}}}, true
 		}
@@ -452,7 +455,9 @@ func (o *Optimizer) partner(l int32) (int32, bool) {
 	}
 	for range 4 {
 		v := cand[o.rng.IntN(len(cand))]
-		if v != l && o.p.Lessons[v].Biweekly == les.Biweekly && !o.s.Assignment(v).Pinned && o.s.Assignment(v).Placed {
+		if v != l && o.p.Lessons[v].Biweekly == les.Biweekly &&
+			o.p.Lessons[v].RequiresRoom() == les.RequiresRoom() &&
+			!o.s.Assignment(v).Pinned && o.s.Assignment(v).Placed {
 			return v, true
 		}
 	}
@@ -463,6 +468,9 @@ func (o *Optimizer) partner(l int32) (int32, bool) {
 // random free room of the right type and size. Lessons without a room keep none.
 func (o *Optimizer) pickRoom(l int32, slot domain.Slot, keep int32) (int32, bool) {
 	les := &o.p.Lessons[l]
+	if !les.RequiresRoom() {
+		return engine.None, true
+	}
 	if o.s.Assignment(l).Placed && o.s.Assignment(l).Room == engine.None && len(les.Rooms) == 0 {
 		return engine.None, true
 	}

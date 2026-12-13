@@ -157,6 +157,72 @@ func TestPortableEquipmentRoundTripNormalizesValues(t *testing.T) {
 	}
 }
 
+func TestPortableNonPhysicalLocationsDoNotRequireRoomsOrRoomTypes(t *testing.T) {
+	portable := PortableFromDataset(Build(), "synthetic nonphysical locations")
+	portable.RoomTypes = nil
+	portable.Buildings = nil
+	portable.Rooms = nil
+	portable.RoomAvail = nil
+	locationKinds := []string{"shared_facility", "online", "external"}
+	for i := range portable.CurriculumItems {
+		portable.CurriculumItems[i].LocationKind = locationKinds[i%len(locationKinds)]
+		portable.CurriculumItems[i].RoomType = ""
+	}
+
+	got, err := portable.ToDataset()
+	if err != nil {
+		t.Fatalf("ToDataset() without rooms for online lessons: %v", err)
+	}
+	if len(got.RoomTypes) != 0 || len(got.Buildings) != 0 || len(got.Rooms) != 0 {
+		t.Errorf("nonphysical dataset unexpectedly retained room resources")
+	}
+	for i, item := range got.Items {
+		if item.LocationKind != locationKinds[i%len(locationKinds)] || item.RoomType != "" {
+			t.Errorf("nonphysical item %d did not preserve its location kind and empty room type", i)
+		}
+	}
+	encoded := PortableFromDataset(got, "synthetic nonphysical round trip")
+	if len(encoded.Rooms) != 0 || len(encoded.Buildings) != 0 || len(encoded.RoomTypes) != 0 {
+		t.Errorf("nonphysical round trip unexpectedly exported room resources")
+	}
+	for i, item := range encoded.CurriculumItems {
+		if item.LocationKind != locationKinds[i%len(locationKinds)] || item.RoomType != "" {
+			t.Errorf("portable nonphysical item %d did not round-trip without a room type", i)
+		}
+	}
+}
+
+func TestPortableLocationKindDefaultsAndValidates(t *testing.T) {
+	t.Run("empty kind defaults to physical room", func(t *testing.T) {
+		portable := PortableFromDataset(Build(), "synthetic default location")
+		portable.CurriculumItems[0].LocationKind = ""
+		got, err := portable.ToDataset()
+		if err != nil {
+			t.Fatalf("ToDataset() with legacy empty location kind: %v", err)
+		}
+		if got.Items[0].LocationKind != "physical_room" {
+			t.Errorf("empty location kind normalized to %q, want physical_room", got.Items[0].LocationKind)
+		}
+	})
+
+	t.Run("physical room requires room type", func(t *testing.T) {
+		portable := PortableFromDataset(Build(), "synthetic missing room type")
+		portable.CurriculumItems[0].LocationKind = "physical_room"
+		portable.CurriculumItems[0].RoomType = ""
+		if _, err := portable.ToDataset(); err == nil {
+			t.Fatal("ToDataset() accepted a physical-room item without room_type")
+		}
+	})
+
+	t.Run("invalid kind rejected", func(t *testing.T) {
+		portable := PortableFromDataset(Build(), "synthetic invalid location kind")
+		portable.CurriculumItems[0].LocationKind = "somewhere"
+		if _, err := portable.ToDataset(); err == nil {
+			t.Fatal("ToDataset() accepted an invalid location kind")
+		}
+	})
+}
+
 func TestPortableDatasetRejectsUnknownReferences(t *testing.T) {
 	portable := PortableFromDataset(Build(), "demo")
 	portable.CurriculumItems[0].Teacher = "missing-teacher"

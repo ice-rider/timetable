@@ -186,6 +186,9 @@ func (c *colouring) blockers(l int32, s domain.Slot) ([]int32, bool) {
 func (c *colouring) cheapestRoom(l int32, s domain.Slot, leaving []int32) (int32, []int32, bool) {
 	p := c.g.P
 	les := &p.Lessons[l]
+	if !les.RequiresRoom() {
+		return engine.None, nil, true
+	}
 	cells := p.Grid.Cells(s)
 	best, bestN := engine.None, -1
 	var bestOcc []int32
@@ -227,13 +230,13 @@ func (c *colouring) indexRooms() {
 }
 
 func (c *colouring) roomAdd(l int32) {
-	if a := c.s.Assignment(l); a.Placed && a.Room != engine.None {
+	if a := c.s.Assignment(l); a.Placed && a.Room != engine.None && c.g.P.Lessons[l].RequiresRoom() {
 		c.roomLessons[a.Room] = append(c.roomLessons[a.Room], l)
 	}
 }
 
 func (c *colouring) roomRemove(l int32) {
-	if a := c.s.Assignment(l); a.Placed && a.Room != engine.None {
+	if a := c.s.Assignment(l); a.Placed && a.Room != engine.None && c.g.P.Lessons[l].RequiresRoom() {
 		list := c.roomLessons[a.Room]
 		if i := slices.Index(list, l); i >= 0 {
 			c.roomLessons[a.Room] = slices.Delete(list, i, i+1)

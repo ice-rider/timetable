@@ -97,6 +97,7 @@ type PreviewLesson struct {
 	Parity          string           `json:"parity,omitempty"`
 	Discipline      string           `json:"discipline"`
 	Kind            string           `json:"kind"`
+	LocationKind    string           `json:"location_kind"`
 	TeacherIDs      []int64          `json:"teacher_ids"`
 	TeacherNames    []string         `json:"teacher_names"`
 	TeacherMode     string           `json:"teacher_mode"`
@@ -797,6 +798,7 @@ func DescribeLesson(p *engine.Problem, lesson engine.Lesson, assignment engine.A
 		Audience:        make([]string, 0, len(lesson.Units)),
 		AudienceMembers: make([]AudienceMember, 0, len(lesson.Units)),
 	}
+	item.LocationKind = string(lesson.LocationKind.Effective())
 	item.TeacherMode = lesson.TeacherMode
 	for _, idx := range lesson.Teachers {
 		item.TeacherIDs = append(item.TeacherIDs, int64(p.Teachers[idx].ID))

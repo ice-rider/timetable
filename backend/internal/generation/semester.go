@@ -127,6 +127,12 @@ func eligibleRooms(s *engine.Schedule, l int32, a engine.Assignment, fixed *int3
 			return nil
 		}
 	}
+	if !s.P.Lessons[l].RequiresRoom() {
+		if plan.Allows(a) && (fixed == nil || *fixed == engine.None) {
+			return []int32{engine.None}
+		}
+		return nil
+	}
 	var rooms []int32
 	for _, room := range plan.Rooms {
 		if fixed != nil && room != *fixed {
@@ -229,7 +235,9 @@ func (a *semesterAttempt) place(l int32, v engine.Assignment) {
 	for _, t := range a.s.P.Lessons[l].Teachers {
 		a.teachers[t] = append(a.teachers[t], l)
 	}
-	a.rooms[v.Room] = append(a.rooms[v.Room], l)
+	if v.Room != engine.None {
+		a.rooms[v.Room] = append(a.rooms[v.Room], l)
+	}
 	for _, g := range a.lessonGroups[l] {
 		a.groups[g] = append(a.groups[g], l)
 	}
@@ -296,6 +304,10 @@ func (a *semesterAttempt) selectRooms(task semesterTask, slot semesterSlot, rng 
 	for i, l := range task.lessons[:task.n] {
 		if reason := a.placementIssue(l, chosen[i]); reason != "" {
 			return chosen, reason
+		}
+		if !a.s.P.Lessons[l].RequiresRoom() {
+			chosen[i].Room = engine.None
+			continue
 		}
 		rooms := slot.rooms[i]
 		start := 0
@@ -467,7 +479,7 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 func diagnoseUnplaced(s *engine.Schedule, tasks []semesterTask) map[domain.LessonID]string {
 	attempt := newSemesterAttempt(s.P, s.Semester)
 	for l, a := range s.Assignments() {
-		if a.Placed && a.Room != engine.None {
+		if a.Placed && (a.Room != engine.None || !s.P.Lessons[l].RequiresRoom()) {
 			attempt.place(int32(l), a)
 		}
 	}
@@ -483,7 +495,7 @@ func diagnoseUnplaced(s *engine.Schedule, tasks []semesterTask) map[domain.Lesso
 				reason = "Для обеих подгрупп нет общего разрешённого слота"
 			}
 			for _, l := range task.lessons[:task.n] {
-				if len(s.Semester.Plans[l].Rooms) == 0 {
+				if s.P.Lessons[l].RequiresRoom() && len(s.Semester.Plans[l].Rooms) == 0 {
 					reason = "Нет аудитории нужного типа, вместимости или оборудования"
 					break
 				}

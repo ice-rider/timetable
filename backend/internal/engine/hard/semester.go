@@ -35,7 +35,7 @@ func SemesterPlacementIssue(s *engine.Schedule, l int32, a engine.Assignment) st
 	if !plan.Allows(a) {
 		return "Слот запрещён правилами семестра"
 	}
-	if !slices.Contains(plan.Rooms, a.Room) {
+	if s.P.Lessons[l].RequiresRoom() && !slices.Contains(plan.Rooms, a.Room) {
 		return "Аудитория не соответствует типу, вместимости или оборудованию"
 	}
 	return ""
@@ -230,7 +230,7 @@ func MissingSemesterHours(s *engine.Schedule) (hours int, active int) {
 			continue
 		}
 		active++
-		if a := s.Assignment(int32(i)); !a.Placed || a.Room == engine.None {
+		if a := s.Assignment(int32(i)); !a.Placed || (s.P.Lessons[i].RequiresRoom() && a.Room == engine.None) {
 			hours += plan.Hours
 		}
 	}
@@ -242,7 +242,7 @@ func MissingReason(s *engine.Schedule, l int32) string {
 	if reason := s.MissingReasons[s.P.Lessons[l].ID]; reason != "" {
 		return fmt.Sprintf("%s (%d ак. ч.)", reason, plan.Hours)
 	}
-	if len(plan.Rooms) == 0 {
+	if s.P.Lessons[l].RequiresRoom() && len(plan.Rooms) == 0 {
 		return fmt.Sprintf("Нет аудитории нужного типа, вместимости и оборудования (%d ак. ч.)", plan.Hours)
 	}
 	return fmt.Sprintf("Не найден разрешённый слот без накладок и нарушений дневных лимитов или порядка занятий (%d ак. ч.)", plan.Hours)

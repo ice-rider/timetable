@@ -53,9 +53,23 @@ func exactFixture() (*seed.Dataset, engine.SemesterConfig) {
 }
 
 func TestExactWeekGenerationAndManualMove(t *testing.T) {
+	t.Run("physical", func(t *testing.T) { checkExactWeekMove(t, false) })
+	t.Run("without classrooms", func(t *testing.T) { checkExactWeekMove(t, true) })
+}
+
+func checkExactWeekMove(t *testing.T, withoutRooms bool) {
 	ctx := t.Context()
 	s := storetest.New(t)
 	data, cfg := exactFixture()
+	if withoutRooms {
+		data.Rooms = nil
+		data.Buildings = nil
+		data.RoomTypes = nil
+		for i, kind := range []string{"online", "shared_facility", "external"} {
+			data.Items[i].LocationKind = kind
+			data.Items[i].RoomType = ""
+		}
+	}
 	if _, err := seed.Load(ctx, s, data); err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +98,14 @@ func TestExactWeekGenerationAndManualMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, b, c := sch.Assignment(0), sch.Assignment(1), sch.Assignment(2)
+	if withoutRooms {
+		for i, lesson := range p.Lessons {
+			assignment := sch.Assignment(int32(i))
+			if !assignment.Placed || assignment.Room != engine.None || string(lesson.LocationKind) != data.Items[i].LocationKind {
+				t.Fatalf("invalid roomless placement %d", i)
+			}
+		}
+	}
 	if len(a.TeachingWeeks()) != 4 || len(b.TeachingWeeks()) != 4 || len(c.TeachingWeeks()) != 8 || a.Weeks&b.Weeks != 0 ||
 		a.Duration != 2 || b.Duration != 2 || a.Slot.Day != b.Slot.Day || a.Slot.Period != b.Slot.Period ||
 		a.Slot.Parity != domain.OddWeek || b.Slot.Parity != domain.EvenWeek || a.AlternatingWith != p.Lessons[1].ID || b.AlternatingWith != p.Lessons[0].ID {

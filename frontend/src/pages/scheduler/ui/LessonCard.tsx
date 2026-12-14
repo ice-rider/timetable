@@ -44,6 +44,7 @@ export function LessonCard({
       subject={lesson.discipline}
       kind={lesson.kind}
       room={place}
+      note={lesson.display_room ?? lesson.room_reason}
       periodRange={
         lesson.period && (lesson.duration ?? 1) > 1
           ? `${lesson.period}–${lesson.period + lesson.duration! - 1}`

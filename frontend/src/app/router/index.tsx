@@ -11,6 +11,7 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <SchedulerPage /> },
       { path: 'make-timetable', element: <SchedulerPage /> },
+      { path: 'make-timetable/:step', element: <SchedulerPage /> },
       { path: 'vizualize-timetable', element: <TimetablePage /> },
       { path: 'review', element: <Navigate to="/vizualize-timetable" replace /> },
       { path: 'status', element: <StatusPage /> },

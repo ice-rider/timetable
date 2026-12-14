@@ -286,18 +286,21 @@ func TestParallelismResolution(t *testing.T) {
 	if got := resolveParallelism(0); got != DefaultParallelism() {
 		t.Fatalf("default = %d, want %d", got, DefaultParallelism())
 	}
-	if DefaultParallelism() < 1 || DefaultParallelism() != max(1, runtime.GOMAXPROCS(0)-1) {
+	if DefaultParallelism() < 1 || DefaultParallelism() != min(max(1, runtime.GOMAXPROCS(0)-1), maxParallelSolvers) {
 		t.Fatalf("DefaultParallelism = %d", DefaultParallelism())
 	}
-	if got := resolveParallelism(3); got != 3 {
-		t.Fatalf("explicit = %d", got)
+	if got, want := resolveParallelism(3), min(3, max(1, runtime.GOMAXPROCS(0)), maxParallelSolvers); got != want {
+		t.Fatalf("explicit = %d, want %d", got, want)
+	}
+	if got, limit := resolveParallelism(int(^uint(0)>>1)), min(max(1, runtime.GOMAXPROCS(0)), maxParallelSolvers); got != limit {
+		t.Fatalf("explicit worker count = %d, want CPU cap %d", got, limit)
 	}
 	t.Setenv("SOLVER_PARALLELISM", "5")
-	if got := resolveParallelism(0); got != 5 {
-		t.Fatalf("env = %d", got)
+	if got, want := resolveParallelism(0), min(5, max(1, runtime.GOMAXPROCS(0)), maxParallelSolvers); got != want {
+		t.Fatalf("env = %d, want %d", got, want)
 	}
-	if got := resolveParallelism(2); got != 2 {
-		t.Fatalf("explicit overrides env = %d", got)
+	if got, want := resolveParallelism(2), min(2, max(1, runtime.GOMAXPROCS(0)), maxParallelSolvers); got != want {
+		t.Fatalf("explicit overrides env = %d, want %d", got, want)
 	}
 	t.Setenv("SOLVER_PARALLELISM", "1")
 	if got := resolveParallelism(0); got != 1 {
@@ -375,6 +378,31 @@ func TestCancelledContinuationKeepsCheckpoint(t *testing.T) {
 	if !continued.Result.Cancelled || continued.Result.StageBState == nil ||
 		!assignmentsEqual(continued.Schedule.Assignments(), first.Schedule.Assignments()) {
 		t.Fatal("cancelled continuation lost its best schedule or checkpoint")
+	}
+}
+
+func BenchmarkParallelSearchEqualStepBudget(b *testing.B) {
+	p := testProblem(b)
+	for _, tc := range []struct {
+		name    string
+		workers int
+		steps   int64
+	}{
+		{name: "one-worker", workers: 1, steps: 400},
+		{name: "four-workers", workers: 4, steps: 100},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				result, err := Solve(context.Background(), p, Options{
+					Seed: 77, MaxSteps: tc.steps, Parallelism: tc.workers,
+				}, nil)
+				if err != nil {
+					b.Fatal(err)
+				}
+				b.ReportMetric(float64(result.Result.SoftPenalty), "soft-penalty")
+			}
+		})
 	}
 }
 

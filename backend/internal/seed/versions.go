@@ -24,7 +24,8 @@ func StageVersion(ctx context.Context, st *store.Store, actor store.Actor, perio
 	if period == "" {
 		return 0, errors.New("academic period is required")
 	}
-	if _, err := source.ToDataset(); err != nil {
+	data, err := source.ToDataset()
+	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrInvalidDataset, err)
 	}
 	payload, err := json.Marshal(source)
@@ -33,6 +34,18 @@ func StageVersion(ctx context.Context, st *store.Store, actor store.Actor, perio
 	}
 	var version int64
 	_, err = st.WithAudit(ctx, actor, store.Change{Entity: "dataset_version", Reason: "stage validated dataset"}, func(q *db.Queries, _ pgx.Tx, event *store.Change) error {
+		checked := make(map[string]bool)
+		for i, item := range data.Items {
+			if item.DepartmentKey == "" || checked[item.DepartmentKey] {
+				continue
+			}
+			if _, err := q.GetDepartment(ctx, item.DepartmentKey); errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("%w: curriculum_items[%d] references an unknown department_key", ErrInvalidDataset, i)
+			} else if err != nil {
+				return err
+			}
+			checked[item.DepartmentKey] = true
+		}
 		if err := q.EnsureAcademicPeriod(ctx, period); err != nil {
 			return err
 		}

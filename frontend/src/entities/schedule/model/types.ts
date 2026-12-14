@@ -35,7 +35,15 @@ export interface Schedule {
   periods: { number: number; starts_at: string; ends_at: string }[]
   teaching_weeks?: number[]
   ready?: boolean
+  calendars_confirmed?: boolean
   missing_hours?: number
+  warnings?: string[]
+  layer?: 'full_time' | 'full_time_part_time' | 'all_forms'
+  included_forms?: ('full_time' | 'part_time' | 'correspondence')[]
+  remaining_lesson_ids?: number[]
+  layer_complete?: boolean
+  changes_from_previous?: ScheduleLayerDifference
+  changes_from_first_layer?: ScheduleLayerDifference
   violations?: { message: string; lesson_ids: number[] }[]
   lessons: {
     id: number
@@ -53,6 +61,9 @@ export interface Schedule {
     teacher_ids?: number[]
     teacher_names?: string[]
     teacher_mode?: ScheduleTeacherMode
+    room_reason?: string
+    display_room?: string
+    place?: string
     location_kind?: ScheduleLocationKind
     audience: string[]
     audience_members?: ScheduleAudienceMember[]
@@ -64,4 +75,13 @@ export interface Schedule {
   weight_profile_id?: number
   weights_snapshot?: Record<string, number>
   soft?: ScheduleCriterion[]
+}
+
+export interface ScheduleLayerDifference {
+  changed_lessons: number
+  changed_weeks: number
+  room_changes: number
+  time_changes: number
+  cost: number
+  week_basis: string
 }

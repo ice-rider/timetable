@@ -7,6 +7,15 @@ ON CONFLICT (owner_id,request_id) DO NOTHING RETURNING id;
 -- name: CreateScenarioRoot :one
 INSERT INTO planning_versions (scenario_id,kind) VALUES ($1,'root') RETURNING id;
 
+-- name: CreateScenarioVUCDayVersion :one
+INSERT INTO planning_versions (scenario_id,parent_id,kind,vuc_day)
+SELECT s.id,pv.id,'manual',sqlc.arg(vuc_day)::text
+FROM planning_scenarios s
+JOIN planning_versions pv ON pv.id=sqlc.arg(parent_version_id) AND pv.scenario_id=s.id AND pv.kind='root'
+WHERE s.id=sqlc.arg(scenario_id) AND s.owner_id=sqlc.arg(owner_id)
+  AND sqlc.arg(vuc_day)::text IN ('MO','TH')
+RETURNING id,scenario_id,parent_id,kind,vuc_day;
+
 -- name: GetScenarioByRequest :one
 SELECT id FROM planning_scenarios WHERE owner_id=$1 AND request_id=$2;
 
@@ -19,6 +28,6 @@ JOIN planning_versions r ON r.scenario_id=s.id AND r.kind='root'
 WHERE s.id=$1 AND s.owner_id=$2;
 
 -- name: ListScenarioVersions :many
-SELECT v.id,v.scenario_id,v.kind FROM planning_versions v
+SELECT v.id,v.scenario_id,v.kind,v.parent_id,v.vuc_day,v.layer,v.schedule_id,v.vuc_version_id,v.remaining_lesson_ids,v.warnings,v.complete FROM planning_versions v
 JOIN planning_scenarios s ON s.id=v.scenario_id
 WHERE s.id=$1 AND s.owner_id=$2 ORDER BY v.id;

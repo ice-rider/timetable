@@ -1,8 +1,11 @@
 import type { Schedule } from '@/entities/schedule/@x/generation-job'
 
 export interface GenerationResult {
+  vuc_day?: 'MO' | 'TH'
   ready?: boolean
+  calendars_confirmed?: boolean
   missing_hours?: number
+  warnings?: string[]
   optional_saturday_pairs?: number
   schedule_id: number
   name: string
@@ -20,6 +23,8 @@ export interface GenerationResult {
 
 export interface GenerationJob {
   id: string
+  scenario_id?: number
+  layer?: 'full_time' | 'full_time_part_time' | 'all_forms'
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
   stage: string
   progress: number

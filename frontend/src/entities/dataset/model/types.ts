@@ -15,6 +15,9 @@ export interface PortableDataset {
     type: string
     capacity: number
     equipment?: string[]
+    source_department?: string
+    source_floor?: string
+    source_status?: string
   }[]
   groups: {
     key: string
@@ -47,6 +50,9 @@ export interface PortableDataset {
   curriculum_items: {
     discipline: string
     kind: 'lecture' | 'seminar' | 'lab'
+    department_key?: string
+    preferred_slots?: { day: string; period: number }[]
+    display_room?: string
     location_kind?: 'physical_room' | 'shared_facility' | 'online' | 'external'
     teacher: string
     room_type?: string

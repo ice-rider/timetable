@@ -47,8 +47,8 @@ export function UploadScreen({ phase, generatedFileMissing, onUpload, onReset }:
       </div>
       <h1 className="mb-2 text-2xl font-semibold">Визуализация расписания</h1>
       <p className="mb-6 text-sm text-slate-600">
-        Загрузите Excel из «Тандема» или готовый файл TTX/JSON Lines. Файл обрабатывается на сервере
-        и не сохраняется.
+        Загрузите Excel из «Тандема», Excel-файл, экспортированный этим приложением, или файл
+        TTX/JSON Lines. Файл обрабатывается на сервере и не сохраняется.
       </p>
       <Dropzone onFiles={onUpload} />
     </div>

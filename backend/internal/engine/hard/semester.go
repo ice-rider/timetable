@@ -5,6 +5,7 @@ import (
 	"math/bits"
 	"slices"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/constraints"
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 )
@@ -19,7 +20,7 @@ const (
 func init() {
 	ruleCodes[SemesterPlacement] = "semester_placement"
 	ruleCodes[StudentDailyLimit] = "student_daily_limit"
-	ruleCodes[LessonOrder] = "lesson_order"
+	ruleCodes[LessonOrder] = constraints.LessonOrder
 	ruleCodes[PartTimeDays] = "part_time_days"
 }
 
@@ -35,7 +36,7 @@ func SemesterPlacementIssue(s *engine.Schedule, l int32, a engine.Assignment) st
 	if !plan.Allows(a) {
 		return "Слот запрещён правилами семестра"
 	}
-	if s.P.Lessons[l].RequiresRoom() && !slices.Contains(plan.Rooms, a.Room) {
+	if s.LessonRequiresRoom(l) && !slices.Contains(plan.Rooms, a.Room) {
 		return "Аудитория не соответствует типу, вместимости или оборудованию"
 	}
 	return ""
@@ -46,6 +47,9 @@ func (c *checker) semesterRules() {
 	reported := map[string]bool{}
 	for li := range s.P.Lessons {
 		l := int32(li)
+		if !c.include(l) {
+			continue
+		}
 		a := s.Assignment(l)
 		if !a.Placed {
 			continue
@@ -230,7 +234,7 @@ func MissingSemesterHours(s *engine.Schedule) (hours int, active int) {
 			continue
 		}
 		active++
-		if a := s.Assignment(int32(i)); !a.Placed || (s.P.Lessons[i].RequiresRoom() && a.Room == engine.None) {
+		if a := s.Assignment(int32(i)); !a.Placed || (s.LessonRequiresRoom(int32(i)) && a.Room == engine.None) {
 			hours += plan.Hours
 		}
 	}
@@ -242,7 +246,7 @@ func MissingReason(s *engine.Schedule, l int32) string {
 	if reason := s.MissingReasons[s.P.Lessons[l].ID]; reason != "" {
 		return fmt.Sprintf("%s (%d ак. ч.)", reason, plan.Hours)
 	}
-	if s.P.Lessons[l].RequiresRoom() && len(plan.Rooms) == 0 {
+	if s.LessonRequiresRoom(l) && len(plan.Rooms) == 0 {
 		return fmt.Sprintf("Нет аудитории нужного типа, вместимости и оборудования (%d ак. ч.)", plan.Hours)
 	}
 	return fmt.Sprintf("Не найден разрешённый слот без накладок и нарушений дневных лимитов или порядка занятий (%d ак. ч.)", plan.Hours)

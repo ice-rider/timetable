@@ -7,6 +7,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/enginetest"
+	"github.com/istu-pro-dev/timetable/backend/internal/history/preferences"
 )
 
 // Fixture: one group G (30 students, english 1/2), teachers T1 (undesired Friday 7) and T2,
@@ -94,6 +95,24 @@ func TestGapsAndCompactness(t *testing.T) {
 	check(t, s, map[Criterion]int{TeacherCompactness: 2, RoomCount: 1})
 }
 
+func TestSubgroupGapsIncludeSharedScheduleAndOwnLessons(t *testing.T) {
+	p := fixture(t,
+		lesson(1, 1, 1, "seminar", domain.Subgroup(1, "english", 1)),
+		lesson(2, 2, 2, "seminar", domain.Subgroup(1, "english", 2)),
+		lesson(3, 3, 1, "seminar", domain.Subgroup(1, "english", 1)),
+		lesson(4, 4, 2, "seminar", domain.Subgroup(1, "english", 2)),
+	)
+	s := engine.NewSchedule(p)
+	place(t, s, 0, slot(domain.Tuesday, 1), semA)
+	place(t, s, 1, slot(domain.Tuesday, 2), semA)
+	place(t, s, 2, slot(domain.Tuesday, 4), semA)
+	place(t, s, 3, slot(domain.Tuesday, 5), semA)
+	got := New(p).Full(s)[Gaps]
+	if got != 16 {
+		t.Fatalf("gaps = %d, want 16", got)
+	}
+}
+
 func TestBuildingTransitions(t *testing.T) {
 	// G: A (1) → B (2) → A (3): two transitions for the group; T1 teaches 1 and 3 only:
 	// A → A, no transition, but a gap.
@@ -106,6 +125,7 @@ func TestBuildingTransitions(t *testing.T) {
 		BuildingTransitions: 2 * 2,
 		Gaps:                1 * 2, // T1 idle in period 2
 		TeacherCompactness:  2 * 2, // T1 and T2 each teach one day per week
+		RoomStability:       1,     // same group's same-discipline seminar positions use two rooms
 		EdgeSlots:           1,     // period 1
 		RoomCount:           2,
 	})
@@ -141,6 +161,160 @@ func TestMinWorkingDaysAndRoomStability(t *testing.T) {
 		TeacherCompactness:  2 * 2,
 		RoomCount:           2,
 	})
+}
+
+func TestRoomStabilityAcrossLoadPositionsAndCompatibleKinds(t *testing.T) {
+	one := lesson(1, 1, 1, "seminar")
+	two := lesson(2, 2, 1, "seminar")
+	p := fixture(t, one, two)
+	s := engine.NewSchedule(p)
+	place(t, s, 0, slot(domain.Monday, 2), semA)
+	place(t, s, 1, slot(domain.Wednesday, 2), semA)
+	if got := New(p).Full(s)[RoomStability]; got != 0 {
+		t.Fatalf("same room across curriculum positions: stability = %d, want 0", got)
+	}
+	place(t, s, 1, slot(domain.Wednesday, 2), semB)
+	if got := New(p).Full(s)[RoomStability]; got != 1 {
+		t.Fatalf("different rooms across curriculum positions: stability = %d, want 1", got)
+	}
+
+	one.Kind, two.Kind = "lecture", "practice"
+	p = fixture(t, one, two)
+	s = engine.NewSchedule(p)
+	place(t, s, 0, slot(domain.Monday, 2), semA)
+	place(t, s, 1, slot(domain.Wednesday, 2), semB)
+	if got := New(p).Full(s)[RoomStability]; got != 1 {
+		t.Fatalf("compatible kinds using different rooms: stability = %d, want weak penalty 1", got)
+	}
+
+	one.RoomType, two.RoomType = "lecture", "lab"
+	one.RequiredEquipment, two.RequiredEquipment = nil, nil
+	p = fixture(t, one, two)
+	s = engine.NewSchedule(p)
+	place(t, s, 0, slot(domain.Monday, 2), hallA)
+	place(t, s, 1, slot(domain.Wednesday, 2), labB)
+	if got := New(p).Full(s)[RoomStability]; got != 0 {
+		t.Fatalf("incompatible lecture/lab rooms: stability = %d, want 0", got)
+	}
+}
+
+func TestHistoricalPreferenceBreaksEqualQualityRoomTie(t *testing.T) {
+	p := fixture(t, lesson(1, 1, 1, "seminar"))
+	history := preferences.Aggregate([]preferences.Observation{
+		{ActivityID: "1", Day: domain.Monday, Period: 2, Room: "A-sem"},
+		{ActivityID: "1", Day: domain.Monday, Period: 2, Room: "A-sem"},
+		{ActivityID: "1", Day: domain.Monday, Period: 2, Room: "A-sem"},
+		{ActivityID: "1", Day: domain.Monday, Period: 2, Room: "A-sem"},
+		{ActivityID: "1", Day: domain.Monday, Period: 2, Room: "A-sem"},
+	})
+	evaluator := NewWithHistory(p, history)
+	habitual := engine.NewSchedule(p)
+	place(t, habitual, 0, slot(domain.Monday, 2), semA)
+	alternative := engine.NewSchedule(p)
+	place(t, alternative, 0, slot(domain.Monday, 2), semB)
+
+	habitualBreakdown := evaluator.Full(habitual)
+	alternativeBreakdown := evaluator.Full(alternative)
+	for criterion := Criterion(0); criterion < NumCriteria; criterion++ {
+		if criterion == HistoricalPreferences {
+			continue
+		}
+		if habitualBreakdown[criterion] != alternativeBreakdown[criterion] {
+			t.Fatalf("room tie changed nonhistorical criterion %s: habitual=%d alternative=%d", criterion.Key(), habitualBreakdown[criterion], alternativeBreakdown[criterion])
+		}
+	}
+	weights := Weights{}
+	weights[HistoricalPreferences] = 1
+	if habitualBreakdown.Total(weights) >= alternativeBreakdown.Total(weights) {
+		t.Fatalf("equal-quality habitual room cost=%v, alternative=%v", habitualBreakdown.Total(weights), alternativeBreakdown.Total(weights))
+	}
+}
+
+func TestVUCDayStronglyPenalizesOtherClasses(t *testing.T) {
+	p := fixture(t, lesson(1, 1, 1, "seminar"))
+	s := engine.NewSchedule(p)
+	s.Semester = &engine.Semester{Config: engine.SemesterConfig{VUCDay: "MO"}}
+	place(t, s, 0, slot(domain.Monday, 2), semA)
+	if got := New(p).Full(s)[Preferences]; got != 20 {
+		t.Fatalf("ordinary class on VUC day preference penalty = %d, want 20", got)
+	}
+	p.Disciplines[0].Name = "Основы военной подготовки"
+	if got := New(p).Full(s)[Preferences]; got != 0 {
+		t.Fatalf("VUC course on its selected day preference penalty = %d, want 0", got)
+	}
+}
+
+func TestStudyPeriodProfilesAndEdgeSlotDoNotDoubleCharge(t *testing.T) {
+	cases := []struct {
+		name, form, level string
+		course, period    int
+		day               domain.Day
+		want              int
+	}{
+		{"early undergrad neutral", "full_time", "bachelor", 1, 1, domain.Monday, 0},
+		{"late undergrad", "full_time", "specialist", 3, 7, domain.Wednesday, 14},
+		{"fourth year early", "full_time", "bachelor", 4, 1, domain.Tuesday, 3},
+		{"fourth year late", "full_time", "bachelor", 4, 7, domain.Tuesday, 0},
+		{"weekday master early", "full_time", "master", 1, 1, domain.Thursday, 30},
+		{"weekday master late", "full_time", "master", 2, 6, domain.Friday, 0},
+		{"master Saturday neutral", "full_time", "master", 1, 1, domain.Saturday, 0},
+		{"older year neutral", "full_time", "bachelor", 5, 1, domain.Monday, 0},
+		{"part-time neutral", "part_time", "bachelor", 3, 1, domain.Monday, 0},
+		{"correspondence neutral", "correspondence", "specialist", 3, 7, domain.Monday, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := fixture(t, lesson(1, 1, 1, "seminar"))
+			p.Groups[0].Course, p.Groups[0].StudyForm, p.Groups[0].EducationLevel = tc.course, tc.form, tc.level
+			s := engine.NewSchedule(p)
+			place(t, s, 0, slot(tc.day, uint8(tc.period)), semA)
+			got := New(p).Full(s)
+			if got[StudyPeriod] != tc.want {
+				t.Errorf("study period penalty = %d, want %d", got[StudyPeriod], tc.want)
+			}
+			if got[EdgeSlots] != 0 {
+				t.Errorf("edge slot double charged a profiled group: %d", got[EdgeSlots])
+			}
+		})
+	}
+
+	p := fixture(t, lesson(2, 2, 1, "seminar"))
+	p.Groups[0].Course, p.Groups[0].StudyForm, p.Groups[0].EducationLevel = 1, "full_time", "bachelor"
+	s := engine.NewSchedule(p)
+	a := engine.Assignment{Placed: true, Slot: slot(domain.Monday, 6), Room: semA, Duration: 2}
+	if err := s.Set(0, a); err != nil {
+		t.Fatal(err)
+	}
+	got := New(p).Full(s)
+	if got[StudyPeriod] != 23 || got[EdgeSlots] != 0 {
+		t.Fatalf("two-pair block penalties = study %d, edge %d; want 23, 0", got[StudyPeriod], got[EdgeSlots])
+	}
+}
+
+func TestStudyPeriodMixedStreamUsesStudentComposition(t *testing.T) {
+	in := engine.Input{
+		Grid:      domain.Grid{Days: 6, PeriodsPerDay: 7},
+		Buildings: []engine.Building{{ID: 1, Name: "A"}},
+		Rooms:     []engine.RoomInput{{ID: 1, Name: "A-sem", Building: 1, Type: "seminar", Capacity: 40}},
+		Teachers:  []engine.TeacherInput{{ID: 1, Name: "T"}},
+		Groups: []engine.Group{
+			{ID: 1, Name: "full-time", Size: 30, Course: 1, StudyForm: "full_time", EducationLevel: "bachelor"},
+			{ID: 2, Name: "part-time", Size: 10, Course: 1, StudyForm: "part_time", EducationLevel: "bachelor"},
+		},
+		Disciplines: []engine.Discipline{{ID: 1, Name: "D"}},
+		Lessons: []engine.LessonInput{{ID: 1, Item: 1, Discipline: 1, Kind: "seminar", Teacher: 1, RoomType: "seminar",
+			Audience: domain.Audience{domain.WholeGroup(1), domain.WholeGroup(2)}}},
+	}
+	p, err := engine.NewProblem(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := engine.NewSchedule(p)
+	place(t, s, 0, slot(domain.Tuesday, 7), 0)
+	got := New(p).Full(s)
+	if got[StudyPeriod] != 11 || got[EdgeSlots] != 0 {
+		t.Fatalf("mixed stream penalties = study %d, edge %d; want composition-weighted 11, 0", got[StudyPeriod], got[EdgeSlots])
+	}
 }
 
 func TestLessonCriteria(t *testing.T) {
@@ -198,7 +372,7 @@ func TestCriterionKeys(t *testing.T) {
 	if _, ok := ParseCriterion("nope"); ok {
 		t.Fatal("unknown key parsed")
 	}
-	if NumCriteria.Key() != "criterion_10" {
+	if NumCriteria.Key() != "criterion_12" {
 		t.Fatal("fallback key")
 	}
 }

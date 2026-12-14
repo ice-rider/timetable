@@ -23,7 +23,7 @@ INSERT INTO archived_assignments (schedule_id, placements) VALUES ($1, $2);
 SELECT placements FROM archived_assignments WHERE schedule_id = $1;
 
 -- name: LockCurrentSchedules :many
-SELECT id FROM schedules WHERE NOT archived ORDER BY id FOR UPDATE;
+SELECT id FROM schedules WHERE NOT archived AND NOT hidden_draft ORDER BY id FOR UPDATE;
 
 -- name: HasLinkedUsers :one
 SELECT EXISTS (SELECT FROM users WHERE teacher_id IS NOT NULL OR group_id IS NOT NULL);

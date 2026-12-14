@@ -88,9 +88,17 @@ function LessonCard(props: {
         {l.parity === 'every' && <span className="badge ghost">каждую неделю</span>}
       </div>
       <div className="lesson-title">{l.discipline}</div>
-      {kind !== 'teacher' && <div className="small">{l.teachers.join(', ') || '—'}</div>}
+      {kind !== 'teacher' && <div className="small">{teacherTeamLabel(l)}</div>}
       {kind !== 'group' && <div className="small">{l.audience.map((m) => m.group).join(', ')}</div>}
       {kind !== 'room' && <div className="small muted">{where}</div>}
     </div>
   )
+}
+
+function teacherTeamLabel(lesson: Lesson): string {
+  if (lesson.teachers.length === 0) return '—'
+  const names = lesson.teachers.join(', ')
+  return lesson.lesson_type === 'lab' && lesson.teachers.length > 1
+    ? `${names} (все резервируют пару)`
+    : names
 }

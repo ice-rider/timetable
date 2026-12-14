@@ -1,8 +1,5 @@
 -- name: TruncateSeedData :exec
-TRUNCATE assignment_teachers, additional_teachers, archived_assignments, assignment_audience, assignments, search_checkpoints, schedule_jobs, schedules, lessons, curriculum_audience,
-    curriculum_items, room_availability, rooms, buildings, room_types, periods, time_grid,
-    teacher_availability
-    RESTART IDENTITY;
+SELECT reset_seed_data();
 
 -- name: DeleteSeedGroups :exec
 DELETE FROM groups;
@@ -27,3 +24,6 @@ ALTER TABLE disciplines ALTER COLUMN id RESTART WITH 1;
 
 -- name: SetCurriculumSemesterHours :exec
 UPDATE curriculum_items SET semester_hours = $2 WHERE id = $1;
+
+-- name: SetCurriculumPreferences :exec
+UPDATE curriculum_items SET preferred_slots = $2, display_room = $3 WHERE id = $1;

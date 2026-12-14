@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/constraints"
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 )
@@ -110,6 +111,133 @@ func Check(s *engine.Schedule, pol Policy) []Violation {
 	return c.out
 }
 
+// CheckInvolving checks the hard-rule scopes touched by the given lessons. It includes
+// overlapping resource users and the complete same-day curriculum/resource scopes needed
+// for H8, then returns only violations involving a requested lesson.
+func CheckInvolving(s *engine.Schedule, pol Policy, lessons ...int32) []Violation {
+	if len(lessons) == 0 {
+		return nil
+	}
+	selected := make([]bool, len(s.P.Lessons))
+	for _, l := range lessons {
+		if l >= 0 && int(l) < len(selected) {
+			selected[l] = true
+		}
+	}
+	for _, target := range lessons {
+		if target < 0 || int(target) >= len(selected) {
+			continue
+		}
+		for i := range s.P.Lessons {
+			if !selected[i] && relatedHardScope(s, target, int32(i)) {
+				selected[i] = true
+			}
+		}
+	}
+	queue := make([]int32, 0, len(selected))
+	for l, include := range selected {
+		if include {
+			queue = append(queue, int32(l))
+		}
+	}
+	for head := 0; head < len(queue); head++ {
+		target := queue[head]
+		if target < 0 || int(target) >= len(selected) {
+			continue
+		}
+		for i := range s.P.Lessons {
+			if selected[i] || !overlappingHardScope(s, target, int32(i)) {
+				continue
+			}
+			selected[i] = true
+			queue = append(queue, int32(i))
+		}
+	}
+	c := checker{s: s, p: s.P, pol: pol, selected: selected}
+	c.conflicts()
+	c.perLesson()
+	if s.Semester == nil {
+		c.sameDay()
+	} else {
+		c.semesterRules()
+	}
+	slices.SortStableFunc(c.out, func(a, b Violation) int { return int(a.Rule) - int(b.Rule) })
+	return Involving(c.out, lessons...)
+}
+
+func relatedHardScope(s *engine.Schedule, a, b int32) bool {
+	pa, pb := s.Assignment(a), s.Assignment(b)
+	if !pa.Placed || !pb.Placed {
+		return false
+	}
+	la, lb := s.P.Lessons[a], s.P.Lessons[b]
+	if pa.Overlaps(pb) {
+		if pa.Room != engine.None && pa.Room == pb.Room ||
+			intersects(la.Teachers, lb.Teachers) || lessonsShareStudents(s.P, la, lb) {
+			return true
+		}
+	}
+	if pa.Slot.Day != pb.Slot.Day || pa.WeekMask()&pb.WeekMask() == 0 {
+		return false
+	}
+	if la.Item == lb.Item || (s.P.MaxLessonsPerDay > 0 || s.Semester != nil) &&
+		(intersects(la.Teachers, lb.Teachers) || lessonsShareStudents(s.P, la, lb)) {
+		return true
+	}
+	return false
+}
+
+func overlappingHardScope(s *engine.Schedule, a, b int32) bool {
+	pa, pb := s.Assignment(a), s.Assignment(b)
+	if !pa.Placed || !pb.Placed || !pa.Overlaps(pb) {
+		return false
+	}
+	la, lb := s.P.Lessons[a], s.P.Lessons[b]
+	return pa.Room != engine.None && pa.Room == pb.Room ||
+		intersects(la.Teachers, lb.Teachers) || lessonsShareStudents(s.P, la, lb)
+}
+
+func intersects(a, b []int32) bool {
+	for _, x := range a {
+		if slices.Contains(b, x) {
+			return true
+		}
+	}
+	return false
+}
+
+func lessonsShareStudents(p *engine.Problem, a, b engine.Lesson) bool {
+	for _, ua := range a.Units {
+		x := p.Units[ua]
+		for _, ub := range b.Units {
+			y := p.Units[ub]
+			if x.Group == y.Group && unitsOverlap(x, y) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// PlacementIssue evaluates one tentative placement with the same hard rules used
+// by review and manual edits. The source schedule is left untouched.
+func PlacementIssue(s *engine.Schedule, lesson int32, assignment engine.Assignment) *Violation {
+	candidate := s.Clone()
+	if err := candidate.Set(lesson, assignment); err != nil {
+		return &Violation{Rule: H4Availability, Lessons: []int32{lesson}, Message: err.Error()}
+	}
+	violations := Involving(Check(candidate, Policy{H7Completeness: Off}), lesson)
+	violations = slices.DeleteFunc(violations, func(v Violation) bool {
+		// Room type, capacity and equipment are candidate-domain filters in generation;
+		// placement validation is for dynamic resource conflicts and availability.
+		return v.Strictness != Hard || v.Rule == H5RoomType || v.Rule == H6Capacity || v.Rule == H7Completeness || v.Rule == SemesterPlacement
+	})
+	if len(violations) == 0 {
+		return nil
+	}
+	return &violations[0]
+}
+
 // ConflictCount counts hard conflicts separately from hours that remain unplaced.
 func ConflictCount(vs []Violation) int {
 	var count int
@@ -145,14 +273,20 @@ func Split(vs []Violation) (hardOnes, heavySoft []Violation) {
 }
 
 type checker struct {
-	s   *engine.Schedule
-	p   *engine.Problem
-	pol Policy
-	out []Violation
+	s        *engine.Schedule
+	p        *engine.Problem
+	pol      Policy
+	out      []Violation
+	selected []bool
 }
 
+func (c *checker) include(l int32) bool { return c.selected == nil || c.selected[l] }
+
 func (c *checker) add(v Violation) {
-	st := c.pol.Of(v.Rule)
+	st, explicit := c.pol[v.Rule]
+	if !explicit && c.s.Semester != nil && c.s.Semester.Config.RuleVersion >= constraints.Current && v.Rule == LessonOrder {
+		st = HeavySoft
+	}
 	if st == Off {
 		return
 	}
@@ -180,6 +314,9 @@ func (c *checker) conflicts() {
 	}
 	for li := range c.p.Lessons {
 		l := int32(li)
+		if !c.include(l) {
+			continue
+		}
 		a := c.s.Assignment(l)
 		if !a.Placed {
 			continue
@@ -213,6 +350,9 @@ func (c *checker) conflicts() {
 				if !c.s.Assignment(a).Overlaps(c.s.Assignment(b)) {
 					continue
 				}
+				if k.kind == TeacherResource && sharedOnlinePEEvent(c.s, a, b) {
+					continue
+				}
 				if k.kind == GroupResource && !c.audiencesOverlapIn(a, b, k.resource) {
 					continue
 				}
@@ -229,6 +369,14 @@ func (c *checker) conflicts() {
 		slices.Sort(lessons)
 		c.add(c.conflictViolation(k, lessons))
 	}
+}
+
+func sharedOnlinePEEvent(s *engine.Schedule, a, b int32) bool {
+	if s.Semester == nil || s.Semester.Plans[a].EventKind != "pe_online" || s.Semester.Plans[b].EventKind != "pe_online" {
+		return false
+	}
+	x, y := s.Assignment(a), s.Assignment(b)
+	return x.Slot.Day == y.Slot.Day && x.Slot.Period == y.Slot.Period && x.Slot.Parity == y.Slot.Parity && x.Weeks == y.Weeks && x.Length() == y.Length()
 }
 
 func (c *checker) conflictViolation(k bucketKey, lessons []int32) Violation {
@@ -292,6 +440,9 @@ func unitsOverlap(x, y engine.Unit) bool {
 func (c *checker) perLesson() {
 	for li := range c.p.Lessons {
 		l := int32(li)
+		if !c.include(l) {
+			continue
+		}
 		if c.s.Semester != nil && c.s.Semester.Plans[l].Duration == 0 {
 			continue
 		}
@@ -318,7 +469,7 @@ func (c *checker) perLesson() {
 			}
 
 		}
-		if !les.RequiresRoom() {
+		if !c.s.LessonRequiresRoom(l) {
 			continue
 		}
 		if a.Room == engine.None {
@@ -369,6 +520,9 @@ func (c *checker) sameDay() {
 	var loadKeys []dayKey
 	for li := range c.p.Lessons {
 		l := int32(li)
+		if !c.include(l) {
+			continue
+		}
 		a := c.s.Assignment(l)
 		if !a.Placed {
 			continue

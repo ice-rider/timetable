@@ -32,7 +32,11 @@ export function LessonCard({
     group: member.group,
     part: member.subgroup ?? undefined,
   }))
-  const teachers = lesson.teachers.join(', ')
+  const teacherNames = lesson.teachers.join(', ')
+  const teachers =
+    lesson.lesson_type === 'lab' && lesson.teachers.length > 1
+      ? `${teacherNames} (все резервируют пару)`
+      : teacherNames
   const people =
     variant === 'room'
       ? [groups, teachers].filter(Boolean).join(' · ')

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import type { GenerationJob } from '@/entities/generation-job'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SchedulerPage } from './index.ts'
@@ -20,17 +20,20 @@ const user = {
   display_name: 'Диспетчер',
 }
 
-function renderPage() {
+function renderPage(path = '/make-timetable/review?profile_id=1') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  render(
-    <MemoryRouter initialEntries={['/make-timetable']}>
-      <QueryClientProvider client={queryClient}>
-        <SchedulerPage />
-      </QueryClientProvider>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [{ path: '/make-timetable/:step', element: <SchedulerPage /> }],
+    { initialEntries: [path] },
   )
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  return router
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -43,6 +46,41 @@ function jsonResponse(body: unknown, status = 200): Response {
 function workspaceResponse(path: string): Response {
   if (path === '/api/auth/me') return jsonResponse(user)
   if (path === '/api/demo/dataset') return jsonResponse({ enabled: false })
+  if (path === '/api/dataset/replacement-impact') return jsonResponse({ active_dataset_version_id: 1, schedules_to_archive: 0, description: 'No schedules to archive.' })
+  if (path === '/api/weight-profiles') return jsonResponse([{
+    id: 1,
+    name: 'Стандартный профиль',
+    weights: {},
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  }])
+  if (path === '/api/scenarios/1') return jsonResponse({
+    id: 1,
+    name: 'Synthetic scenario',
+    dataset_version_id: 1,
+    academic_period: '2026/27',
+    weight_profile_id: 1,
+    seed: 1,
+    root_version_id: 1,
+  })
+  if (path === '/api/scenarios/1/layers') return jsonResponse({
+    scenario_id: 1,
+    current_layer: 'full_time',
+    revision: 0,
+  })
+  if (path === '/api/scenarios/1/versions' || path === '/api/scenarios/1/history') return jsonResponse([
+    { id: 1, scenario_id: 1, kind: 'root' },
+  ])
+  if (path === '/api/scenarios/1/draft') return jsonResponse({
+    scenario_id: 1,
+    base_version_id: 1,
+    base_schedule_id: 7,
+    revision: 0,
+    changes: [],
+    can_undo: false,
+    can_redo: false,
+    stale: false,
+  })
   if (path === '/api/groups') return jsonResponse([{ id: 1 }])
   if (path === '/api/teachers') return jsonResponse([{ id: 1 }])
   if (path === '/api/rooms') return jsonResponse([{ id: 1 }])
@@ -121,6 +159,24 @@ describe('SchedulerPage', () => {
     vi.unstubAllGlobals()
   })
 
+  it('navigates through all workflow steps while preserving scenario and profile in the URL', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => Promise.resolve(workspaceResponse(String(input)))))
+    const router = renderPage('/make-timetable/review?scenario_id=1&profile_id=1&dataset_version_id=1')
+    const steps = [
+      ['Загрузка', 'upload'], ['Сверка', 'reconcile'], ['Правила', 'settings'],
+      ['Очная форма', 'full-time'], ['Очно-заочная', 'part-time'],
+      ['Заочная форма', 'distance'], ['Проверка', 'review'],
+    ] as const
+    const navigation = await screen.findByRole('navigation', { name: 'Этапы планирования' })
+    for (const [label, step] of steps) {
+      fireEvent.click(within(navigation).getByRole('button', { name: new RegExp(label) }))
+      await waitFor(() => expect(router.state.location.pathname).toBe(`/make-timetable/${step}`))
+      expect(router.state.location.search).toContain('scenario_id=1')
+      expect(router.state.location.search).toContain('profile_id=1')
+      expect(within(navigation).getByRole('button', { name: new RegExp(label) })).toHaveAttribute('aria-current', 'step')
+    }
+  })
+
   it('authenticates an administrator and opens the workspace', async () => {
     vi.stubGlobal(
       'fetch',
@@ -173,6 +229,8 @@ describe('SchedulerPage', () => {
     )
     renderPage()
 
+    expect(await screen.findByRole('button', { name: /Проверка/ })).toHaveAttribute('aria-current', 'step')
+    expect(await screen.findByRole('combobox', { name: 'Выбрать сохранённое расписание' })).toBeInTheDocument()
     expect(await screen.findByRole('status')).toHaveTextContent(/Архивное расписание/)
     expect(screen.getByRole('option', { name: /архив/i })).toBeInTheDocument()
     expect(await screen.findByText('Алгебра')).toBeInTheDocument()
@@ -301,11 +359,11 @@ describe('SchedulerPage', () => {
         return Promise.resolve(workspaceResponse(path))
       }),
     )
-    renderPage()
+    renderPage('/make-timetable/upload?profile_id=1')
 
     fireEvent.click(await screen.findByRole('button', { name: 'Загрузить демо-данные' }))
 
-    expect(await screen.findByText(/Демо-данные загружены: 20 групп/)).toBeInTheDocument()
+    expect(await screen.findAllByText(/Демо-данные загружены: 20 групп/)).not.toHaveLength(0)
     expect(window.confirm).toHaveBeenCalledOnce()
   })
 
@@ -369,7 +427,7 @@ describe('SchedulerPage', () => {
         return Promise.resolve(workspaceResponse(path))
       }),
     )
-    renderPage()
+    renderPage('/make-timetable/full-time?profile_id=1')
 
     expect(await screen.findByText(/осталось около 23 сек/)).toBeInTheDocument()
     expect(
@@ -406,7 +464,7 @@ describe('SchedulerPage', () => {
       if (path === `/api/schedule-jobs/${job.id}`) return jsonResponse(job)
       return workspaceResponse(path)
     })
-    renderPage()
+    renderPage('/make-timetable/full-time?profile_id=1')
 
     expect(await screen.findByText('Прошло 5 мин 00 сек · до остановки')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Остановить и сохранить' })).toBeInTheDocument()
@@ -455,11 +513,11 @@ describe('SchedulerPage', () => {
         })
       return workspaceResponse(path)
     })
-    renderPage()
+    renderPage('/make-timetable/full-time?scenario_id=1&profile_id=1')
 
+    const startButton = await screen.findByRole('button', { name: /Начать слой · Очная форма/ })
     fireEvent.change(await screen.findByLabelText('Лимит времени'), { target: { value: 'custom' } })
     const minutesInput = screen.getByLabelText('Минуты (целое число)')
-    const startButton = screen.getByRole('button', { name: 'Запустить генерацию' })
     await waitFor(() => expect(startButton).toBeEnabled())
     for (const invalid of ['', '0', '1.5', '35791395']) {
       fireEvent.change(minutesInput, { target: { value: invalid } })
@@ -513,13 +571,13 @@ describe('SchedulerPage', () => {
         })
       return workspaceResponse(path)
     })
-    renderPage()
+    renderPage('/make-timetable/full-time?scenario_id=1&profile_id=1')
 
+    const startButton = await screen.findByRole('button', { name: /Начать слой · Очная форма/ })
     fireEvent.change(await screen.findByLabelText('Лимит времени'), { target: { value: 'custom' } })
     fireEvent.change(screen.getByLabelText('Минуты (целое число)'), { target: { value: '' } })
     const unlimitedMode = await screen.findByRole('radio', { name: 'Работать до остановки' })
     fireEvent.click(unlimitedMode)
-    const startButton = screen.getByRole('button', { name: 'Запустить генерацию' })
     await waitFor(() => expect(startButton).toBeEnabled())
     fireEvent.click(startButton)
     await waitFor(() => expect(requestBody).toBeDefined())

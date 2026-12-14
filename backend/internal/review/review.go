@@ -19,18 +19,19 @@ import (
 
 // Report is the result of a review.
 type Report struct {
-	Source     ttx.Source    `json:"source"`
-	Periods    []ttx.Period  `json:"periods"`
-	Stats      Stats         `json:"stats"`
-	Lessons    []ttx.Lesson  `json:"lessons"`
-	Rooms      []ttx.Room    `json:"rooms"`
-	Violations []Violation   `json:"violations"`
-	Soft       []Criterion   `json:"soft"`
-	SoftTotal  float64       `json:"soft_total"`
-	Groups     []EntityScore `json:"groups"`
-	Teachers   []EntityScore `json:"teachers"`
-	Issues     []ttx.Issue   `json:"issues"`
-	Notes      []string      `json:"notes"`
+	Source        ttx.Source    `json:"source"`
+	Periods       []ttx.Period  `json:"periods"`
+	Stats         Stats         `json:"stats"`
+	Lessons       []ttx.Lesson  `json:"lessons"`
+	Rooms         []ttx.Room    `json:"rooms"`
+	Violations    []Violation   `json:"violations"`
+	Soft          []Criterion   `json:"soft"`
+	SoftTotal     float64       `json:"soft_total"`
+	Groups        []EntityScore `json:"groups"`
+	Teachers      []EntityScore `json:"teachers"`
+	Issues        []ttx.Issue   `json:"issues"`
+	Notes         []string      `json:"notes"`
+	RoomAnalytics RoomAnalytics `json:"room_analytics"`
 }
 
 // Stats counts what the batch contains.
@@ -152,6 +153,8 @@ func Analyze(b *ttx.Batch, opts ...AnalyzeOption) (*Report, error) {
 	r.softCriteria(m, p, s, cfg.Weights)
 	r.scores(m, p, s, vs)
 	r.Notes = m.notes()
+	r.RoomAnalytics = analyzeRooms(b)
+	r.Notes = append(r.Notes, r.RoomAnalytics.Limitations...)
 	if r.Issues == nil {
 		r.Issues = []ttx.Issue{}
 	}

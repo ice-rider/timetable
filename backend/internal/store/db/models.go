@@ -392,6 +392,13 @@ type Building struct {
 	Address string
 }
 
+type CompactedScheduleState struct {
+	ScheduleID       int64
+	DatasetVersionID int64
+	RecordID         int64
+	CompactedAt      pgtype.Timestamptz
+}
+
 type CurriculumAudience struct {
 	CurriculumItemID int64
 	GroupID          int64
@@ -410,6 +417,9 @@ type CurriculumItem struct {
 	SemesterHours     pgtype.Int4
 	RequiredEquipment []string
 	LocationKind      string
+	DepartmentKey     pgtype.Text
+	PreferredSlots    []byte
+	DisplayRoom       string
 }
 
 type DatasetDocument struct {
@@ -439,8 +449,33 @@ type DatasetVersion struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+type DatedTeacherBlock struct {
+	TeacherID   int64
+	Source      string
+	MeetingDate pgtype.Date
+	Period      int16
+}
+
+type Department struct {
+	Key        string
+	Name       string
+	FacultyKey pgtype.Text
+}
+
+type DepartmentAlias struct {
+	DepartmentKey string
+	Alias         string
+	Normalized    string
+	Verified      bool
+}
+
 type Discipline struct {
 	ID   int64
+	Name string
+}
+
+type Faculty struct {
+	Key  string
 	Name string
 }
 
@@ -457,10 +492,37 @@ type Group struct {
 	CalendarKey    string
 }
 
+type GroupCalendar struct {
+	Key     string
+	Payload []byte
+}
+
 type GroupDivision struct {
 	GroupID  int64
 	Division string
 	Idx      int16
+}
+
+type HistoricalMatch struct {
+	ID               int64
+	SourceID         int64
+	HistoricalID     string
+	Historical       []byte
+	ActivityID       pgtype.Text
+	State            string
+	Confidence       float64
+	Manual           bool
+	DatasetVersionID int64
+	Provenance       []byte
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type HistoricalSource struct {
+	ID               int64
+	Name             string
+	SourceVersion    string
+	DatasetVersionID int64
+	CreatedAt        pgtype.Timestamptz
 }
 
 type IssueDecision struct {
@@ -484,40 +546,99 @@ type Period struct {
 	EndsAt   pgtype.Time
 }
 
+type PlanningApproval struct {
+	ScenarioID int64
+	VersionID  int64
+	ApprovedBy int64
+	ApprovedAt pgtype.Timestamptz
+}
+
 type PlanningDraft struct {
-	ScenarioID    int64
-	BaseVersionID int64
-	Revision      int64
-	Changes       []byte
+	ScenarioID             int64
+	BaseVersionID          int64
+	Revision               int64
+	Changes                []byte
+	BaseScheduleID         pgtype.Int8
+	Operations             []byte
+	Cursor                 int32
+	MaterializedScheduleID pgtype.Int8
+}
+
+type PlanningLayerState struct {
+	ScenarioID       int64
+	CurrentLayer     string
+	ActiveJobID      pgtype.Text
+	ParentScheduleID pgtype.Int8
+	VucVersionID     pgtype.Int8
+	Revision         int64
+	UpdatedAt        pgtype.Timestamptz
+	CurrentVersionID int64
 }
 
 type PlanningScenario struct {
+	ID                     int64
+	OwnerID                int64
+	RequestID              string
+	Name                   string
+	DatasetVersionID       int64
+	WeightProfileID        int64
+	WeightsSnapshot        []byte
+	Seed                   int64
+	CreatedAt              pgtype.Timestamptz
+	BranchParentScenarioID pgtype.Int8
+	BranchParentVersionID  pgtype.Int8
+}
+
+type PlanningStateCheckpoint struct {
+	VersionID int64
+	RecordID  int64
+	Reason    string
+	CreatedAt pgtype.Timestamptz
+}
+
+type PlanningStateRecord struct {
 	ID               int64
-	OwnerID          int64
-	RequestID        string
-	Name             string
 	DatasetVersionID int64
-	WeightProfileID  int64
-	WeightsSnapshot  []byte
-	Seed             int64
+	CalendarHash     string
+	ContentHash      string
+	RecordKind       string
+	ParentRecordID   pgtype.Int8
+	DeltaDepth       int32
+	Payload          []byte
 	CreatedAt        pgtype.Timestamptz
 }
 
 type PlanningVersion struct {
-	ID         int64
-	ScenarioID int64
-	ParentID   pgtype.Int8
-	Kind       string
-	CreatedAt  pgtype.Timestamptz
+	ID                 int64
+	ScenarioID         int64
+	ParentID           pgtype.Int8
+	Kind               string
+	CreatedAt          pgtype.Timestamptz
+	VucDay             pgtype.Text
+	Layer              pgtype.Text
+	ScheduleID         pgtype.Int8
+	VucVersionID       pgtype.Int8
+	RemainingLessonIds []byte
+	Warnings           []byte
+	Complete           bool
+}
+
+type PlanningVersionState struct {
+	VersionID int64
+	RecordID  int64
+	CreatedAt pgtype.Timestamptz
 }
 
 type Room struct {
-	ID         int64
-	BuildingID int64
-	Name       string
-	RoomType   string
-	Capacity   int32
-	Equipment  []string
+	ID               int64
+	BuildingID       int64
+	Name             string
+	RoomType         string
+	Capacity         int32
+	Equipment        []string
+	SourceDepartment string
+	SourceFloor      string
+	SourceStatus     string
 }
 
 type RoomAvailability struct {
@@ -526,6 +647,19 @@ type RoomAvailability struct {
 	Period int16
 	Parity Parity
 	Status Availability
+}
+
+type RoomDepartmentConfirmation struct {
+	BuildingName    string
+	RoomName        string
+	Shared          bool
+	ConfirmedSource string
+}
+
+type RoomDepartmentMember struct {
+	BuildingName  string
+	RoomName      string
+	DepartmentKey string
 }
 
 type RoomType struct {
@@ -542,6 +676,7 @@ type Schedule struct {
 	TeachingCalendar []byte
 	DatasetVersionID pgtype.Int8
 	Archived         bool
+	HiddenDraft      bool
 }
 
 type ScheduleJob struct {
@@ -576,6 +711,8 @@ type ScheduleJob struct {
 	FinishedAt             pgtype.Timestamptz
 	UpdatedAt              pgtype.Timestamptz
 	ScenarioID             pgtype.Int8
+	Layer                  pgtype.Text
+	CancelRequested        bool
 }
 
 type SearchCheckpoint struct {
@@ -620,6 +757,11 @@ type TeacherAvailability struct {
 	Period    int16
 	Parity    Parity
 	Status    Availability
+}
+
+type TeacherDepartment struct {
+	TeacherID     int64
+	DepartmentKey string
 }
 
 type TimeGrid struct {

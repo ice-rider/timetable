@@ -147,7 +147,7 @@ func (q *Queries) LockActiveDataset(ctx context.Context) (pgtype.Int8, error) {
 }
 
 const lockCurrentSchedules = `-- name: LockCurrentSchedules :many
-SELECT id FROM schedules WHERE NOT archived ORDER BY id FOR UPDATE
+SELECT id FROM schedules WHERE NOT archived AND NOT hidden_draft ORDER BY id FOR UPDATE
 `
 
 func (q *Queries) LockCurrentSchedules(ctx context.Context) ([]int64, error) {

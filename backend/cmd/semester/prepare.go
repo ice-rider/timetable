@@ -14,6 +14,7 @@ import (
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
+	"github.com/istu-pro-dev/timetable/backend/internal/ingest/employment"
 	"github.com/istu-pro-dev/timetable/backend/internal/ingest/sheet"
 	"github.com/istu-pro-dev/timetable/backend/internal/seed"
 )
@@ -58,16 +59,23 @@ type rateInput struct {
 	ref  sourceRef
 }
 
-type reconciliation struct {
-	dataset  *seed.PortableDataset
-	calendar *engine.SemesterConfig
-	issues   []finding
-	rooms    map[string]sourceRef
-	rates    map[domain.TeacherID]rateInput
-	fixed    map[string]map[int]bool
+type employmentInput struct {
+	teacher domain.TeacherID
+	record  employment.Record
+	ref     sourceRef
 }
 
-var requiredSources = []string{"rooms", "part_time", "council", "pe", "military", "history", "pe_semester_6", "advisory"}
+type reconciliation struct {
+	dataset    *seed.PortableDataset
+	calendar   *engine.SemesterConfig
+	issues     []finding
+	rooms      map[string]sourceRef
+	rates      map[domain.TeacherID]rateInput
+	employment []employmentInput
+	fixed      map[string]map[int]bool
+}
+
+var requiredSources = []string{"rooms", "part_time", "employment", "council", "pe", "military", "history", "pe_semester_6", "advisory"}
 
 func prepare(args []string) error {
 	flags := flag.NewFlagSet("semester prepare", flag.ContinueOnError)
@@ -126,7 +134,7 @@ func prepare(args []string) error {
 		return 1
 	})
 	for _, src := range ordered {
-		if !slices.Contains(requiredSources, src.Role) && !slices.Contains([]string{"availability", "exception", "masters"}, src.Role) {
+		if !slices.Contains(requiredSources, src.Role) && !slices.Contains([]string{"availability", "exception", "masters", "employment"}, src.Role) {
 			r.note(sourceRef{Role: src.Role}, "unknown_source_role", "", nil)
 			continue
 		}
@@ -142,6 +150,7 @@ func prepare(args []string) error {
 			r.apply(row.ref, row.values)
 		}
 	}
+	r.applyEmploymentRules()
 	for _, role := range requiredSources {
 		if !provided[role] {
 			r.note(sourceRef{Role: role}, "source_missing", "", nil)
@@ -323,6 +332,8 @@ func (r *reconciliation) apply(ref sourceRef, v map[string]string) {
 		}
 	}
 	switch ref.Role {
+	case "employment":
+		r.addEmployment(ref, v, teacher)
 	case "part_time":
 		rate, err := strconv.ParseFloat(strings.ReplaceAll(v["rate"], ",", "."), 64)
 		if teacher == 0 || err != nil || math.IsNaN(rate) || rate <= 0 || rate > 1 {
@@ -336,11 +347,68 @@ func (r *reconciliation) apply(ref sourceRef, v map[string]string) {
 			return
 		}
 		r.rates[teacher] = rateInput{rate, ref}
-		r.calendar.PartTime = append(r.calendar.PartTime, teacher)
+		r.addPartTime(teacher)
 	case "pe", "pe_semester_6", "advisory":
 		r.addFixed(ref, v, teacher, group)
 	default:
 		r.addRule(ref, v, teacher, group)
+	}
+}
+
+func (r *reconciliation) addEmployment(ref sourceRef, values map[string]string, teacher domain.TeacherID) {
+	if teacher == 0 {
+		return
+	}
+	if values["primary_role"] == "" {
+		r.note(ref, "employment_primary_role_missing", "", nil)
+		return
+	}
+	rate, status := employment.ParseRate(values["rate"])
+	if status == "unresolved_rate" {
+		r.note(ref, "disputed_rate", values["rate"], nil)
+		return
+	}
+	if status == "dismissed" || status == "parental_leave" {
+		r.note(ref, "employment_status_review", status, nil)
+		return
+	}
+	if previous, ok := r.rates[teacher]; ok {
+		if previous.rate != rate {
+			r.note(ref, "disputed_rate", values["rate"], &previous.ref)
+		}
+		return
+	}
+	r.rates[teacher] = rateInput{rate: rate, ref: ref}
+	category := employment.ClassifyRole(values["category"])
+	if category == employment.CategoryUnknown {
+		category = employment.ClassifyRole(values["primary_role"])
+	}
+	record := employment.Record{PrimaryRole: values["primary_role"], SecondaryRole: values["secondary_role"], Rate: rate, Status: status, Category: category}
+	if status == "part_time" {
+		r.addPartTime(teacher)
+		return
+	}
+	if category == employment.CategoryUnknown {
+		r.note(ref, "employment_role_review", values["primary_role"], nil)
+		return
+	}
+	r.employment = append(r.employment, employmentInput{teacher: teacher, record: record, ref: ref})
+}
+
+func (r *reconciliation) applyEmploymentRules() {
+	for _, input := range r.employment {
+		// Explicit manual rules for a teacher take precedence over inferred employment windows.
+		if slices.ContainsFunc(r.calendar.Rules, func(rule engine.SlotRule) bool { return rule.Teacher == input.teacher }) {
+			continue
+		}
+		r.calendar.Rules = append(r.calendar.Rules,
+			employment.AvailabilityRules(input.record, input.teacher, uint8(r.dataset.TimeGrid.Days), uint8(r.dataset.TimeGrid.PeriodsPerDay))...)
+	}
+}
+
+func (r *reconciliation) addPartTime(teacher domain.TeacherID) {
+	if !slices.Contains(r.calendar.PartTime, teacher) {
+		r.calendar.PartTime = append(r.calendar.PartTime, teacher)
 	}
 }
 

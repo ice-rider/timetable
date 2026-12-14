@@ -162,6 +162,23 @@ func TestH1TeacherBusy(t *testing.T) {
 	only(t, filter(Check(s, nil), H1TeacherBusy), H1TeacherBusy, lab1, seminar2)
 }
 
+func TestPlacementIssueUsesFullBlockAndLeavesSourceUntouched(t *testing.T) {
+	p := fixture(t)
+	s := engine.NewSchedule(p)
+	first := engine.Assignment{Placed: true, Slot: slot(domain.Monday, 2), Room: hall, Weeks: 1<<0 | 1<<2, Duration: 2}
+	if err := s.Set(seminar, first); err != nil {
+		t.Fatal(err)
+	}
+	candidate := engine.Assignment{Placed: true, Slot: slot(domain.Monday, 3), Room: semRoom, Weeks: 1 << 2, Duration: 1}
+	issue := PlacementIssue(s, seminar2, candidate)
+	if issue == nil || issue.Rule != H1TeacherBusy {
+		t.Fatalf("placement issue = %+v, want teacher conflict", issue)
+	}
+	if s.Assignment(seminar2).Placed || s.Assignment(seminar).Duration != 2 {
+		t.Fatal("candidate validation mutated source schedule")
+	}
+}
+
 func TestH2GroupBusy(t *testing.T) {
 	p := fixture(t)
 
@@ -438,5 +455,32 @@ func TestTeamOverlapAndAvailability(t *testing.T) {
 	only(t, filter(vs, H1TeacherBusy), H1TeacherBusy, 0, 1)
 	if len(filter(vs, H4Availability)) != 2 {
 		t.Fatal("missing team availability violation")
+	}
+}
+
+func TestVersionedLessonOrderIsPreferenceForNewSchedules(t *testing.T) {
+	p := fixture(t)
+	p.Lessons[seminar].Discipline = p.Lessons[lecture].Discipline
+	s := engine.NewSchedule(p)
+	s.Semester = &engine.Semester{Cycles: []uint64{1}, Plans: make([]engine.LessonPlan, len(p.Lessons))}
+	for _, v := range []struct {
+		lesson int32
+		day    domain.Day
+		room   int32
+	}{{lecture, domain.Wednesday, hall}, {seminar, domain.Monday, semRoom}} {
+		a := engine.Assignment{Placed: true, Slot: slot(v.day, 2), Room: v.room, Weeks: 1, Duration: 1}
+		s.Semester.Plans[v.lesson] = engine.LessonPlan{Duration: 1, Recurrence: []engine.Recurrence{{Weeks: 1}}, Rooms: []int32{v.room}}
+		if err := s.Set(v.lesson, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacy := only(t, filter(Check(s, nil), LessonOrder), LessonOrder, lecture, seminar)
+	if legacy.Strictness != Hard {
+		t.Fatalf("legacy order strictness = %v", legacy.Strictness)
+	}
+	s.Semester.Config.RuleVersion = 1
+	current := only(t, filter(Check(s, nil), LessonOrder), LessonOrder, lecture, seminar)
+	if current.Strictness != HeavySoft || PlacementIssue(s, seminar, s.Assignment(seminar)) != nil {
+		t.Fatalf("new lesson order should be a preference: %+v", current)
 	}
 }

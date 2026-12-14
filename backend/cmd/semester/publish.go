@@ -6,11 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
+	"github.com/istu-pro-dev/timetable/backend/internal/engine/compiler"
 	"github.com/istu-pro-dev/timetable/backend/internal/generation"
 	"github.com/istu-pro-dev/timetable/backend/internal/seed"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
@@ -63,16 +63,14 @@ func publish(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := engine.BuildSemester(p, calendar); err != nil {
+	if _, err := compiler.Compile(ctx, p, calendar); err != nil {
 		return err
 	}
 	// Generation reads this reviewed calendar only in this process. The saved schedule
 	// carries its snapshot, so the web API can read it without the private file.
-	if err := os.Setenv("TIMETABLE_SEMESTER_CONFIG", filepath.Join(*input, "calendar.json")); err != nil {
-		return err
-	}
 	result, err := generation.New(st).Generate(ctx, store.Actor{Type: db.ActorTypeSolver, ID: "semester-preview"}, generation.Options{
-		Name: "Рабочий прогон · ограничения ОФП и советов", Budget: *budget, Parallelism: *workers, Seed: 1,
+		Semester: &calendar,
+		Name:     "Рабочий прогон · ограничения ОФП и советов", Budget: *budget, Parallelism: *workers, Seed: 1,
 	}, nil)
 	if err != nil {
 		return err

@@ -1,5 +1,10 @@
 import ExcelJS from 'exceljs'
 import { lessonAudience, type Schedule } from '@/entities/schedule'
+import { serializeSchedule } from './ttx.ts'
+
+const ROUND_TRIP_COLUMN = 27
+// Keep in sync with the Excel adapter marker in backend/internal/ingest/ingest.go.
+const ROUND_TRIP_MARKER = 'TIMETABLE_TTX_ROUNDTRIP_V1'
 
 const DAYS = [
   { code: 'MO', label: 'ПОНЕДЕЛЬНИК' },
@@ -40,6 +45,19 @@ function parityLabel(parity: 'every' | 'odd' | 'even' | undefined): string {
   return ''
 }
 
+function teacherLabel(lesson: Schedule['lessons'][number]): string {
+  const teachers = lesson.teacher_names?.length ? [...new Set(lesson.teacher_names)] : lesson.teacher ? [lesson.teacher] : []
+  const names = teachers.join(', ')
+  return lesson.teacher_mode === 'reserved_all' && teachers.length > 1 ? `${names} (все резервируют пару)` : names
+}
+
+function locationLabel(lesson: Schedule['lessons'][number]): string {
+  if (lesson.location_kind === 'online') return 'Онлайн'
+  if (lesson.location_kind === 'shared_facility') return lesson.place || 'Общая площадка'
+  if (lesson.location_kind === 'external') return lesson.place || 'Внешняя площадка'
+  return lesson.room || lesson.display_room || ''
+}
+
 function checkExportable(schedule: Schedule): void {
   const unplaced = schedule.lessons.filter((lesson) => !lesson.placed)
   if (unplaced.length > 0) {
@@ -61,6 +79,7 @@ function checkExportable(schedule: Schedule): void {
 
 export function createStudentScheduleWorkbook(schedule: Schedule): ExcelJS.Workbook {
   checkExportable(schedule)
+  const roundTripData = serializeSchedule(schedule)
 
   const lessonsByGroup = new Map<string, GroupLesson[]>()
   for (const lesson of schedule.lessons) {
@@ -118,8 +137,8 @@ export function createStudentScheduleWorkbook(schedule: Schedule): ExcelJS.Workb
           lesson.period,
           lesson.duration,
           lesson.weeks?.join(', '),
-          lesson.room,
-          lesson.teacher,
+          locationLabel(lesson),
+          teacherLabel(lesson),
           lesson.alternating_with,
         ])
       }
@@ -132,6 +151,15 @@ export function createStudentScheduleWorkbook(schedule: Schedule): ExcelJS.Workb
     const sheetName = createUniqueSheetName(group, groupIndex, sheetNames)
     sheetNames.add(sheetName.toLocaleLowerCase('en-US'))
     addGroupWorksheet(workbook, schedule, group, sheetName, lessons)
+  }
+
+  const roundTripSheet = workbook.worksheets.find((sheet) => sheet.name !== 'Учебные недели')
+  if (roundTripSheet) {
+    roundTripSheet.getColumn(ROUND_TRIP_COLUMN).hidden = true
+    roundTripSheet.getCell(1, ROUND_TRIP_COLUMN).value = ROUND_TRIP_MARKER
+    roundTripData.trimEnd().split('\n').forEach((line, index) => {
+      roundTripSheet.getCell(index + 2, ROUND_TRIP_COLUMN).value = line
+    })
   }
 
   return workbook
@@ -249,8 +277,8 @@ function addGroupWorksheet(
             return `${parityLabel(lesson.parity)}${lesson.discipline}${subgroup}`
           }),
           groupLessons.map(({ lesson }) => lessonKindLabel(lesson.kind)),
-          groupLessons.map(({ lesson }) => lesson.teacher),
-          groupLessons.map(({ lesson }) => lesson.room ?? ''),
+          groupLessons.map(({ lesson }) => teacherLabel(lesson)),
+          groupLessons.map(({ lesson }) => locationLabel(lesson)),
           groupLessons.map(() => ''),
         ]
         values.forEach((items, offset) => {

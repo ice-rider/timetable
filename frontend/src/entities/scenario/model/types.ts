@@ -19,5 +19,46 @@ export interface Scenario {
 export interface ScenarioVersion {
   id: number
   scenario_id: number
-  kind: 'root'
+  kind: 'root' | 'result' | 'manual' | 'preview' | 'layer'
+  parent_id?: number
+  vuc_day?: 'MO' | 'TH'
+  vuc_version_id?: number
+  layer?: 'full_time' | 'full_time_part_time' | 'all_forms'
+  schedule_id?: number
+  remaining_lesson_ids?: number[]
+  warnings?: string[]
+  complete?: boolean
+  scenario_name?: string
+  approved?: boolean
+  created_at?: string
+  author?: string
+  placed?: number
+  hard_violations?: number
+  soft_penalty?: number
+}
+
+export interface ForkScenarioInput {
+  request_id: string
+  name: string
+  version_id: number
+}
+
+export interface VUCDayVersionInput {
+  parent_version_id: number
+  day: 'MO' | 'TH'
+}
+
+export type ScenarioLayer = 'full_time' | 'full_time_part_time' | 'all_forms'
+
+export interface ScenarioLayerState {
+  scenario_id: number
+  current_layer: ScenarioLayer | 'complete'
+  active_job_id?: string
+  parent_schedule_id?: number
+  vuc_version_id?: number
+  revision: number
+}
+
+export interface AdvanceScenarioLayerInput {
+  revision: number
 }

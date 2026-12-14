@@ -6,6 +6,7 @@ import { ReportGrid } from './ReportGrid.tsx'
 import { ReportNotes, SoftCriteria } from './ReportQuality.tsx'
 import { ReportSummary } from './ReportSummary.tsx'
 import { ReportViolations } from './ReportViolations.tsx'
+import { RoomAnalytics } from '@/features/room-analytics/RoomAnalytics.tsx'
 
 export function ReportView({ report }: { report: ReviewReport }) {
   const [kind, setKind] = useState<EntityKind>('group')
@@ -35,6 +36,8 @@ export function ReportView({ report }: { report: ReviewReport }) {
   return (
     <>
       <ReportSummary report={report} />
+
+      <RoomAnalytics analytics={report.room_analytics} />
 
       <h2>Сетка</h2>
       <div className="controls">

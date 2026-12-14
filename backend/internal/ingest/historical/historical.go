@@ -45,12 +45,15 @@ type Entry struct {
 	StartTime  string     `json:"start_time,omitempty"`
 	EndTime    string     `json:"end_time,omitempty"`
 	Groups     []string   `json:"groups,omitempty"`
+	Audience   []string   `json:"audience,omitempty"`
 	Discipline string     `json:"discipline,omitempty"`
+	Kind       string     `json:"kind,omitempty"`
 	Teachers   []string   `json:"teachers,omitempty"`
 	Room       string     `json:"room,omitempty"`
 	Note       string     `json:"note,omitempty"`
 	Exceptions []string   `json:"exceptions,omitempty"`
 	Ref        ttx.Ref    `json:"ref"`
+	Refs       []ttx.Ref  `json:"refs,omitempty"`
 }
 
 type SheetReport struct {
@@ -82,9 +85,9 @@ func Inspect(wb *sheet.Workbook) Result {
 	return result
 }
 
-type columns struct{ date, day, period, group, discipline, teacher, room, parity, note, exception int }
+type columns struct{ date, day, period, group, discipline, teacher, room, parity, note, exception, kind int }
 
-func emptyColumns() columns { return columns{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1} }
+func emptyColumns() columns { return columns{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1} }
 
 func inspectSheet(s *sheet.Sheet) (SheetReport, []Entry) {
 	r := SheetReport{Format: FormatUnknown, Status: StatusReview}
@@ -111,10 +114,16 @@ func inspectSheet(s *sheet.Sheet) (SheetReport, []Entry) {
 		var entries []Entry
 		for _, lesson := range b.Lessons {
 			groups := make([]string, 0, len(lesson.Audience))
+			audience := make([]string, 0, len(lesson.Audience))
 			for _, member := range lesson.Audience {
 				groups = append(groups, member.Group)
+				label := member.Group
+				if member.Subgroup != nil {
+					label = fmt.Sprintf("%s/%s/%d", member.Group, member.Division, *member.Subgroup)
+				}
+				audience = append(audience, label)
 			}
-			entries = append(entries, Entry{Parity: lesson.Parity, Day: lesson.Day, Period: lesson.Period, Groups: groups, Discipline: lesson.Discipline, Teachers: slices.Clone(lesson.Teachers), Room: lesson.Room, Note: lesson.Note, Ref: firstRef(lesson.Refs)})
+			entries = append(entries, Entry{Parity: lesson.Parity, Day: lesson.Day, Period: lesson.Period, Groups: groups, Audience: audience, Discipline: lesson.Discipline, Kind: reliableKind(lesson.LessonType), Teachers: slices.Clone(lesson.Teachers), Room: lesson.Room, Note: lesson.Note, Ref: firstRef(lesson.Refs), Refs: slices.Clone(lesson.Refs)})
 		}
 		for _, issue := range b.Issues {
 			r.Ambiguities = append(r.Ambiguities, issue.Message)
@@ -155,6 +164,8 @@ func findHeader(s *sheet.Sheet) (int, columns, int) {
 				c.date = col
 			case has(v, "день", "день недели") && c.day < 0:
 				c.day = col
+			case has(v, "вид занятия", "тип занятия", "вид пары") && c.kind < 0:
+				c.kind = col
 			case has(v, "пара", "время", "№ пары", "номер пары") && c.period < 0:
 				c.period = col
 			case has(v, "группа", "группы", "поток") && c.group < 0:
@@ -174,7 +185,7 @@ func findHeader(s *sheet.Sheet) (int, columns, int) {
 			}
 		}
 		score := 0
-		for _, col := range []int{c.date, c.day, c.period, c.group, c.discipline, c.teacher, c.room, c.parity, c.note, c.exception} {
+		for _, col := range []int{c.date, c.day, c.period, c.group, c.discipline, c.teacher, c.room, c.parity, c.note, c.exception, c.kind} {
 			if col >= 0 {
 				score++
 			}
@@ -254,7 +265,7 @@ func parseRows(s *sheet.Sheet, hdr int, c columns, report *SheetReport) []Entry 
 		day := strings.ToLower(strings.TrimSpace(visible(s, row, c.day)))
 		groupParts, subjectParts := splitParallel(group), splitParallel(discipline)
 		teachers := splitValues(visible(s, row, c.teacher))
-		base := Entry{Date: date, Parity: parity, Day: day, Period: period, StartTime: startTime, EndTime: endTime, Teachers: teachers, Room: strings.TrimSpace(visible(s, row, c.room)), Note: strings.TrimSpace(visible(s, row, c.note)), Exceptions: splitValues(visible(s, row, c.exception)), Ref: ttx.Ref{Sheet: s.Name, Row: row + 1, Col: sheet.ColName(c.group)}}
+		base := Entry{Date: date, Parity: parity, Day: day, Period: period, StartTime: startTime, EndTime: endTime, Teachers: teachers, Room: strings.TrimSpace(visible(s, row, c.room)), Kind: reliableKind(visible(s, row, c.kind)), Note: strings.TrimSpace(visible(s, row, c.note)), Exceptions: splitValues(visible(s, row, c.exception)), Ref: ttx.Ref{Sheet: s.Name, Row: row + 1, Col: sheet.ColName(c.group)}}
 		switch {
 		case len(groupParts) > 1 && len(subjectParts) == len(groupParts):
 			for i := range groupParts {
@@ -278,6 +289,21 @@ func parseRows(s *sheet.Sheet, hdr int, c columns, report *SheetReport) []Entry 
 		}
 	}
 	return entries
+}
+
+// reliableKind only forwards lesson types that match the curriculum's
+// supported kinds. Unknown or broad labels remain unresolved for review.
+func reliableKind(raw string) string {
+	switch normalize(raw) {
+	case "lecture", "лекция", "лекции":
+		return "lecture"
+	case "seminar", "practice", "practical", "практика", "практические занятия", "семинар":
+		return "seminar"
+	case "lab", "laboratory", "лабораторная", "лабораторные занятия":
+		return "lab"
+	default:
+		return ""
+	}
 }
 
 func firstRef(refs []ttx.Ref) ttx.Ref {

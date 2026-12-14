@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createScenarioRoot = `-- name: CreateScenarioRoot :one
@@ -18,6 +20,49 @@ func (q *Queries) CreateScenarioRoot(ctx context.Context, scenarioID int64) (int
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const createScenarioVUCDayVersion = `-- name: CreateScenarioVUCDayVersion :one
+INSERT INTO planning_versions (scenario_id,parent_id,kind,vuc_day)
+SELECT s.id,pv.id,'manual',$1::text
+FROM planning_scenarios s
+JOIN planning_versions pv ON pv.id=$2 AND pv.scenario_id=s.id AND pv.kind='root'
+WHERE s.id=$3 AND s.owner_id=$4
+  AND $1::text IN ('MO','TH')
+RETURNING id,scenario_id,parent_id,kind,vuc_day
+`
+
+type CreateScenarioVUCDayVersionParams struct {
+	VucDay          string
+	ParentVersionID int64
+	ScenarioID      int64
+	OwnerID         int64
+}
+
+type CreateScenarioVUCDayVersionRow struct {
+	ID         int64
+	ScenarioID int64
+	ParentID   pgtype.Int8
+	Kind       string
+	VucDay     pgtype.Text
+}
+
+func (q *Queries) CreateScenarioVUCDayVersion(ctx context.Context, arg CreateScenarioVUCDayVersionParams) (CreateScenarioVUCDayVersionRow, error) {
+	row := q.db.QueryRow(ctx, createScenarioVUCDayVersion,
+		arg.VucDay,
+		arg.ParentVersionID,
+		arg.ScenarioID,
+		arg.OwnerID,
+	)
+	var i CreateScenarioVUCDayVersionRow
+	err := row.Scan(
+		&i.ID,
+		&i.ScenarioID,
+		&i.ParentID,
+		&i.Kind,
+		&i.VucDay,
+	)
+	return i, err
 }
 
 const getScenarioByRequest = `-- name: GetScenarioByRequest :one
@@ -67,7 +112,7 @@ func (q *Queries) InsertScenario(ctx context.Context, arg InsertScenarioParams) 
 }
 
 const listScenarioVersions = `-- name: ListScenarioVersions :many
-SELECT v.id,v.scenario_id,v.kind FROM planning_versions v
+SELECT v.id,v.scenario_id,v.kind,v.parent_id,v.vuc_day,v.layer,v.schedule_id,v.vuc_version_id,v.remaining_lesson_ids,v.warnings,v.complete FROM planning_versions v
 JOIN planning_scenarios s ON s.id=v.scenario_id
 WHERE s.id=$1 AND s.owner_id=$2 ORDER BY v.id
 `
@@ -78,9 +123,17 @@ type ListScenarioVersionsParams struct {
 }
 
 type ListScenarioVersionsRow struct {
-	ID         int64
-	ScenarioID int64
-	Kind       string
+	ID                 int64
+	ScenarioID         int64
+	Kind               string
+	ParentID           pgtype.Int8
+	VucDay             pgtype.Text
+	Layer              pgtype.Text
+	ScheduleID         pgtype.Int8
+	VucVersionID       pgtype.Int8
+	RemainingLessonIds []byte
+	Warnings           []byte
+	Complete           bool
 }
 
 func (q *Queries) ListScenarioVersions(ctx context.Context, arg ListScenarioVersionsParams) ([]ListScenarioVersionsRow, error) {
@@ -92,7 +145,19 @@ func (q *Queries) ListScenarioVersions(ctx context.Context, arg ListScenarioVers
 	items := []ListScenarioVersionsRow{}
 	for rows.Next() {
 		var i ListScenarioVersionsRow
-		if err := rows.Scan(&i.ID, &i.ScenarioID, &i.Kind); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.ScenarioID,
+			&i.Kind,
+			&i.ParentID,
+			&i.VucDay,
+			&i.Layer,
+			&i.ScheduleID,
+			&i.VucVersionID,
+			&i.RemainingLessonIds,
+			&i.Warnings,
+			&i.Complete,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

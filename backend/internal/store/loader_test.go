@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -92,5 +93,46 @@ func TestLoadProblemAndSchedule(t *testing.T) {
 	lecture, _ := p.LessonIndex(domain.LessonID(f.lesson.ID))
 	if a := sch.Assignment(lecture); !a.Placed || a.Slot.Day != domain.Tuesday || a.Slot.Period != 3 {
 		t.Fatalf("lecture assignment = %+v", a)
+	}
+}
+
+func TestLoadProblemExcludesExplicitlyInactiveRooms(t *testing.T) {
+	s := storetest.New(t)
+	ctx := t.Context()
+	f := newFixture(ctx, t, s.Queries)
+	statuses := []string{"repair", "unavailable", "unknown", "retired"}
+	var inactiveIDs []int64
+	for i, status := range statuses {
+		room, err := s.CreateRoom(ctx, db.CreateRoomParams{BuildingID: f.room.BuildingID, Name: fmt.Sprintf("inactive-%d", i), RoomType: "lecture", Capacity: 60})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetRoomSource(ctx, db.SetRoomSourceParams{ID: room.ID, SourceStatus: status}); err != nil {
+			t.Fatal(err)
+		}
+		inactiveIDs = append(inactiveIDs, room.ID)
+	}
+	available, err := s.CreateRoom(ctx, db.CreateRoomParams{BuildingID: f.room.BuildingID, Name: "active-source", RoomType: "lecture", Capacity: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRoomSource(ctx, db.SetRoomSourceParams{ID: available.ID, SourceStatus: "operational"}); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := s.LoadProblem(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.RoomIndex(domain.RoomID(f.room.ID)); !ok {
+		t.Fatal("manually created room with no source status was dropped")
+	}
+	if _, ok := p.RoomIndex(domain.RoomID(available.ID)); !ok {
+		t.Fatal("explicitly operational room was dropped")
+	}
+	for _, id := range inactiveIDs {
+		if _, ok := p.RoomIndex(domain.RoomID(id)); ok {
+			t.Errorf("inactive source room %d entered the solver domain", id)
+		}
 	}
 }

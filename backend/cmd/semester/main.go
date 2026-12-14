@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
+	"github.com/istu-pro-dev/timetable/backend/internal/engine/compiler"
 	"github.com/istu-pro-dev/timetable/backend/internal/generation"
 	"github.com/istu-pro-dev/timetable/backend/internal/seed"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
@@ -79,6 +80,7 @@ func verify(ctx context.Context, args []string) error {
 	budget := flags.Duration("budget", time.Minute, "generation budget per worker count")
 	workers := flags.Int("workers", 1, "worker count for this isolated process")
 	preflight := flags.Bool("preflight", false, "validate the imported dataset and calendar without generating")
+	compareVUC := flags.Bool("compare-vuc", false, "compare Monday and Thursday for VUC with identical seed and budget")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -113,21 +115,47 @@ func verify(ctx context.Context, args []string) error {
 		return errors.New("dataset could not be loaded; see the local preflight report")
 	}
 	p, err := st.LoadProblem(ctx)
+	var compiled *compiler.CompiledProblem
 	if err == nil {
-		_, err = engine.BuildSemester(p, calendar)
+		compiled, err = compiler.Compile(ctx, p, calendar)
 	}
 	if err != nil {
 		_ = saveLocal(*input, "preflight.json", map[string]string{"error": err.Error()})
 		return errors.New("semester preflight failed; see the local preflight report")
 	}
 	if *preflight {
-		return saveLocal(*input, "preflight.json", map[string]string{"status": "passed"})
+		status := "passed"
+		if len(compiled.EmptyDomains) > 0 {
+			status = "empty_domains"
+		}
+		if err := saveLocal(*input, "preflight.json", map[string]any{"status": status, "empty_domains": compiled.EmptyDomains}); err != nil {
+			return err
+		}
+		if status != "passed" {
+			return errors.New("some lessons have no legal candidate; see the local preflight report")
+		}
+		return nil
 	}
-	if err := os.Setenv("TIMETABLE_SEMESTER_CONFIG", filepath.Join(*input, "calendar.json")); err != nil {
-		return err
+	if *compareVUC {
+		comparison, err := generation.CompareVUCDays(ctx, p, calendar, generation.Options{
+			Name: "Сравнение ВУЦ", Budget: *budget, Parallelism: *workers, Seed: 1,
+		})
+		if err != nil {
+			_ = saveLocal(*input, "vuc-day-comparison.json", map[string]string{"error": err.Error()})
+			return errors.New("VUC day comparison failed; see the local report")
+		}
+		if err := saveLocal(*input, "vuc-day-comparison.json", comparison); err != nil {
+			return err
+		}
+		if comparison.Selected == "" {
+			return errors.New("neither VUC day produced a complete schedule; see the local comparison report")
+		}
+		calendar.VUCDay = comparison.Selected
+		return saveLocal(*input, "calendar.json", calendar)
 	}
 	result, err := generation.New(st).Generate(ctx, store.Actor{Type: db.ActorTypeSolver, ID: "semester-acceptance"}, generation.Options{
-		Name: "Приёмка", Budget: *budget, Parallelism: *workers, Seed: 1,
+		Semester: &calendar,
+		Name:     "Приёмка", Budget: *budget, Parallelism: *workers, Seed: 1,
 	}, nil)
 	if err != nil {
 		_ = saveLocal(*input, "preflight.json", map[string]string{"error": err.Error()})

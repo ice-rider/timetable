@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useWeightProfiles, WeightProfileEditor } from '@/features/edit-weight-profile'
 import type { GenerationSettings } from '../model/useGeneration.ts'
 
@@ -9,6 +9,12 @@ type Props = {
   canLoadDemo: boolean
   notice: string
   startError?: string
+  startLabel?: string
+  scenarioProfileId?: number
+  initialProfileId?: number
+  allowStart?: boolean
+  startDisabledReason?: string
+  profiles: ReturnType<typeof useWeightProfiles>
   onStart: (settings: GenerationSettings) => void
 }
 
@@ -19,13 +25,28 @@ export function GenerationForm({
   canLoadDemo,
   notice,
   startError,
+  startLabel = 'Запустить генерацию',
+  scenarioProfileId,
+  initialProfileId,
+  allowStart = true,
+  startDisabledReason,
+  profiles,
   onStart,
 }: Props) {
   const [scheduleName, setScheduleName] = useState('Рабочее расписание')
   const [timeMode, setTimeMode] = useState<'duration' | 'until_stopped'>('duration')
   const [durationChoice, setDurationChoice] = useState('30')
   const [customMinutes, setCustomMinutes] = useState('15')
-  const profiles = useWeightProfiles()
+  const preferredProfileId = scenarioProfileId ?? initialProfileId
+  useEffect(() => {
+    if (
+      preferredProfileId &&
+      profiles.editorProps.profiles.some((profile) => profile.id === preferredProfileId) &&
+      profiles.editorProps.selectedProfileId !== preferredProfileId
+    ) {
+      profiles.editorProps.onSelectProfile(preferredProfileId)
+    }
+  }, [preferredProfileId, profiles.editorProps])
   const minutes = Number(customMinutes)
   const customDurationValid =
     timeMode !== 'duration' ||
@@ -129,14 +150,17 @@ export function GenerationForm({
       <button
         className="primary-button"
         onClick={start}
-        disabled={busy || starting || !lessonCount || !customDurationValid}
+        disabled={busy || starting || !lessonCount || !customDurationValid || !allowStart}
       >
-        {starting ? 'Запускаем…' : busy ? 'Генерация уже выполняется' : 'Запустить генерацию'}
+        {starting ? 'Запускаем…' : busy ? 'Генерация уже выполняется' : startLabel}
         {!busy && !starting && <span aria-hidden="true"> →</span>}
       </button>
+      {!allowStart && startDisabledReason && <p className="muted">{startDisabledReason}</p>}
       <details className="generation-weights">
         <summary>Критерии и профили весов</summary>
-        <WeightProfileEditor {...profiles.editorProps} />
+        {scenarioProfileId ? (
+          <p className="muted">Сценарий использует сохранённый профиль «{profiles.editorProps.profiles.find((profile) => profile.id === scenarioProfileId)?.name ?? scenarioProfileId}». Для смены профиля создайте новый сценарий.</p>
+        ) : <WeightProfileEditor {...profiles.editorProps} />}
         {profiles.saveError && <p className="error">{profiles.saveError.message}</p>}
         {profiles.removeError && <p className="error">{profiles.removeError.message}</p>}
       </details>

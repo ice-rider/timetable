@@ -1,9 +1,11 @@
 package api
 
 import (
-	"github.com/istu-pro-dev/timetable/backend/internal/store/storetest"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/istu-pro-dev/timetable/backend/internal/store/storetest"
 )
 
 func TestGenerationTime(t *testing.T) {
@@ -62,8 +64,27 @@ func TestUntilStoppedQueue(t *testing.T) {
 	if v, _ := m.get(j.ID); v.Status != "running" || v.TimeMode != "until_stopped" {
 		t.Fatal("job ended before stop")
 	}
-	m.stop(j.ID)
-	m.stop(j.ID)
+	type stopResult struct {
+		stopped bool
+		err     error
+	}
+	stops := make(chan stopResult, 2)
+	var stopWG sync.WaitGroup
+	for range 2 {
+		stopWG.Add(1)
+		go func() {
+			defer stopWG.Done()
+			stopped, err := m.requestStop(t.Context(), j.ID)
+			stops <- stopResult{stopped: stopped, err: err}
+		}()
+	}
+	stopWG.Wait()
+	close(stops)
+	for result := range stops {
+		if result.err != nil || !result.stopped {
+			t.Fatalf("concurrent stop was not idempotently accepted: %+v", result)
+		}
+	}
 	v := waitTerminal(t, m, j.ID)
 	rows, err := st.ListSchedules(t.Context())
 	if err != nil || len(rows) != 1 || rows[0].ID != v.ScheduleID || v.Status != "cancelled" {

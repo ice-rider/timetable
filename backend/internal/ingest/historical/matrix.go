@@ -2,6 +2,7 @@ package historical
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/ingest/sheet"
@@ -25,7 +26,10 @@ func matrixEntries(s *sheet.Sheet) (SheetReport, []Entry, bool) {
 				}
 			}
 			if len(columns) > 0 {
-				return numberedBlocks(s, h, columns)
+				report, entries, ok := numberedBlocks(s, h, columns)
+				entries = dedupeMatrixStreams(entries)
+				report.Parsed = len(entries)
+				return report, entries, ok
 			}
 		}
 		var columns []int
@@ -48,13 +52,176 @@ func matrixEntries(s *sheet.Sheet) (SheetReport, []Entry, bool) {
 			}
 		}
 		if dated >= 2 && compact == 0 {
-			return timeBlocks(s, h, columns, FormatDated)
+			report, entries, ok := timeBlocks(s, h, columns, FormatDated)
+			entries = dedupeMatrixStreams(entries)
+			report.Parsed = len(entries)
+			return report, entries, ok
 		}
 		if compact >= 2 && dated == 0 {
-			return timeBlocks(s, h, columns, FormatCompact)
+			report, entries, ok := timeBlocks(s, h, columns, FormatCompact)
+			entries = dedupeMatrixStreams(entries)
+			report.Parsed = len(entries)
+			return report, entries, ok
 		}
 	}
 	return SheetReport{}, nil, false
+}
+
+// dedupeMatrixStreams joins only rows whose scheduling and teaching fields are
+// identical and whose audience groups are disjoint. Uncertain rows stay apart.
+func dedupeMatrixStreams(entries []Entry) []Entry {
+	var out []Entry
+	for _, entry := range entries {
+		entry.Audience = entryAudience(entry)
+		entry.Refs = entryRefs(entry)
+		merged := false
+		for i := range out {
+			if !sameMatrixStream(out[i], entry) {
+				continue
+			}
+			out[i].Groups = uniqueNormalized(append(out[i].Groups, entry.Groups...))
+			out[i].Audience = uniqueNormalized(append(out[i].Audience, entry.Audience...))
+			out[i].Refs = uniqueRefs(append(out[i].Refs, entry.Refs...))
+			if len(out[i].Refs) > 0 {
+				out[i].Ref = out[i].Refs[0]
+			}
+			merged = true
+			break
+		}
+		if !merged {
+			entry.Groups = uniqueNormalized(entry.Groups)
+			entry.Audience = uniqueNormalized(entry.Audience)
+			entry.Refs = uniqueRefs(entry.Refs)
+			if len(entry.Refs) > 0 {
+				entry.Ref = entry.Refs[0]
+			}
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+func sameMatrixStream(a, b Entry) bool {
+	if reliableKind(a.Kind) == "" || !sameMatrixSlot(a, b) ||
+		normalize(a.Discipline) == "" || normalize(a.Discipline) != normalize(b.Discipline) ||
+		reliableKind(a.Kind) != reliableKind(b.Kind) || normalize(a.Room) != normalize(b.Room) ||
+		!sameTeacherSet(a.Teachers, b.Teachers) {
+		return false
+	}
+	left, right := nameSet(a.Groups), nameSet(b.Groups)
+	if len(left) == 0 || len(right) == 0 {
+		return false
+	}
+	for group := range left {
+		if _, overlap := right[group]; overlap {
+			return false
+		}
+	}
+	return true
+}
+
+func sameMatrixSlot(a, b Entry) bool {
+	if (a.Date == nil) != (b.Date == nil) {
+		return false
+	}
+	if a.Date != nil && !a.Date.Equal(*b.Date) {
+		return false
+	}
+	if normalize(a.DateLabel) != normalize(b.DateLabel) || normalize(a.WeekLabel) != normalize(b.WeekLabel) ||
+		normalize(a.Day) != normalize(b.Day) || a.Period != b.Period || normalize(a.Parity) != normalize(b.Parity) ||
+		normalize(a.StartTime) != normalize(b.StartTime) || normalize(a.EndTime) != normalize(b.EndTime) {
+		return false
+	}
+	return a.Date != nil || normalize(a.DateLabel) != "" || (normalize(a.Day) != "" && (a.Period > 0 || normalize(a.StartTime) != ""))
+}
+
+func sameTeacherSet(a, b []string) bool {
+	left, right := nameSetSlice(a), nameSetSlice(b)
+	if len(left) == 0 || len(left) != len(right) {
+		return false
+	}
+	for name, count := range left {
+		if right[name] != count {
+			return false
+		}
+	}
+	return true
+}
+
+func nameSet(names []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if key := normalize(name); key != "" {
+			out[key] = struct{}{}
+		}
+	}
+	return out
+}
+
+func nameSetSlice(names []string) map[string]int {
+	out := make(map[string]int, len(names))
+	for _, name := range names {
+		if key := normalize(name); key != "" {
+			out[key]++
+		}
+	}
+	return out
+}
+
+func uniqueNormalized(names []string) []string {
+	seen := make(map[string]struct{}, len(names))
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		key := normalize(name)
+		if key == "" {
+			continue
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, strings.TrimSpace(name))
+	}
+	return out
+}
+
+func entryAudience(entry Entry) []string {
+	if len(entry.Audience) > 0 {
+		return slices.Clone(entry.Audience)
+	}
+	return slices.Clone(entry.Groups)
+}
+
+func entryRefs(entry Entry) []ttx.Ref {
+	if len(entry.Refs) > 0 {
+		return slices.Clone(entry.Refs)
+	}
+	if entry.Ref.Sheet == "" && entry.Ref.Row == 0 && entry.Ref.Col == "" {
+		return nil
+	}
+	return []ttx.Ref{entry.Ref}
+}
+
+func uniqueRefs(refs []ttx.Ref) []ttx.Ref {
+	seen := make(map[ttx.Ref]struct{}, len(refs))
+	out := make([]ttx.Ref, 0, len(refs))
+	for _, ref := range refs {
+		if _, ok := seen[ref]; ok {
+			continue
+		}
+		seen[ref] = struct{}{}
+		out = append(out, ref)
+	}
+	slices.SortFunc(out, func(a, b ttx.Ref) int {
+		if a.Sheet != b.Sheet {
+			return strings.Compare(a.Sheet, b.Sheet)
+		}
+		if a.Row != b.Row {
+			return a.Row - b.Row
+		}
+		return strings.Compare(a.Col, b.Col)
+	})
+	return out
 }
 
 func matrixReport(s *sheet.Sheet, f Format, entries []Entry, skipped int) (SheetReport, []Entry, bool) {
@@ -83,7 +250,7 @@ func timeBlocks(s *sheet.Sheet, h int, cols []int, f Format) (SheetReport, []Ent
 				skipped++
 				continue
 			}
-			e := Entry{StartTime: start, EndTime: end, Groups: []string{visible(s, h, c)}, Discipline: visible(s, r+1, c), Room: visible(s, r, c+2), Note: visible(s, r, c+3), Ref: ttx.Ref{Sheet: s.Name, Row: r + 1, Col: sheet.ColName(c)}}
+			e := Entry{StartTime: start, EndTime: end, Groups: []string{visible(s, h, c)}, Kind: reliableKind(visible(s, r, c)), Discipline: visible(s, r+1, c), Room: visible(s, r, c+2), Note: visible(s, r, c+3), Ref: ttx.Ref{Sheet: s.Name, Row: r + 1, Col: sheet.ColName(c)}}
 			if r+2 <= s.MaxRow && s.Owner(sheet.Pos{Row: r + 2, Col: c + 1}) == s.Owner(sheet.Pos{Row: r, Col: c + 1}) {
 				e.Teachers = splitValues(visible(s, r+2, c))
 			}
@@ -129,7 +296,7 @@ func numberedBlocks(s *sheet.Sheet, h int, cols []int) (SheetReport, []Entry, bo
 			}
 			start, _ := parseTime(visible(s, r, 2))
 			end, _ := parseTime(visible(s, r, 3))
-			e := Entry{Groups: []string{visible(s, h-1, c)}, Day: visible(s, r, 0), Period: period, StartTime: start, EndTime: end, Discipline: visible(s, r, c), Teachers: splitValues(visible(s, r, c+2)), Room: visible(s, r, c+3), Note: visible(s, r, c+4), Ref: ttx.Ref{Sheet: s.Name, Row: r + 1, Col: sheet.ColName(c)}}
+			e := Entry{Groups: []string{visible(s, h-1, c)}, Day: visible(s, r, 0), Period: period, StartTime: start, EndTime: end, Kind: reliableKind(visible(s, r, c+1)), Discipline: visible(s, r, c), Teachers: splitValues(visible(s, r, c+2)), Room: visible(s, r, c+3), Note: visible(s, r, c+4), Ref: ttx.Ref{Sheet: s.Name, Row: r + 1, Col: sheet.ColName(c)}}
 			switch normalize(visible(s, r, 4)) {
 			case "над", "над чертой", "нечетная", "нечётная":
 				e.Parity = "odd"

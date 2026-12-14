@@ -5,13 +5,13 @@ SELECT * FROM curriculum_items ORDER BY id;
 SELECT * FROM curriculum_items WHERE id = $1;
 
 -- name: CreateCurriculumItem :one
-INSERT INTO curriculum_items (discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO curriculum_items (discipline_id, kind, teacher_id, room_type, weekly_count, biweekly_count, department_key)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 RETURNING *;
 
 -- name: UpdateCurriculumItem :one
 UPDATE curriculum_items
-SET discipline_id = $2, kind = $3, teacher_id = $4, room_type = $5, weekly_count = $6, biweekly_count = $7
+SET discipline_id = $2, kind = $3, teacher_id = $4, room_type = $5, weekly_count = $6, biweekly_count = $7, department_key = $8
 WHERE id = $1
 RETURNING *;
 

@@ -67,12 +67,15 @@ type PortableBuilding struct {
 
 // PortableRoom describes a room and references its building and type by key.
 type PortableRoom struct {
-	Key       string   `json:"key"`
-	Building  string   `json:"building"`
-	Name      string   `json:"name"`
-	Type      string   `json:"type"`
-	Capacity  int      `json:"capacity"`
-	Equipment []string `json:"equipment,omitempty"`
+	SourceDepartment string   `json:"source_department,omitempty"`
+	SourceFloor      string   `json:"source_floor,omitempty"`
+	SourceStatus     string   `json:"source_status,omitempty"`
+	Key              string   `json:"key"`
+	Building         string   `json:"building"`
+	Name             string   `json:"name"`
+	Type             string   `json:"type"`
+	Capacity         int      `json:"capacity"`
+	Equipment        []string `json:"equipment,omitempty"`
 }
 
 // PortableGroup describes a student group.
@@ -135,7 +138,12 @@ type PortableAudience struct {
 }
 
 // PortableCurriculumItem describes a subject's academic-hour load for one semester.
+type PreferredSlot = domain.PreferredSlot
+
 type PortableCurriculumItem struct {
+	PreferredSlots    []PreferredSlot    `json:"preferred_slots,omitempty"`
+	DisplayRoom       string             `json:"display_room,omitempty"`
+	DepartmentKey     string             `json:"department_key,omitempty"`
 	Discipline        string             `json:"discipline"`
 	Kind              db.LessonKind      `json:"kind"`
 	Teacher           string             `json:"teacher"`
@@ -220,7 +228,10 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 			return nil, fmt.Errorf("room %q name cannot be empty", v.Key)
 		}
 		d.Rooms = append(d.Rooms, Room{
-			Building: b, Name: v.Name, Type: v.Type, Capacity: v.Capacity,
+			SourceDepartment: strings.TrimSpace(v.SourceDepartment),
+			SourceFloor:      strings.TrimSpace(v.SourceFloor),
+			SourceStatus:     strings.TrimSpace(v.SourceStatus),
+			Building:         b, Name: v.Name, Type: v.Type, Capacity: v.Capacity,
 			Equipment: domain.NormalizeEquipment(v.Equipment),
 		})
 	}
@@ -364,8 +375,19 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 				weekly = 1
 			}
 		}
+		for _, slot := range v.PreferredSlots {
+			day, err := domain.ParseDay(slot.Day)
+			if err != nil || int(day) >= d.Days || slot.Period == 0 || int(slot.Period) > d.PeriodsPerDay {
+				return nil, fmt.Errorf("curriculum_items[%d] has a preference outside the time grid", i)
+			}
+		}
+		if v.DisplayRoom != "" && locationKind != domain.SharedFacility {
+			return nil, fmt.Errorf("curriculum_items[%d] display room is only valid for shared facilities", i)
+		}
 		it := Item{
-			Discipline: disc, Kind: v.Kind, Teacher: teacher, TeacherIDs: teacherIDs, TeacherMode: teacherMode,
+			PreferredSlots: v.PreferredSlots, DisplayRoom: v.DisplayRoom,
+			DepartmentKey: strings.TrimSpace(v.DepartmentKey),
+			Discipline:    disc, Kind: v.Kind, Teacher: teacher, TeacherIDs: teacherIDs, TeacherMode: teacherMode,
 			RequiredEquipment: domain.NormalizeEquipment(v.RequiredEquipment),
 			LocationKind:      string(locationKind),
 			RoomType:          v.RoomType, SemesterHours: v.SemesterHours, Weekly: weekly, Biweekly: biweekly,
@@ -430,6 +452,7 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 	}
 	for i, v := range d.Rooms {
 		p.Rooms = append(p.Rooms, PortableRoom{
+			SourceDepartment: v.SourceDepartment, SourceFloor: v.SourceFloor, SourceStatus: v.SourceStatus,
 			Key: fmt.Sprintf("room-%d", i+1), Building: fmt.Sprintf("building-%d", v.Building+1),
 			Name: v.Name, Type: v.Type, Capacity: v.Capacity, Equipment: domain.NormalizeEquipment(v.Equipment),
 		})
@@ -488,7 +511,9 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 		}
 		locationKind := domain.LocationKind(v.LocationKind).Effective()
 		p.CurriculumItems = append(p.CurriculumItems, PortableCurriculumItem{
-			Discipline: fmt.Sprintf("discipline-%d", v.Discipline+1), Kind: v.Kind,
+			PreferredSlots: v.PreferredSlots, DisplayRoom: v.DisplayRoom,
+			DepartmentKey: v.DepartmentKey,
+			Discipline:    fmt.Sprintf("discipline-%d", v.Discipline+1), Kind: v.Kind,
 			Teacher: portableTeachers[0], TeacherIDs: portableTeachers, TeacherMode: teacherMode, RoomType: v.RoomType,
 			RequiredEquipment: domain.NormalizeEquipment(v.RequiredEquipment),
 			LocationKind:      string(locationKind),

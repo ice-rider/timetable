@@ -128,3 +128,53 @@ func TestActivationProtectsAccountLinks(t *testing.T) {
 		t.Fatal("lost linked group")
 	}
 }
+
+func TestSeedReplacementRefusesImmutableScenarioHistory(t *testing.T) {
+	st := storetest.New(t)
+	ctx := t.Context()
+	dataset := seed.Build()
+	if _, err := seed.Load(ctx, st, dataset); err != nil {
+		t.Fatal(err)
+	}
+	versionID, err := seed.StageVersion(ctx, st, seed.Actor, "synthetic history version", seed.PortableFromDataset(dataset, "synthetic history"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Queries.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: versionID, Snapshot: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	user, err := st.CreateUser(ctx, db.CreateUserParams{Login: "history-seed-guard", PasswordHash: "synthetic", Role: db.UserRoleAdmin, DisplayName: "History Seed Guard"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var profileID int64
+	if err := st.Pool().QueryRow(ctx, `SELECT id FROM weight_profiles ORDER BY id LIMIT 1`).Scan(&profileID); err != nil {
+		t.Fatal(err)
+	}
+	var scenarioID int64
+	if err := st.Pool().QueryRow(ctx, `INSERT INTO planning_scenarios(owner_id,request_id,name,dataset_version_id,weight_profile_id,weights_snapshot,seed)
+		SELECT $1,'seed-guard','Seed guard',$2,id,weights,11 FROM weight_profiles WHERE id=$3 RETURNING id`, user.ID, versionID, profileID).Scan(&scenarioID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Queries.CreateScenarioRoot(ctx, scenarioID); err != nil {
+		t.Fatal(err)
+	}
+	before := tableCounts(ctx, t, st)
+	var schedulesBefore int
+	if err := st.Pool().QueryRow(ctx, `SELECT count(*) FROM schedules`).Scan(&schedulesBefore); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.Load(ctx, st, dataset); !errors.Is(err, seed.ErrScenarioHistoryExists) {
+		t.Fatalf("seed replacement error=%v, want immutable history refusal", err)
+	}
+	if after := tableCounts(ctx, t, st); !reflect.DeepEqual(before, after) {
+		t.Fatalf("seed reset changed reference data: before=%v after=%v", before, after)
+	}
+	var schedulesAfter int
+	if err := st.Pool().QueryRow(ctx, `SELECT count(*) FROM schedules`).Scan(&schedulesAfter); err != nil {
+		t.Fatal(err)
+	}
+	if schedulesAfter != schedulesBefore {
+		t.Fatalf("seed reset changed schedule count: before=%d after=%d", schedulesBefore, schedulesAfter)
+	}
+}

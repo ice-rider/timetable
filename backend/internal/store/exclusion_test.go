@@ -118,6 +118,50 @@ func TestExclusionTeacher(t *testing.T) {
 	e.must(e.place(b, 0, 2, db.ParityEvery, 0))
 }
 
+func TestConcurrentTeacherMovesSerializeAtConstraint(t *testing.T) {
+	e := newBookingEnv(t)
+	teacher := e.teacher()
+	a := e.lesson(teacher, false, whole(e.group("race-a")))
+	b := e.lesson(teacher, false, whole(e.group("race-b")))
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, lesson := range []int64{a, b} {
+		go func(lesson int64) {
+			<-start
+			results <- e.place(lesson, 2, 4, db.ParityEvery, 0)
+		}(lesson)
+	}
+	close(start)
+	first, second := <-results, <-results
+	successes, conflicts := 0, 0
+	for _, err := range []error{first, second} {
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, store.ErrTeacherBusy):
+			conflicts++
+		default:
+			t.Fatalf("concurrent assignment error: %v", err)
+		}
+	}
+	if successes != 1 || conflicts != 1 {
+		t.Fatalf("successes=%d conflicts=%d, want one each", successes, conflicts)
+	}
+}
+
+func TestExactWeekDowngradeFailsSafely(t *testing.T) {
+	e := newBookingEnv(t)
+	lesson := e.lesson(e.teacher(), true, whole(e.group("downgrade")))
+	err := e.s.InsertTeachingAssignment(e.ctx, db.InsertTeachingAssignmentParams{
+		ScheduleID: e.schedule, LessonID: lesson, Day: 0, Period: 1, Parity: db.ParityOdd,
+		Duration: 1, Weeks: 1,
+	})
+	e.must(err)
+	if err := store.MigrateReset(e.ctx, e.s.Pool()); err == nil {
+		t.Fatal("downgrade discarded exact-week assignments")
+	}
+}
+
 func TestExclusionRoom(t *testing.T) {
 	e := newBookingEnv(t)
 	r := e.room("101")
@@ -283,6 +327,11 @@ func TestTeamTeacherExclusion(t *testing.T) {
 		e.must(e.s.AddTeacher(e.ctx, db.AddTeacherParams{CurriculumItemID: it.ID, Position: 1, TeacherID: shared}))
 	}
 	e.must(e.place(a, 0, 1, db.ParityEvery, 0))
+	var backfilled int
+	e.must(e.s.Pool().QueryRow(e.ctx, `SELECT count(*) FROM assignment_teachers WHERE schedule_id=$1 AND lesson_id=$2`, e.schedule, a).Scan(&backfilled))
+	if backfilled != 2 {
+		t.Fatalf("team occupancy rows=%d, want primary and secondary teacher", backfilled)
+	}
 	if err := e.place(b, 0, 1, db.ParityEvery, 0); !errors.Is(err, store.ErrTeacherBusy) {
 		t.Fatalf("secondary member overlap: %v", err)
 	}

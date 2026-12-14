@@ -50,4 +50,4 @@ down:
 
 .PHONY: roadmap
 roadmap:
-	python3 docs/roadmap/board.py
+	./docs/roadmap/board

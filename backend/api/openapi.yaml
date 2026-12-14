@@ -29,6 +29,8 @@ tags:
   - name: room-types
   - name: rooms
   - name: groups
+  - name: departments
+  - name: group-calendars
   - name: teachers
   - name: disciplines
   - name: time-grid
@@ -39,8 +41,292 @@ tags:
   - name: reconciliation
   - name: schedule-jobs
   - name: schedules
+  - name: history
 
 paths:
+  /api/history/import:
+    post:
+      tags: [history]
+      operationId: importHistoricalEntries
+      summary: Import historical rows and create conservative match proposals
+      description: Exact unique candidates are proposed for review. No imported mapping is auto-confirmed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HistoryImport" }
+      responses:
+        "201":
+          description: Imported source and its proposed or unmatched rows
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HistoryImportResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: No active dataset or active dataset changed during matching. }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/history/workbook:
+    post:
+      tags: [history]
+      operationId: uploadHistoricalWorkbook
+      summary: Parse and import a supported historical workbook
+      description: Workbook rows keep all worksheet references. The workbook adapters do not provide stable activity IDs, so matching uses conservative semantic fields; unresolved lesson kind or audience cannot be proposed.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file, name, source_version]
+              properties:
+                file: { type: string, format: binary }
+                name: { type: string, minLength: 1 }
+                source_version: { type: string, minLength: 1 }
+      responses:
+        "201":
+          description: Parsed report and match proposals
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HistoryImportResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "409": { description: No active dataset or active dataset changed during matching. }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/history/sources:
+    get:
+      tags: [history]
+      operationId: listHistoricalSources
+      summary: List imported historical sources
+      responses:
+        "200":
+          description: Historical sources
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/HistorySource" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/history/sources/{id}/matches:
+    get:
+      tags: [history]
+      operationId: listHistoricalMatches
+      summary: List match decisions for a historical source
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "200":
+          description: Match rows including provenance and review state
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/HistoryMatch" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/history/matches/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      tags: [history]
+      operationId: getHistoricalMatch
+      summary: Get a historical match and its source provenance
+      responses:
+        "200":
+          description: Match details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HistoryMatch" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+    put:
+      tags: [history]
+      operationId: updateHistoricalMatchDecision
+      summary: Manually confirm a match or mark it unmatched
+      description: Confirmation is allowed only for an activity present in the active dataset and is always manual. Dataset activation makes prior confirmations stale.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HistoryDecisionInput" }
+      responses:
+        "200":
+          description: Saved manual decision
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HistoryDecisionResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: No active dataset or active dataset changed during the decision. }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/faculties:
+    get:
+      tags: [departments]
+      operationId: listFaculties
+      summary: List faculties with stable keys
+      responses:
+        "200": { description: Faculties, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Faculty" } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/faculties/{key}:
+    parameters: [{ name: key, in: path, required: true, schema: { $ref: "#/components/schemas/Code" } }]
+    put:
+      tags: [departments]
+      operationId: putFaculty
+      summary: Create or rename a faculty without changing its key
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [name], properties: { name: { $ref: "#/components/schemas/Name" } } } } } }
+      responses:
+        "200": { description: Faculty, content: { application/json: { schema: { $ref: "#/components/schemas/Faculty" } } } }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /api/departments:
+    get:
+      tags: [departments]
+      operationId: listDepartments
+      summary: List departments with stable keys
+      responses:
+        "200": { description: Departments, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Department" } } } } }
+  /api/departments/{key}:
+    parameters: [{ name: key, in: path, required: true, schema: { $ref: "#/components/schemas/Code" } }]
+    put:
+      tags: [departments]
+      operationId: putDepartment
+      summary: Create or rename a department without changing its key
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [name], properties: { name: { $ref: "#/components/schemas/Name" }, faculty_key: { $ref: "#/components/schemas/Code" } } } } } }
+      responses:
+        "200": { description: Department, content: { application/json: { schema: { $ref: "#/components/schemas/Department" } } } }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /api/department-aliases:
+    get:
+      tags: [departments]
+      operationId: listDepartmentAliases
+      summary: List aliases or resolve a verified alias with the name query parameter
+      parameters: [{ name: name, in: query, schema: { type: string } }]
+      responses:
+        "200": { description: Alias list or resolution status; ambiguous names have no department key. }
+    put:
+      tags: [departments]
+      operationId: putDepartmentAlias
+      summary: Store an explicit alias and its verification status
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/DepartmentAliasInput" } } } }
+      responses:
+        "200": { description: Stored alias, content: { application/json: { schema: { $ref: "#/components/schemas/DepartmentAlias" } } } }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /api/room-departments:
+    get:
+      tags: [departments]
+      summary: List rooms with confirmed assignments and catalog suggestions
+      responses:
+        "200":
+          description: Room department catalog
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer, format: int64 }
+                    building: { type: string }
+                    name: { type: string }
+                    floor: { type: string }
+                    status: { type: string }
+                    equipment: { type: array, items: { type: string } }
+                    source: { type: string }
+                    source_prefix: { type: string }
+                    suggested_department: { type: string }
+                    suggestion_status: { type: string, enum: [unresolved, resolved, ambiguous] }
+                    confirmed: { type: boolean }
+                    department_keys: { type: array, items: { type: string } }
+                    shared: { type: boolean }
+                    source_changed: { type: boolean }
+    put:
+      tags: [departments]
+      summary: Confirm or clear room department assignments in a single transaction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [room_ids]
+              properties:
+                room_ids: { type: array, minItems: 1, maxItems: 500, items: { type: integer, format: int64 } }
+                department_keys: { type: array, items: { type: string } }
+                shared: { type: boolean }
+                clear: { type: boolean }
+      responses:
+        "200": { description: Room assignments updated }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/teachers/{id}/departments:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    get:
+      tags: [departments]
+      operationId: getTeacherDepartments
+      summary: List departments assigned to one teacher
+      responses:
+        "200": { description: Department keys, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Code" } } } } }
+    put:
+      tags: [departments]
+      operationId: putTeacherDepartments
+      summary: Replace all department assignments of one teacher
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [department_keys], properties: { department_keys: { type: array, uniqueItems: true, items: { $ref: "#/components/schemas/Code" } } } } } } }
+      responses:
+        "200": { description: Department keys, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Code" } } } } }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /api/group-calendars:
+    get:
+      tags: [group-calendars]
+      operationId: listGroupCalendars
+      summary: List explicit group calendars
+      responses:
+        "200":
+          description: Stored calendars
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/GroupCalendar" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/group-calendars/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    get:
+      tags: [group-calendars]
+      operationId: getGroupCalendar
+      summary: Get a group calendar
+      responses:
+        "200": { $ref: "#/components/responses/GroupCalendar" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [group-calendars]
+      operationId: putGroupCalendar
+      summary: Create or replace a group calendar and its confirmation status
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupCalendar" }
+      responses:
+        "200": { $ref: "#/components/responses/GroupCalendar" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
   /api/healthz:
     get:
       tags: [system]
@@ -254,6 +540,290 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/scenarios/{id}/history:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      tags: [scenarios]
+      operationId: getScenarioHistoryTree
+      summary: Get the immutable version tree including descendant branches
+      responses:
+        "200":
+          description: Versions in this scenario and its descendant branches, with global parent IDs.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ScenarioVersion" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/scenarios/{id}/comparison:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+      - name: left_version_id
+        in: query
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+      - name: right_version_id
+        in: query
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      tags: [scenarios]
+      operationId: compareScenarioVersions
+      summary: Compare two saved versions in the owner-visible scenario family
+      responses:
+        "200":
+          description: Comparison, or an explicit dataset/calendar incompatibility reason.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionComparison"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/scenarios/{id}/branches:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      tags: [scenarios]
+      operationId: forkScenarioFromVersion
+      summary: Create an independent scenario branch from an immutable saved version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id, name, version_id]
+              properties:
+                request_id: { type: string, minLength: 1, maxLength: 120 }
+                name: { type: string, minLength: 1, maxLength: 120 }
+                version_id: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "201": { $ref: "#/components/responses/Scenario" }
+        "200": { $ref: "#/components/responses/Scenario" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/scenarios/{id}/name:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    put:
+      tags: [scenarios]
+      operationId: renameScenario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties: { name: { type: string, minLength: 1, maxLength: 120 } }
+      responses:
+        "200": { $ref: "#/components/responses/Scenario" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/scenarios/{id}/versions/{version_id}/approve:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+      - name: version_id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      tags: [scenarios]
+      operationId: approveScenarioVersion
+      summary: Append an approval for a complete immutable version
+      responses:
+        "200": { description: Version approval marker and audit event were committed atomically. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The version is incomplete. Repeating approval for the same version returns 200. }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/scenarios/{id}/vuc-day-versions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      tags: [scenarios]
+      operationId: selectVUCDay
+      summary: Save a Monday or Thursday VUC choice as a branch from the scenario root
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [parent_version_id, day]
+              properties:
+                parent_version_id: { type: integer, format: int64, minimum: 1, description: Must identify this scenario's root version. }
+                day: { type: string, enum: [MO, TH] }
+      responses:
+        "201":
+          description: Immutable VUC day choice version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScenarioVersion" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/scenarios/{id}/draft:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      tags: [scenarios]
+      operationId: getScenarioDraft
+      summary: Read the current draft, including one based on an inactive dataset
+      responses:
+        "200":
+          description: Draft payload and stale status. Stale drafts can only be rejected.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scenario_id, base_version_id, base_schedule_id, revision, changes, stale]
+                properties:
+                  scenario_id: { type: integer, format: int64 }
+                  base_version_id: { type: integer, format: int64 }
+                  base_schedule_id: { type: integer, format: int64 }
+                  revision: { type: integer, format: int64 }
+                  changes: { type: array, items: { type: object } }
+                  can_undo: { type: boolean }
+                  can_redo: { type: boolean }
+                  stale: { type: boolean, description: True when the scenario's dataset is no longer active; move, undo, redo, and commit are unavailable. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/scenarios/{id}/draft/reject:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      tags: [scenarios]
+      operationId: rejectScenarioDraft
+      summary: Explicitly reject the owner's current draft, including a stale draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              properties:
+                revision: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200": { description: Draft explicitly rejected. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Draft revision changed or scenario has an active job. }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/scenarios/{id}/layers:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      tags: [scenarios]
+      operationId: getScenarioLayers
+      summary: Get the current generation layer state
+      responses:
+        "200":
+          description: Current layer and active generation context.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scenario_id, current_layer, revision]
+                properties:
+                  scenario_id: { type: integer, format: int64 }
+                  current_layer: { type: string, enum: [full_time, full_time_part_time, all_forms, complete] }
+                  active_job_id: { type: string }
+                  parent_schedule_id: { type: integer, format: int64 }
+                  vuc_version_id: { type: integer, format: int64 }
+                  revision: { type: integer, format: int64 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/scenarios/{id}/layers/advance:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      tags: [scenarios]
+      operationId: advanceScenarioLayer
+      summary: Explicitly advance to the next generation layer
+      description: Stops the active search, waits for its saved result, then advances atomically. Repeating a request with an old revision returns the current state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200": { description: Current layer state after advance or idempotent replay. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: No saved result, generation did not stop, or all layers are complete. }
         "503": { $ref: "#/components/responses/NoDatabase" }
 
   /api/openapi.yaml:
@@ -755,6 +1325,41 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/council-availability:
+    put:
+      tags: [teachers]
+      summary: Replace dated council blocks for one reviewed source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source, from, to, meetings]
+              properties:
+                source: { type: string }
+                from: { type: string, format: date }
+                to: { type: string, format: date }
+                workbook: { type: string, format: byte, description: Optional base64-encoded membership workbook. }
+                meetings:
+                  type: array
+                  items:
+                    type: object
+                    oneOf: [{ required: [teacher] }, { required: [council] }]
+                    properties:
+                      teacher: { type: string }
+                      council: { type: string }
+                      date: { type: string, format: date }
+                      weekday: { type: integer, minimum: 0, maximum: 6, description: 0 = Sunday. }
+                      weeks_of_month: { type: array, items: { type: integer, minimum: 1, maximum: 5 } }
+                      periods: { type: array, items: { type: integer, minimum: 1, maximum: 16 } }
+                      start_minute: { type: integer }
+                      end_minute: { type: integer }
+      responses:
+        "200": { description: A reconciliation status for each submitted row. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/teachers/{id}/availability:
     parameters: [{ $ref: "#/components/parameters/ID" }]
     get:
@@ -1059,6 +1664,168 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/dataset/ofp/preview:
+    post:
+      tags: [dataset]
+      summary: Apply OFP workbook time preferences to selected ordinary disciplines
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workbook, dataset, disciplines]
+              properties:
+                workbook: { type: string, format: byte }
+                dataset: { $ref: "#/components/schemas/PortableDataset" }
+                disciplines: { type: array, minItems: 1, items: { type: string } }
+      responses:
+        "200": { description: Portable dataset with OFP preferences and issues by source row. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { description: Invalid dataset or unsupported workbook. }
+
+  /api/dataset/workload/preview:
+    post:
+      tags: [dataset]
+      summary: Convert a Tandem workload workbook and review source rows
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workbook, base, room_types]
+              properties:
+                workbook: { type: string, format: byte, description: Base64-encoded workbook }
+                base: { $ref: "#/components/schemas/PortableDataset" }
+                room_types:
+                  type: object
+                  required: [lecture, seminar, lab]
+                  properties:
+                    lecture: { type: string }
+                    seminar: { type: string }
+                    lab: { type: string }
+      responses:
+        "200":
+          description: Converted dataset and per-row import report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, rows]
+                properties:
+                  dataset: { $ref: "#/components/schemas/PortableDataset" }
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required: [sheet, row, status]
+                      properties:
+                        sheet: { type: string }
+                        row: { type: integer, minimum: 1 }
+                        status: { type: string, enum: [imported, excluded] }
+                        codes: { type: array, items: { type: string } }
+                        teacher_source_row: { type: integer, minimum: 1 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { description: Unsupported workbook or invalid base configuration }
+
+  /api/dataset/rooms/preview:
+    post:
+      tags: [dataset]
+      summary: Parse and reconcile a standalone room workbook
+      description: Requires explicit mappings to existing buildings and room types. Preserves all non-room data and existing rooms absent from the source because room-source provenance is unavailable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workbook, base, building_keys, room_type_codes]
+              properties:
+                workbook: { type: string, format: byte, description: Base64-encoded room workbook }
+                base: { $ref: "#/components/schemas/PortableDataset" }
+                building_keys: { type: object, additionalProperties: { type: string }, description: Source building label to existing portable building key. }
+                room_type_codes: { type: object, additionalProperties: { type: string }, description: Source room type label to existing portable room type code. }
+      responses:
+        "200":
+          description: Row-level findings, mappings, replacement safety and current schedule archive count; dataset is null until all eligible rows are mapped and the merged dataset validates.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, findings, source_buildings, source_room_types, can_replace, replacement_impact]
+                properties:
+                  dataset: { anyOf: [{ $ref: "#/components/schemas/PortableDataset" }, { type: "null" }] }
+                  findings: { type: array, items: { $ref: "#/components/schemas/SourceImportFinding" } }
+                  source_buildings: { type: array, items: { type: string } }
+                  source_room_types: { type: array, items: { type: string } }
+                  can_replace: { type: boolean }
+                  rooms_added: { type: integer, minimum: 0 }
+                  rooms_updated: { type: integer, minimum: 0 }
+                  replacement_impact: { $ref: "#/components/schemas/DatasetReplacementImpact" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { description: Invalid base dataset or unreadable workbook. }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/dataset/employment/preview:
+    post:
+      tags: [dataset]
+      summary: Review employment records and preview representable availability windows
+      description: Full-time AUP/UWP availability rules may be merged into existing portable teacher availability. Part-time membership, statuses requiring review, unmatched teachers and unconfirmed roles block replacement because the portable dataset has no field to represent them safely.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workbook, base]
+              properties:
+                workbook: { type: string, format: byte, description: Base64-encoded employment workbook }
+                base: { $ref: "#/components/schemas/PortableDataset" }
+      responses:
+        "200":
+          description: Per-row reconciliation, safe-to-replace flag, merged dataset only when every row is representable, and current schedule archive count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, findings, can_replace, replacement_impact]
+                properties:
+                  dataset: { anyOf: [{ $ref: "#/components/schemas/PortableDataset" }, { type: "null" }] }
+                  findings: { type: array, items: { $ref: "#/components/schemas/SourceImportFinding" } }
+                  can_replace: { type: boolean }
+                  replacement_impact: { $ref: "#/components/schemas/DatasetReplacementImpact" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { description: Invalid base dataset or unreadable workbook. }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/dataset/replacement-impact:
+    get:
+      tags: [dataset]
+      summary: Report the active dataset version and current schedules that activation would archive
+      description: Reports persisted schedule impact only. It does not infer downstream solver stages.
+      responses:
+        "200":
+          description: Current archive impact.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schedules_to_archive, description]
+                properties:
+                  active_dataset_version_id: { anyOf: [{ type: integer, format: int64 }, { type: "null" }] }
+                  schedules_to_archive: { type: integer, format: int64, minimum: 0 }
+                  description: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
   /api/dataset/template:
     get:
       tags: [system]
@@ -1165,6 +1932,20 @@ paths:
               type: object
               additionalProperties: false
               properties:
+                scenario_id:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: Optional scenario whose current layer is claimed atomically by this job.
+                layer:
+                  type: string
+                  enum: [full_time, full_time_part_time, all_forms]
+                  description: Optional expected current layer; rejected when the scenario has advanced.
+                vuc_version_id:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: Optional VUC day version belonging to scenario_id; pins the choice for this layer and later layers.
                 name: { type: string, maxLength: 120 }
                 time_mode: { type: string, enum: [duration, until_stopped], description: "duration requires duration_seconds. until_stopped excludes both duration fields and ignores stop_when_zero." }
                 duration_seconds: { type: integer, minimum: 1, maximum: 2147483647 }
@@ -1195,6 +1976,11 @@ paths:
           description: The in-memory generation queue is full (`jobs_busy`).
           headers:
             Retry-After: { schema: { type: integer } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Scenario or parent schedule references a dataset version different from the active dataset.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1233,7 +2019,7 @@ paths:
       tags: [schedule-jobs]
       operationId: stopScheduleGenerationJob
       summary: Stop a generation job and save its best result
-      description: The job status becomes cancelled after the current search step finishes.
+      description: Requests cancellation of an active job. Repeating stop for an already terminal job succeeds and returns its persisted state.
       responses:
         "200":
           description: The updated job state.
@@ -1408,7 +2194,7 @@ paths:
       tags: [schedules]
       operationId: moveScheduleLessons
       summary: Relocate saved assignments and their linked subgroups atomically
-      description: Archived schedules are read-only and cannot be changed.
+      description: Archived schedules are read-only. Scenario-managed schedules must be edited through a branch draft and cannot be mutated directly.
       requestBody:
         required: true
         content:
@@ -1442,8 +2228,144 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: The schedule is archived, a fixed lesson or a hard constraint blocked the change. }
+        "409": { description: The schedule is archived or scenario-managed, a fixed lesson or a hard constraint blocked the change. }
         "422": { description: A slot or resource could not be used. }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/schedules/{id}/draft:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    get:
+      tags: [schedules]
+      operationId: getScheduleDraft
+      summary: Read the branch-local manual draft
+      responses:
+        "200": { description: Current draft state and revision; an empty draft is returned before the first move. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/schedules/{id}/draft/move:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      tags: [schedules]
+      operationId: moveScheduleDraft
+      summary: Validate and autosave a draft move with revision compare-and-swap
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, changes]
+              properties:
+                revision: { type: integer, format: int64, minimum: 0 }
+                changes:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  items:
+                    type: object
+                    required: [lesson_id]
+                    properties:
+                      lesson_id: { type: integer, format: int64 }
+                      slot:
+                        type: object
+                        required: [day, period]
+                        properties:
+                          day: { type: string, enum: [MO, TU, WE, TH, FR, SA, SU] }
+                          period: { type: integer, minimum: 1, maximum: 16 }
+                          parity: { type: string, enum: [every, odd, even] }
+                      room_id: { type: integer, format: int64 }
+                      unplace: { type: boolean }
+      responses:
+        "200": { description: Updated draft and shared-engine evaluation. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/schedules/{id}/draft/undo:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      tags: [schedules]
+      operationId: undoScheduleDraft
+      summary: Undo the latest draft edit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DraftRevision" }
+      responses:
+        "200": { description: Draft state with the previous edit undone. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/schedules/{id}/draft/redo:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      tags: [schedules]
+      operationId: redoScheduleDraft
+      summary: Redo a previously undone draft edit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DraftRevision" }
+      responses:
+        "200": { description: Draft state with the edit restored. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/schedules/{id}/draft/reject:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      tags: [schedules]
+      operationId: rejectScheduleDraft
+      summary: Reject and discard the open draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DraftRevision" }
+      responses:
+        "200": { description: Draft rejected. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/schedules/{id}/draft/commit:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      tags: [schedules]
+      operationId: commitScheduleDraft
+      summary: Commit the draft as one immutable manual child version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DraftRevision" }
+      responses:
+        "201": { description: One immutable manual child version and its schedule were created. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/NoDatabase" }
 
 components:
@@ -1469,6 +2391,306 @@ components:
       schema: { $ref: "#/components/schemas/ID" }
 
   schemas:
+    DraftRevision:
+      type: object
+      required: [revision]
+      properties:
+        revision: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+    VersionComparison:
+      type: object
+      required: [left_version_id, right_version_id, dataset_compatible, calendar_compatible]
+      properties:
+        left_version_id: { type: integer, format: int64 }
+        right_version_id: { type: integer, format: int64 }
+        dataset_compatible: { type: boolean }
+        calendar_compatible: { type: boolean }
+        compatibility_reason: { type: string, description: Incompatibility reason; changes and metrics are omitted when versions cannot be aligned. }
+        teaching_weeks: { type: array, items: { type: integer }, description: Exact weeks from the compatible source teaching calendar. }
+        week_parities:
+          type: array
+          description: Calendar sequence parity used for occurrences without an exact week mask.
+          items: { $ref: "#/components/schemas/VersionWeekParity" }
+        days: { type: integer }
+        periods_per_day: { type: integer }
+        changes: { $ref: "#/components/schemas/VersionDiff" }
+        left_metrics: { $ref: "#/components/schemas/VersionComparisonMetrics" }
+        right_metrics: { $ref: "#/components/schemas/VersionComparisonMetrics" }
+    VersionWeekParity:
+      type: object
+      required: [week, cycle]
+      properties:
+        week: { type: integer }
+        cycle: { type: string, enum: [odd, even] }
+    VersionDiff:
+      type: object
+      required: [added, removed, changed, changes]
+      properties:
+        added: { type: integer, minimum: 0 }
+        removed: { type: integer, minimum: 0 }
+        changed: { type: integer, minimum: 0 }
+        changes:
+          type: array
+          items: { $ref: "#/components/schemas/VersionDiffChange" }
+    VersionDiffChange:
+      type: object
+      required: [lesson_id, kind]
+      properties:
+        lesson_id: { type: integer, format: int64 }
+        kind: { type: string, enum: [added, removed, changed] }
+        fields: { type: array, items: { type: string, enum: [placement, time, weeks, room, audience, teachers] } }
+        before: { $ref: "#/components/schemas/VersionPlacement" }
+        after: { $ref: "#/components/schemas/VersionPlacement" }
+    VersionPlacement:
+      type: object
+      required: [lesson_id, placed]
+      properties:
+        lesson_id: { type: integer, format: int64 }
+        placed: { type: boolean }
+        day: { type: integer, minimum: 0, maximum: 6 }
+        period: { type: integer, minimum: 1 }
+        parity: { type: string, enum: [every, odd, even] }
+        weeks: { type: array, items: { type: integer } }
+        room_id: { type: integer, format: int64 }
+        audience: { type: array, items: { type: string }, description: Stable group/subgroup keys. }
+        teacher_ids: { type: array, items: { type: integer, format: int64 } }
+    VersionComparisonMetrics:
+      type: object
+      required: [soft_penalty, hard_violations, violations]
+      properties:
+        soft_penalty: { type: number }
+        hard_violations: { type: integer, minimum: 0 }
+        violations:
+          type: array
+          items: { $ref: "#/components/schemas/VersionComparisonViolation" }
+    VersionComparisonViolation:
+      type: object
+      required: [rule, strictness, lesson_ids, message]
+      properties:
+        rule: { type: string }
+        strictness: { type: string, enum: [hard, heavy_soft, off] }
+        lesson_ids: { type: array, items: { type: integer, format: int64 } }
+        resource:
+          type: object
+          required: [kind, id]
+          properties:
+            kind: { type: string, enum: [teacher, group, room] }
+            id: { type: integer, format: int64 }
+        slot:
+          type: object
+          required: [day, period]
+          properties:
+            day: { type: string }
+            period: { type: integer }
+            parity: { type: string, enum: [every, odd, even] }
+        message: { type: string }
+    SourceImportFinding:
+      type: object
+      required: [row, code, message, status]
+      properties:
+        sheet: { type: string }
+        row: { type: integer, minimum: 0 }
+        code: { type: string }
+        message: { type: string }
+        status: { type: string, enum: [warning, unresolved, ready] }
+    DatasetReplacementImpact:
+      type: object
+      required: [schedules_to_archive, description]
+      properties:
+        active_dataset_version_id: { anyOf: [{ type: integer, format: int64 }, { type: "null" }] }
+        schedules_to_archive: { type: integer, format: int64, minimum: 0 }
+        description: { type: string }
+    HistoryImport:
+      type: object
+      additionalProperties: false
+      required: [name, source_version, entries]
+      properties:
+        name: { type: string, minLength: 1 }
+        source_version: { type: string, minLength: 1 }
+        entries:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/HistoricalEntry" }
+    HistoricalEntry:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id: { type: string, minLength: 1 }
+        format: { type: string, enum: [dated, compact, ie, weekly_tandem, unknown], description: Source sheet interpretation, when it came from a workbook. }
+        date: { type: string, format: date-time }
+        date_label: { type: string }
+        week_label: { type: string }
+        parity: { type: string }
+        activity_id: { type: string, description: Optional stable target lesson ID when supplied by a JSON source. Workbook adapters leave this empty. }
+        group: { type: string }
+        audience: { type: string, description: Exact audience token set; missing audience remains unmatched. }
+        discipline: { type: string }
+        kind: { type: string }
+        teachers: { type: array, items: { type: string } }
+        room: { type: string }
+        source_ref: { $ref: "#/components/schemas/HistorySourceRef" }
+        source_refs: { type: array, items: { $ref: "#/components/schemas/HistorySourceRef" }, description: Every source cell merged into this historical stream. }
+    HistorySourceRef:
+      type: object
+      properties:
+        sheet: { type: string }
+        row: { type: integer, minimum: 1 }
+        column: { type: string }
+    HistoryCellRef:
+      type: object
+      required: [sheet, row, col]
+      properties:
+        sheet: { type: string }
+        row: { type: integer, minimum: 1 }
+        col: { type: string }
+    HistoricalObservation:
+      type: object
+      required: [ref]
+      properties:
+        date_label: { type: string }
+        week_label: { type: string }
+        date: { type: string, format: date-time }
+        parity: { type: string }
+        day: { type: string }
+        period: { type: integer, minimum: 0 }
+        start_time: { type: string }
+        end_time: { type: string }
+        groups: { type: array, items: { type: string } }
+        audience: { type: array, items: { type: string } }
+        discipline: { type: string }
+        kind: { type: string, enum: [lecture, seminar, lab] }
+        teachers: { type: array, items: { type: string } }
+        room: { type: string }
+        note: { type: string }
+        exceptions: { type: array, items: { type: string } }
+        ref: { $ref: "#/components/schemas/HistoryCellRef" }
+        refs: { type: array, items: { $ref: "#/components/schemas/HistoryCellRef" } }
+    HistorySheetReport:
+      type: object
+      required: [sheet, format, status, parsed, skipped]
+      properties:
+        sheet: { type: string }
+        format: { type: string, enum: [dated, compact, ie, weekly_tandem, unknown] }
+        status: { type: string, enum: [parsed, review, skipped] }
+        parsed: { type: integer, minimum: 0 }
+        skipped: { type: integer, minimum: 0 }
+        ambiguities: { type: array, items: { type: string } }
+    HistoryInspectionReport:
+      type: object
+      properties:
+        entries: { type: array, items: { $ref: "#/components/schemas/HistoricalObservation" } }
+        sheets: { type: array, items: { $ref: "#/components/schemas/HistorySheetReport" } }
+    HistorySource:
+      type: object
+      required: [id, name, source_version, dataset_version_id, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        source_version: { type: string }
+        dataset_version_id: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+    HistoryMatch:
+      type: object
+      required: [id, historical_id, historical, state, confidence, manual, dataset_version_id, provenance]
+      properties:
+        id: { type: integer, format: int64 }
+        historical_id: { type: string }
+        historical: { $ref: "#/components/schemas/HistoricalEntry" }
+        activity_id: { type: string, nullable: true, description: String form of engine.Lesson.ID. }
+        state: { type: string, enum: [proposed, confirmed, unmatched, stale] }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        manual: { type: boolean }
+        dataset_version_id: { type: integer, format: int64 }
+        provenance: { type: object, additionalProperties: true }
+        candidates:
+          type: array
+          description: Active activities with exact group, discipline, and kind and no contradiction with any supplied audience, teacher set, or compatible room.
+          items: { $ref: "#/components/schemas/HistoryCandidate" }
+    HistoryCandidate:
+      type: object
+      required: [activity_id, name, group, discipline, kind, audience, teachers]
+      properties:
+        activity_id: { type: string, description: String form of engine.Lesson.ID. }
+        name: { type: string }
+        group: { type: string }
+        discipline: { type: string }
+        kind: { type: string }
+        audience: { type: string, description: Semicolon-separated whole-group or subgroup members. }
+        teachers: { type: array, items: { type: string } }
+        room: { type: string }
+    HistoryImportResult:
+      type: object
+      required: [source_id, dataset_version_id, entries]
+      properties:
+        source_id: { type: integer, format: int64 }
+        dataset_version_id: { type: integer, format: int64 }
+        entries: { type: integer, minimum: 0 }
+        report:
+          description: Workbook inspection report; null for JSON imports.
+          anyOf:
+            - { $ref: "#/components/schemas/HistoryInspectionReport" }
+            - { type: "null" }
+    HistoryDecisionInput:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state: { type: string, enum: [confirmed, unmatched] }
+        activity_id: { type: string, description: Required for confirmed; must identify an active lesson. }
+    HistoryDecisionResult:
+      type: object
+      required: [id, state, dataset_version_id, manual]
+      properties:
+        id: { type: integer, format: int64 }
+        state: { type: string, enum: [confirmed, unmatched] }
+        activity_id: { type: string, nullable: true }
+        dataset_version_id: { type: integer, format: int64 }
+        manual: { type: boolean, const: true }
+    Faculty:
+      type: object
+      required: [key, name]
+      properties:
+        key: { $ref: "#/components/schemas/Code" }
+        name: { $ref: "#/components/schemas/Name" }
+    Department:
+      type: object
+      required: [key, name]
+      properties:
+        key: { $ref: "#/components/schemas/Code" }
+        name: { $ref: "#/components/schemas/Name" }
+        faculty_key: { $ref: "#/components/schemas/Code" }
+    DepartmentAlias:
+      type: object
+      required: [department_key, alias, normalized, verified]
+      properties:
+        department_key: { $ref: "#/components/schemas/Code" }
+        alias: { $ref: "#/components/schemas/Name" }
+        normalized: { type: string }
+        verified: { type: boolean }
+    DepartmentAliasInput:
+      type: object
+      additionalProperties: false
+      required: [department_key, alias, verified]
+      properties:
+        department_key: { $ref: "#/components/schemas/Code" }
+        alias: { $ref: "#/components/schemas/Name" }
+        verified: { type: boolean }
+    GroupCalendar:
+      type: object
+      additionalProperties: false
+      required: [key, start_date, end_date, weeks, week_starts, first_cycle, confirmed]
+      properties:
+        key: { type: string, minLength: 1 }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        weeks: { type: array, items: { type: integer, minimum: 1, maximum: 52 } }
+        week_starts:
+          type: object
+          additionalProperties: { type: string, format: date }
+        mode: { type: integer, enum: [0, 8, 12], description: "0 is a custom length." }
+        first_cycle: { type: string, enum: [A, B] }
+        excluded_dates: { type: array, items: { type: string, format: date } }
+        confirmed: { type: boolean }
     ID: { type: integer, format: int64, minimum: 1 }
     Name: { type: string, minLength: 1, maxLength: 200 }
     Code:
@@ -1534,6 +2756,9 @@ components:
               type: { type: string }
               capacity: { type: integer, minimum: 1 }
               equipment: { type: array, items: { type: string } }
+              source_department: { type: string }
+              source_floor: { type: string }
+              source_status: { type: string }
         groups:
           type: array
           items:
@@ -1618,9 +2843,19 @@ components:
               discipline: { type: string }
               kind: { type: string, enum: [lecture, seminar, lab] }
               location_kind: { type: string, enum: [physical_room, shared_facility, online, external] }
+              display_room: { type: string, description: Display-only label for a shared facility. }
+              preferred_slots:
+                type: array
+                items:
+                  type: object
+                  required: [day, period]
+                  properties:
+                    day: { type: string, enum: [MO, TU, WE, TH, FR, SA, SU] }
+                    period: { type: integer, minimum: 1, maximum: 16 }
               teacher: { type: string }
               teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: string } }
               teacher_mode: { type: string, enum: [single, joint, reserved_all] }
+              department_key: { type: string, description: Optional key from the department directory for room selection. }
               room_type: { type: string }
               required_equipment: { type: array, items: { type: string } }
               semester_hours:
@@ -1670,7 +2905,21 @@ components:
       properties:
         id: { type: integer, format: int64 }
         scenario_id: { type: integer, format: int64, minimum: 1 }
-        kind: { type: string, enum: [root] }
+        kind: { type: string, enum: [root, result, manual, preview, layer] }
+        parent_id: { type: integer, format: int64, minimum: 1 }
+        vuc_day: { type: string, enum: [MO, TH] }
+        layer: { type: string, enum: [full_time, full_time_part_time, all_forms] }
+        schedule_id: { type: integer, format: int64 }
+        remaining_lesson_ids: { type: array, items: { type: integer, format: int64 } }
+        warnings: { type: array, items: { type: string } }
+        complete: { type: boolean }
+        scenario_name: { type: string }
+        approved: { type: boolean }
+        created_at: { type: string, format: date-time }
+        author: { type: string }
+        placed: { type: integer, minimum: 0 }
+        hard_violations: { type: integer, minimum: 0 }
+        soft_penalty: { type: number, minimum: 0 }
 
     IssueAnalysisInput:
       type: object
@@ -1767,6 +3016,8 @@ components:
       required: [id, status, stage, progress, lessons, placed, hard_violations, soft_penalty, steps, elapsed, budget_seconds]
       properties:
         id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        scenario_id: { type: integer, format: int64 }
+        layer: { type: string, enum: [full_time, full_time_part_time, all_forms] }
         status: { type: string, enum: [queued, running, completed, failed, cancelled] }
         stage: { type: string, examples: [feasibility, optimization, completed] }
         progress: { type: integer, minimum: 0, maximum: 100 }
@@ -1807,6 +3058,9 @@ components:
                   teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: integer } }
                   teacher_mode: { type: string, enum: [single, joint, reserved_all] }
                   teacher_names: { type: array, items: { type: string } }
+                  display_room: { type: string }
+                  place: { type: string, description: Named non-room location preserved for export. }
+                  room_reason: { type: string }
                   location_kind: { type: string, enum: [physical_room, shared_facility, online, external] }
                   audience: { type: array, items: { type: string } }
                   room: { type: string }
@@ -1823,8 +3077,10 @@ components:
           type: object
           properties:
             schedule_id: { type: integer, format: int64 }
+            vuc_day: { type: string, enum: [MO, TH] }
             ready: { type: boolean }
             missing_hours: { type: integer, minimum: 0 }
+            warnings: { type: array, items: { type: string } }
             saturday_pairs: { type: integer, minimum: 0 }
             optional_saturday_pairs: { type: integer, minimum: 0 }
             name: { type: string }
@@ -1899,6 +3155,13 @@ components:
         teaching_weeks: { type: array, items: { type: integer, minimum: 1, maximum: 52 } }
         ready: { type: boolean }
         missing_hours: { type: integer, minimum: 0 }
+        warnings: { type: array, items: { type: string } }
+        layer: { type: string, enum: [full_time, full_time_part_time, all_forms] }
+        included_forms: { type: array, items: { type: string, enum: [full_time, part_time, correspondence] } }
+        remaining_lesson_ids: { type: array, items: { type: integer, format: int64 } }
+        layer_complete: { type: boolean }
+        changes_from_previous: { $ref: "#/components/schemas/LayerDifference" }
+        changes_from_first_layer: { $ref: "#/components/schemas/LayerDifference" }
         violations:
           type: array
           items: { type: object }
@@ -1922,6 +3185,9 @@ components:
               teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: integer } }
               teacher_mode: { type: string, enum: [single, joint, reserved_all] }
               teacher_names: { type: array, items: { type: string } }
+              display_room: { type: string }
+              place: { type: string, description: Named non-room location preserved for export. }
+              room_reason: { type: string }
               location_kind: { type: string, enum: [physical_room, shared_facility, online, external] }
               audience: { type: array, items: { type: string } }
               room: { type: string }
@@ -1929,9 +3195,20 @@ components:
         hard_violations: { type: integer }
         soft_penalty: { type: number }
 
+    LayerDifference:
+      type: object
+      required: [changed_lessons, changed_weeks, room_changes, time_changes, cost, week_basis]
+      properties:
+        changed_lessons: { type: integer, minimum: 0 }
+        changed_weeks: { type: integer, minimum: 0 }
+        room_changes: { type: integer, minimum: 0 }
+        time_changes: { type: integer, minimum: 0 }
+        cost: { type: number, minimum: 0 }
+        week_basis: { type: string, enum: [cycle_slots, teaching_weeks] }
+
     ReviewReport:
       type: object
-      required: [source, periods, stats, lessons, rooms, violations, soft, soft_total, groups, teachers, issues, notes]
+      required: [source, periods, stats, lessons, rooms, violations, soft, soft_total, groups, teachers, issues, notes, room_analytics]
       properties:
         source:
           type: object
@@ -1975,6 +3252,21 @@ components:
               type: { type: string, examples: [computer, lab, special, general, sport, unknown] }
               title: { type: string }
               capacity: { type: [integer, "null"] }
+              status: { type: string, enum: [operational, repair, retired], description: Explicit source status; omitted means unknown. }
+              availability_known: { type: boolean, description: True only when availability_slots is an exhaustive room calendar. }
+              availability_slots:
+                type: array
+                items:
+                  type: object
+                  required: [week, day, period]
+                  properties:
+                    week: { type: string, description: Teaching week number in ttx/2 or odd/even in ttx/1. }
+                    day: { type: string, enum: [mon, tue, wed, thu, fri, sat, sun] }
+                    period: { type: integer, minimum: 1 }
+              equipment: { type: array, items: { type: string } }
+              equipment_known: { type: boolean, description: True when equipment is a complete source list; empty then means none. }
+              department: { type: string }
+              department_confirmed: { type: boolean }
         violations:
           type: array
           items:
@@ -2023,6 +3315,51 @@ components:
               ref: { $ref: "#/components/schemas/SourceRef" }
               message: { type: string }
         notes: { type: array, items: { type: string } }
+        room_analytics:
+          type: object
+          required: [rooms, week_basis, equipment_shortages, other_department_use, availability_complete, equipment_data_available, department_data_available, limitations]
+          properties:
+            week_basis: { type: string, enum: [teaching_weeks, parity_cycle] }
+            rooms:
+              type: array
+              items:
+                type: object
+                required: [building, department, room, week, occupied_periods, available_periods, shared, physical_room_candidate]
+                properties:
+                  building: { type: string }
+                  department: { type: string, description: unknown when not supplied by the source }
+                  room: { type: string }
+                  week: { type: string, description: teaching week number or odd/even cycle }
+                  occupied_periods: { type: integer, minimum: 0 }
+                  available_periods: { type: [integer, "null"], description: null unless explicit room status and exhaustive availability slots are available and consistent with the schedule }
+                  shared: { type: boolean }
+                  physical_room_candidate: { type: boolean, description: Candidate based on explicit room type and capacity; explicit repair or retired status excludes it }
+            equipment_shortages:
+              type: array
+              items:
+                type: object
+                required: [building, department, room, reason]
+                properties:
+                  building: { type: string }
+                  department: { type: string }
+                  room: { type: string }
+                  week: { type: string }
+                  reason: { type: string }
+            other_department_use:
+              type: array
+              items:
+                type: object
+                required: [building, department, room, reason]
+                properties:
+                  building: { type: string }
+                  department: { type: string }
+                  room: { type: string }
+                  week: { type: string }
+                  reason: { type: string }
+            availability_complete: { type: boolean }
+            equipment_data_available: { type: boolean }
+            department_data_available: { type: boolean }
+            limitations: { type: array, items: { type: string } }
     ReviewLesson:
       type: object
       description: An observed lesson in TTX format.
@@ -2049,6 +3386,10 @@ components:
         teachers: { type: array, items: { type: string } }
         room: { type: string }
         place: { type: string, examples: [online, none] }
+        required_equipment: { type: array, items: { type: string } }
+        equipment_requirement_known: { type: boolean, description: True when required_equipment is complete; empty then means no requirement. }
+        department: { type: string }
+        department_confirmed: { type: boolean }
         raw: { type: object, additionalProperties: { type: string } }
         note: { type: string }
         flags: { type: array, items: { type: string } }
@@ -2234,6 +3575,16 @@ components:
       required: [entries]
       description: Exceptions per slot; a slot without an entry is available with no preference.
       properties:
+        dated:
+          description: Teacher-only hard date blocks. PUT may replace manual blocks or omit this property to retain them.
+          type: array
+          items:
+            type: object
+            required: [date, period]
+            properties:
+              date: { type: string, format: date }
+              period: { type: integer, minimum: 1, maximum: 16 }
+              source: { type: string }
         entries:
           type: array
           maxItems: 336
@@ -2282,6 +3633,7 @@ components:
         teacher_id: { $ref: "#/components/schemas/ID" }
         teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: integer } }
         teacher_mode: { type: string, enum: [single, joint, reserved_all] }
+        department_key: { $ref: "#/components/schemas/Code" }
         room_type: { $ref: "#/components/schemas/Code" }
         weekly_count: { type: integer, minimum: 0, maximum: 20, default: 0 }
         biweekly_count: { type: integer, minimum: 0, maximum: 20, default: 0, description: weekly_count + biweekly_count must be positive. }
@@ -2300,6 +3652,7 @@ components:
         teacher_id: { $ref: "#/components/schemas/ID" }
         teacher_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: integer } }
         teacher_mode: { type: string, enum: [single, joint, reserved_all] }
+        department_key: { $ref: "#/components/schemas/Code" }
         room_type: { $ref: "#/components/schemas/Code" }
         weekly_count: { type: integer }
         biweekly_count: { type: integer }
@@ -2349,6 +3702,11 @@ components:
           schema: { $ref: "#/components/schemas/CurriculumItemInput" }
 
   responses:
+    GroupCalendar:
+      description: The explicit group calendar.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/GroupCalendar" }
     ReconciliationResult:
       description: Reconciliation issues and currently blocked layers.
       content:

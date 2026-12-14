@@ -38,6 +38,18 @@ export interface Room {
   type: string
   title: string
   capacity: number | null
+  status?: 'operational' | 'repair' | 'retired'
+  availability_known?: boolean
+  availability_slots?: RoomSlot[]
+  equipment?: string[]
+  equipment_known?: boolean
+  department?: string
+  department_confirmed?: boolean
+}
+export interface RoomSlot {
+  week: string
+  day: Day
+  period: number
 }
 export interface ViolationResource {
   kind: 'teacher' | 'group' | 'room'
@@ -93,6 +105,10 @@ export interface Lesson {
   raw?: Record<string, string>
   note?: string
   flags?: string[]
+  required_equipment?: string[]
+  equipment_requirement_known?: boolean
+  department?: string
+  department_confirmed?: boolean
 }
 
 export interface ReviewReport {
@@ -108,4 +124,35 @@ export interface ReviewReport {
   teachers: EntityScore[]
   issues: Issue[]
   notes: string[]
+  room_analytics: RoomAnalytics
+}
+
+export interface RoomUsage {
+  building: string
+  department: string
+  room: string
+  week: string
+  occupied_periods: number
+  available_periods: number | null
+  shared: boolean
+  physical_room_candidate: boolean
+}
+
+export interface RoomFinding {
+  building: string
+  department: string
+  room: string
+  week?: string
+  reason: string
+}
+
+export interface RoomAnalytics {
+  rooms: RoomUsage[]
+  week_basis: 'teaching_weeks' | 'parity_cycle'
+  equipment_shortages: RoomFinding[]
+  other_department_use: RoomFinding[]
+  availability_complete: boolean
+  equipment_data_available: boolean
+  department_data_available: boolean
+  limitations: string[]
 }

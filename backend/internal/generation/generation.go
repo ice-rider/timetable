@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -19,11 +20,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/calendar"
+	"github.com/istu-pro-dev/timetable/backend/internal/constraints"
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
+	"github.com/istu-pro-dev/timetable/backend/internal/history/preferences"
 	"github.com/istu-pro-dev/timetable/backend/internal/solver"
+	"github.com/istu-pro-dev/timetable/backend/internal/solver/layered"
 	"github.com/istu-pro-dev/timetable/backend/internal/solver/stageb"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
@@ -34,6 +39,8 @@ var ErrEmptyCurriculum = errors.New("no lessons are configured")
 
 // Options configures one generation run.
 type Options struct {
+	// Semester explicitly selects exact-week generation. The environment is a fallback for existing launchers.
+	Semester     *engine.SemesterConfig
 	JobID        string
 	Restore      *SearchState
 	recorder     *searchRecorder
@@ -43,6 +50,8 @@ type Options struct {
 	Seed         uint64
 	// Weights overrides soft-criterion weights; nil uses soft.DefaultWeights() or WeightProfileID.
 	Weights *soft.Weights
+	// HistoricalPreferences is populated from explicit, active-dataset confirmations.
+	HistoricalPreferences preferences.Set
 	// WeightProfileID references a stored weight profile; nil uses defaults.
 	WeightProfileID *int64
 	// Resume continues stage B from a saved checkpoint.
@@ -57,7 +66,13 @@ type Options struct {
 	// MaxSteps bounds the number of attempted moves per solver; zero means no limit. With a step
 	// limit (and no time pressure) a run is reproducible on the same seed; steps are summed over
 	// all solvers in the result.
-	MaxSteps int64
+	MaxSteps             int64
+	Layer                engine.StudyFormLayer
+	ScenarioID           int64
+	VUCVersionID         int64
+	ParentScheduleID     int64
+	InitialAssignments   []engine.Assignment
+	ReferenceAssignments []engine.Assignment
 }
 
 // Progress is a point-in-time view of the anytime search.
@@ -97,6 +112,9 @@ type PreviewLesson struct {
 	Parity          string           `json:"parity,omitempty"`
 	Discipline      string           `json:"discipline"`
 	Kind            string           `json:"kind"`
+	RoomReason      string           `json:"room_reason,omitempty"`
+	DisplayRoom     string           `json:"display_room,omitempty"`
+	Place           string           `json:"place,omitempty"`
 	LocationKind    string           `json:"location_kind"`
 	TeacherIDs      []int64          `json:"teacher_ids"`
 	TeacherNames    []string         `json:"teacher_names"`
@@ -134,21 +152,28 @@ type SoftCriterion struct {
 
 // Result describes the saved best schedule.
 type Result struct {
-	Ready                 bool           `json:"ready"`
-	MissingHours          int            `json:"missing_hours"`
-	MissingReasonCounts   map[string]int `json:"missing_reason_counts,omitempty"`
-	SaturdayPairs         int            `json:"saturday_pairs"`
-	OptionalSaturdayPairs int            `json:"optional_saturday_pairs"`
-	ScheduleID            int64          `json:"schedule_id"`
-	Name                  string         `json:"name"`
-	Lessons               int            `json:"lessons"`
-	Placed                int            `json:"placed"`
-	HardViolations        int            `json:"hard_violations"`
-	SoftPenalty           float64        `json:"soft_penalty"`
-	Steps                 int64          `json:"steps"`
-	Duration              string         `json:"duration"`
-	Cancelled             bool           `json:"cancelled"`
-	Violations            []Violation    `json:"violations"`
+	Layer                 engine.StudyFormLayer `json:"layer,omitempty"`
+	RemainingLessonIDs    []int64               `json:"remaining_lesson_ids,omitempty"`
+	VUCDay                string                `json:"vuc_day,omitempty"`
+	ChangesFromPrevious   layered.Difference    `json:"changes_from_previous,omitempty"`
+	ChangesFromFirstLayer layered.Difference    `json:"changes_from_first_layer,omitempty"`
+	Ready                 bool                  `json:"ready"`
+	CalendarsConfirmed    bool                  `json:"calendars_confirmed"`
+	MissingHours          int                   `json:"missing_hours"`
+	MissingReasonCounts   map[string]int        `json:"missing_reason_counts,omitempty"`
+	Warnings              []string              `json:"warnings,omitempty"`
+	SaturdayPairs         int                   `json:"saturday_pairs"`
+	OptionalSaturdayPairs int                   `json:"optional_saturday_pairs"`
+	ScheduleID            int64                 `json:"schedule_id"`
+	Name                  string                `json:"name"`
+	Lessons               int                   `json:"lessons"`
+	Placed                int                   `json:"placed"`
+	HardViolations        int                   `json:"hard_violations"`
+	SoftPenalty           float64               `json:"soft_penalty"`
+	Steps                 int64                 `json:"steps"`
+	Duration              string                `json:"duration"`
+	Cancelled             bool                  `json:"cancelled"`
+	Violations            []Violation           `json:"violations"`
 	// Soft lists every soft criterion with its value, effective weight and weighted contribution.
 	Soft []SoftCriterion `json:"soft,omitempty"`
 	// WeightsSnapshot is the effective soft-criterion weights used for this run.
@@ -181,6 +206,9 @@ func (s *Service) Generate(
 	opt Options,
 	report func(Progress),
 ) (Result, error) {
+	if opt.Layer == "" && opt.ParentScheduleID != 0 {
+		return Result{}, errors.New("parent schedule requires a generation layer")
+	}
 	loadCtx := ctx
 	if opt.Restore != nil {
 		var cancel context.CancelFunc
@@ -190,6 +218,88 @@ func (s *Service) Generate(
 	p, version, err := s.st.LoadActiveProblem(loadCtx)
 	if err != nil {
 		return Result{}, fmt.Errorf("load timetable data: %w", err)
+	}
+	if opt.ScenarioID > 0 {
+		var scenarioVersion int64
+		if err := s.st.Pool().QueryRow(loadCtx, `SELECT dataset_version_id FROM planning_scenarios WHERE id=$1 AND owner_id=$2`, opt.ScenarioID, actor.ID).Scan(&scenarioVersion); err != nil {
+			return Result{}, fmt.Errorf("load scenario dataset version: %w", err)
+		}
+		if !version.Valid || version.Int64 != scenarioVersion {
+			return Result{}, store.ErrDatasetChanged
+		}
+		if opt.ParentScheduleID > 0 {
+			var parentVersion pgtype.Int8
+			if err := s.st.Pool().QueryRow(loadCtx, `SELECT dataset_version_id FROM schedules WHERE id=$1`, opt.ParentScheduleID).Scan(&parentVersion); err != nil {
+				return Result{}, fmt.Errorf("load parent schedule dataset version: %w", err)
+			}
+			if !parentVersion.Valid || parentVersion.Int64 != scenarioVersion {
+				return Result{}, store.ErrDatasetChanged
+			}
+		}
+	}
+	confirmed, err := s.st.ListConfirmedHistoricalObservations(loadCtx)
+	if err != nil {
+		return Result{}, fmt.Errorf("load confirmed historical preferences: %w", err)
+	}
+	observations := make([]preferences.Observation, 0, len(confirmed))
+	for _, row := range confirmed {
+		day, parseErr := domain.ParseDay(row.Day)
+		if parseErr != nil || row.Period < 1 || row.Period > int(p.Grid.PeriodsPerDay) {
+			continue
+		}
+		observations = append(observations, preferences.Observation{
+			ActivityID: row.ActivityID, Day: day, Period: uint8(row.Period), Room: row.Room,
+		})
+	}
+	opt.HistoricalPreferences = preferences.Aggregate(observations)
+	var parent *engine.Schedule
+	if opt.ParentScheduleID > 0 {
+		parent, err = s.st.LoadSchedule(loadCtx, p, opt.ParentScheduleID)
+		if err != nil {
+			return Result{}, fmt.Errorf("load parent layer schedule: %w", err)
+		}
+	}
+	if opt.Layer != "" {
+		var reference *engine.Schedule
+		if opt.Layer == engine.LayerAllForms && opt.ScenarioID > 0 {
+			var referenceID int64
+			err := s.st.Pool().QueryRow(loadCtx, `SELECT schedule_id FROM planning_versions WHERE scenario_id=$1 AND layer=$2 AND schedule_id IS NOT NULL ORDER BY id LIMIT 1`, opt.ScenarioID, string(engine.LayerFullTime)).Scan(&referenceID)
+			if err == nil {
+				reference, err = s.st.LoadSchedule(loadCtx, p, referenceID)
+				if err != nil {
+					return Result{}, fmt.Errorf("load first-layer schedule: %w", err)
+				}
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return Result{}, fmt.Errorf("load first-layer schedule reference: %w", err)
+			}
+		}
+		forms, err := opt.Layer.Forms()
+		if err != nil {
+			return Result{}, err
+		}
+		p, err = engine.FilterStudyForms(p, forms...)
+		if err != nil {
+			return Result{}, fmt.Errorf("filter generation layer: %w", err)
+		}
+		opt.InitialAssignments = make([]engine.Assignment, len(p.Lessons))
+		if parent != nil {
+			for i, lesson := range p.Lessons {
+				if previous, ok := parent.P.LessonIndex(lesson.ID); ok {
+					opt.InitialAssignments[i] = parent.Assignment(previous)
+				}
+			}
+		}
+		if reference != nil {
+			opt.ReferenceAssignments = make([]engine.Assignment, len(p.Lessons))
+			for i, lesson := range p.Lessons {
+				if previous, ok := reference.P.LessonIndex(lesson.ID); ok {
+					opt.ReferenceAssignments[i] = reference.Assignment(previous)
+				}
+			}
+		}
+		if len(p.Lessons) == 0 {
+			return Result{}, ErrEmptyCurriculum
+		}
 	}
 	weights := soft.DefaultWeights()
 	if opt.Weights != nil {
@@ -211,22 +321,72 @@ func (s *Service) Generate(
 	}
 	opt.Weights = &weights
 	var solved *Solved
+	if opt.VUCVersionID > 0 && opt.Semester == nil && os.Getenv("TIMETABLE_SEMESTER_CONFIG") == "" {
+		return Result{}, errors.New("a pinned VUC day requires exact-week generation")
+	}
 	if opt.Restore != nil && !opt.UntilStopped {
 		opt.Budget = max(time.Nanosecond, opt.Budget-opt.Restore.Elapsed)
 	}
-	if path := os.Getenv("TIMETABLE_SEMESTER_CONFIG"); path != "" {
+	if path := os.Getenv("TIMETABLE_SEMESTER_CONFIG"); opt.Semester != nil || path != "" {
 		if opt.Resume != nil {
 			return Result{}, fmt.Errorf("exact-week generation requires a new run")
 		}
-		cfg, readErr := readSemester(path)
+		var cfg engine.SemesterConfig
+		if opt.Semester != nil {
+			cfg = *opt.Semester
+			cfg.GroupCalendars = maps.Clone(cfg.GroupCalendars)
+		} else {
+			cfg, err = readSemester(path)
+			if err != nil {
+				return Result{}, err
+			}
+		}
+		if opt.VUCVersionID > 0 {
+			var day string
+			if err := s.st.Pool().QueryRow(loadCtx, `SELECT v.vuc_day FROM planning_versions v WHERE v.id=$1 AND v.scenario_id=$2 AND v.vuc_day IN ('MO','TH')`, opt.VUCVersionID, opt.ScenarioID).Scan(&day); err != nil {
+				return Result{}, fmt.Errorf("load pinned VUC day: %w", err)
+			}
+			cfg.VUCDay = day
+		}
+		storedCalendars, readErr := s.st.ListGroupCalendars(loadCtx)
 		if readErr != nil {
-			return Result{}, readErr
+			return Result{}, fmt.Errorf("load group calendars: %w", readErr)
+		}
+		if len(storedCalendars) != 0 {
+			if cfg.GroupCalendars == nil {
+				cfg.GroupCalendars = make(map[string]calendar.GroupCalendar)
+			}
+			for _, row := range storedCalendars {
+				var c calendar.GroupCalendar
+				if err := json.Unmarshal(row.Payload, &c); err != nil {
+					return Result{}, fmt.Errorf("decode group calendar %q: %w", row.Key, err)
+				}
+				cfg.GroupCalendars[row.Key] = c
+			}
+		}
+		if cfg.RuleVersion == 0 {
+			cfg.RuleVersion = constraints.Current
+			if opt.Restore != nil {
+				legacy := cfg
+				legacy.RuleVersion = 0
+				if digest, err := inputDigest(p, &legacy, opt); err == nil && digest == opt.Restore.Input {
+					cfg = legacy
+				}
+			}
+		}
+		if opt.Layer != "" {
+			cfg = filterSemesterConfig(cfg, p)
 		}
 		if err := s.prepareSearch(ctx, actor, p, &cfg, &opt); err != nil {
 			return Result{}, err
 		}
 		solved, err = solveSemester(ctx, p, cfg, opt, report)
 	} else {
+		for _, teacher := range p.Teachers {
+			if len(teacher.DatedBlocks) > 0 {
+				return Result{}, fmt.Errorf("dated teacher availability requires exact-week generation")
+			}
+		}
 		if err := s.prepareSearch(ctx, actor, p, nil, &opt); err != nil {
 			return Result{}, err
 		}
@@ -235,11 +395,27 @@ func (s *Service) Generate(
 	if err != nil {
 		return Result{}, err
 	}
+	if opt.Layer != "" {
+		solved.Result.Layer = opt.Layer
+		solved.Result.ChangesFromPrevious = layered.Compare(p, opt.InitialAssignments, solved.Schedule.Assignments())
+		if len(opt.ReferenceAssignments) > 0 {
+			solved.Result.ChangesFromFirstLayer = layered.Compare(p, opt.ReferenceAssignments, solved.Schedule.Assignments())
+		}
+		for i, assignment := range solved.Schedule.Assignments() {
+			if !assignment.Placed {
+				solved.Result.RemainingLessonIDs = append(solved.Result.RemainingLessonIDs, int64(p.Lessons[i].ID))
+			}
+		}
+		if len(solved.Result.RemainingLessonIDs) != 0 || solved.Result.HardViolations != 0 {
+			solved.Result.Warnings = append(solved.Result.Warnings, "layer incomplete: remaining lessons or hard violations prevent approval")
+			solved.Result.Ready = false
+		}
+	}
 	if opt.Restore != nil {
 		elapsed, _ := time.ParseDuration(solved.Result.Duration)
 		solved.Result.Duration = (elapsed + opt.Restore.Elapsed).String()
 	}
-	scheduleID, err := s.save(ctx, actor, p, solved.Schedule, solved.Result, weights, weightProfileID, opt.JobID, version)
+	scheduleID, err := s.save(ctx, actor, p, solved.Schedule, solved.Result, weights, weightProfileID, opt.JobID, version, opt)
 	if err != nil {
 		return Result{}, err
 	}
@@ -252,9 +428,26 @@ func (s *Service) Generate(
 			Placed: solved.Result.Placed, HardViolations: solved.Result.HardViolations,
 			SoftPenalty: solved.Result.SoftPenalty, Steps: solved.Result.Steps,
 			Elapsed: solved.Result.Duration,
+			Preview: previewFor(p, solved.Schedule.Assignments(), solved.Result.HardViolations, solved.Result.SoftPenalty),
 		})
 	}
 	return solved.Result, nil
+}
+
+func filterSemesterConfig(cfg engine.SemesterConfig, p *engine.Problem) engine.SemesterConfig {
+	lessonIDs := make(map[domain.LessonID]bool, len(p.Lessons))
+	items := map[int64]bool{}
+	for _, lesson := range p.Lessons {
+		lessonIDs[lesson.ID] = true
+		items[lesson.Item] = true
+	}
+	cfg.Fixed = slices.DeleteFunc(cfg.Fixed, func(f engine.FixedLesson) bool { return !lessonIDs[f.Lesson] })
+	cfg.Alternating = slices.DeleteFunc(cfg.Alternating, func(pair [2]int64) bool {
+		return !lessonIDs[domain.LessonID(pair[0])] || !lessonIDs[domain.LessonID(pair[1])]
+	})
+	cfg.StandaloneLabs = slices.DeleteFunc(cfg.StandaloneLabs, func(id int64) bool { return !lessonIDs[domain.LessonID(id)] })
+	cfg.Rules = slices.DeleteFunc(cfg.Rules, func(rule engine.SlotRule) bool { return rule.Item != 0 && !items[rule.Item] })
+	return cfg
 }
 
 // Solve runs feasibility and optimization stages in memory, reporting the best-so-far result.
@@ -366,14 +559,17 @@ func Solve(ctx context.Context, p *engine.Problem, opt Options, report func(Prog
 
 	violations := hard.Check(sch, nil)
 	hardViolations, _ := hard.Split(violations)
-	breakdown := soft.New(p).Full(sch)
+	breakdown := soft.NewWithHistory(p, opt.HistoricalPreferences).Full(sch)
+	placed := placedCount(sch.Assignments())
 	result := Result{
-		Ready: len(hardViolations) == 0,
-		Name:  opt.Name, Lessons: len(p.Lessons), Placed: placedCount(sch.Assignments()),
+		// Completion is independent of job termination: a saved partial schedule can
+		// finish normally, but it must never advertise itself as ready to publish.
+		Ready: placed == len(p.Lessons) && len(hardViolations) == 0,
+		Name:  opt.Name, Lessons: len(p.Lessons), Placed: placed,
 		HardViolations: len(hardViolations), SoftPenalty: breakdown.Total(weights),
 		Steps: totalSteps, Duration: time.Since(started).Round(time.Millisecond).String(),
 		Cancelled: ctx.Err() != nil, Violations: convertViolations(p, violations),
-		Soft:            SoftCriterias(p, sch, weights),
+		Soft:            SoftCriterias(p, sch, weights, opt.HistoricalPreferences),
 		WeightsSnapshot: weightsSnapshot(weights),
 		StageBState:     best.stageBState,
 	}
@@ -399,6 +595,11 @@ func runSolver(
 	resume *stageb.State, onSnapshot func(int, stageb.Snapshot),
 ) solverOutcome {
 	sch := engine.NewSchedule(p)
+	for l, assignment := range opt.InitialAssignments {
+		if l < len(p.Lessons) && assignment.Placed {
+			_ = sch.Set(int32(l), assignment)
+		}
+	}
 	if resume == nil {
 		solver.BuildFeasible(graph, sch, solver.StageAOptions{
 			Context: stageACtx, Seed: seed, RepairTime: min(opt.Budget/3, 10*time.Second),
@@ -425,7 +626,9 @@ func runSolver(
 		}
 		optimizer := stageb.New(graph, sch, stageb.Options{
 			Weights: &weights, Budget: max(optimizationBudget, time.Nanosecond), Seed: seed, MaxSteps: opt.MaxSteps,
-			OnCheckpoint: capture, UntilStopped: opt.UntilStopped, Resume: resume, StopWhenZero: opt.StopWhenZero,
+			Baseline: opt.InitialAssignments, LayeredChangeCost: opt.Layer != "",
+			HistoricalPreferences: opt.HistoricalPreferences,
+			OnCheckpoint:          capture, UntilStopped: opt.UntilStopped, Resume: resume, StopWhenZero: opt.StopWhenZero,
 			OnProgress: func(snapshot stageb.Snapshot) {
 				if onSnapshot != nil {
 					onSnapshot(solverNo, snapshot)
@@ -441,7 +644,7 @@ func runSolver(
 	violations := hard.Check(sch, nil)
 	hardOnes, _ := hard.Split(violations)
 	out.hardViol = len(hardOnes)
-	out.softPenalty = soft.New(p).Full(sch).Total(weights)
+	out.softPenalty = soft.NewWithHistory(p, opt.HistoricalPreferences).Full(sch).Total(weights)
 	out.unplaced = len(p.Lessons) - placedCount(sch.Assignments())
 	return out
 }
@@ -512,19 +715,22 @@ func resumeFor(base *stageb.State, seed uint64, i int) *stageb.State {
 // resolveParallelism picks N: explicit option, else SOLVER_PARALLELISM, else
 // max(1, runtime.GOMAXPROCS(0)-1). Invalid values fall back; N is at least 1.
 func resolveParallelism(opt int) int {
+	limit := min(max(1, runtime.GOMAXPROCS(0)), maxParallelSolvers)
 	if opt > 0 {
-		return opt
+		return min(opt, limit)
 	}
 	if v := os.Getenv("SOLVER_PARALLELISM"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
-			return max(1, n)
+			return min(max(1, n), limit)
 		}
 	}
-	return DefaultParallelism()
+	return min(DefaultParallelism(), limit)
 }
 
 // DefaultParallelism is the multistart width when nothing is configured.
-func DefaultParallelism() int { return max(1, runtime.GOMAXPROCS(0)-1) }
+const maxParallelSolvers = 8
+
+func DefaultParallelism() int { return min(max(1, runtime.GOMAXPROCS(0)-1), maxParallelSolvers) }
 
 // progressAggregator merges per-solver stage-B progress: best-so-far across all solvers and
 // steps summed over all solvers. Safe for concurrent use.
@@ -547,7 +753,15 @@ func (a *progressAggregator) update(i int, snap stageb.Snapshot) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	// Stage B supplies its own immutable copy of the best assignments.
-	a.last[i] = &snap
+	// Keep each worker's published candidate monotonic under the same ordering
+	// used for final multistart selection. A late inferior snapshot must not
+	// replace the preview that callers already observed.
+	if previous := a.last[i]; previous == nil || less(
+		snapRank(i, snap, a.weights, len(a.p.Lessons)),
+		snapRank(i, *previous, a.weights, len(a.p.Lessons)),
+	) {
+		a.last[i] = &snap
+	}
 	a.steps[i] = snap.Step
 	now := time.Now()
 	if now.Sub(a.reportedAt) < 250*time.Millisecond {
@@ -590,8 +804,12 @@ func snapRank(solver int, s stageb.Snapshot, w soft.Weights, lessons int) rank {
 
 // SoftCriterias lists every soft criterion with its raw value, the effective weight and the
 // weighted contribution; available marks criteria that are enabled (weight > 0) for this run.
-func SoftCriterias(p *engine.Problem, sch *engine.Schedule, w soft.Weights) []SoftCriterion {
-	breakdown := soft.New(p).Full(sch)
+func SoftCriterias(p *engine.Problem, sch *engine.Schedule, w soft.Weights, history ...preferences.Set) []SoftCriterion {
+	var historyPreferences preferences.Set
+	if len(history) > 0 {
+		historyPreferences = history[0]
+	}
+	breakdown := soft.NewWithHistory(p, historyPreferences).Full(sch)
 	out := make([]SoftCriterion, 0, soft.NumCriteria)
 	for c := soft.Criterion(0); c < soft.NumCriteria; c++ {
 		value := float64(breakdown[c])
@@ -626,6 +844,8 @@ func criterionTitle(c soft.Criterion) string {
 		return "Задействовано аудиторий"
 	case soft.Preferences:
 		return "Нежелательные слоты"
+	case soft.StudyPeriod:
+		return "Время по курсу и уровню обучения"
 	}
 	return c.Key()
 }
@@ -638,6 +858,7 @@ func (s *Service) save(
 	result Result,
 	weights soft.Weights,
 	weightProfileID *int64, jobID string, version pgtype.Int8,
+	opt Options,
 ) (int64, error) {
 	// Saving a full university timetable may require thousands of assignment upserts.
 	// Keep persistence independent from solver cancellation, with enough time for local Postgres.
@@ -655,13 +876,31 @@ func (s *Service) save(
 	}
 	_, err = s.st.WithAudit(persistCtx, actor, store.Change{
 		Entity: "schedule", Reason: "solver generation",
-	}, func(q *db.Queries, _ pgx.Tx, change *store.Change) error {
+	}, func(q *db.Queries, tx pgx.Tx, change *store.Change) error {
 		active, err := q.ShareActiveDataset(persistCtx)
 		if err != nil {
 			return err
 		}
 		if active != version {
 			return store.ErrDatasetChanged
+		}
+		if opt.ScenarioID > 0 {
+			var scenarioVersion int64
+			if err := tx.QueryRow(persistCtx, `SELECT dataset_version_id FROM planning_scenarios WHERE id=$1 AND owner_id=$2`, opt.ScenarioID, actor.ID).Scan(&scenarioVersion); err != nil {
+				return err
+			}
+			if !version.Valid || scenarioVersion != version.Int64 {
+				return store.ErrDatasetChanged
+			}
+			if opt.ParentScheduleID > 0 {
+				var parentVersion pgtype.Int8
+				if err := tx.QueryRow(persistCtx, `SELECT dataset_version_id FROM schedules WHERE id=$1`, opt.ParentScheduleID).Scan(&parentVersion); err != nil {
+					return err
+				}
+				if !parentVersion.Valid || parentVersion.Int64 != scenarioVersion {
+					return store.ErrDatasetChanged
+				}
+			}
 		}
 		schedule, err := q.CreateSchedule(persistCtx, result.Name)
 		if err != nil {
@@ -696,6 +935,19 @@ func (s *Service) save(
 				Pinned: assignment.Pinned,
 			}, assignment); err != nil {
 				return fmt.Errorf("save lesson %d: %w", p.Lessons[i].ID, err)
+			}
+		}
+		if opt.ScenarioID > 0 && opt.Layer != "" {
+			result.ScheduleID = schedule.ID
+			resultJSON, err := json.Marshal(result)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(persistCtx, `UPDATE schedule_jobs SET result=$2,updated_at=now() WHERE id=$1`, jobID, resultJSON); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(persistCtx, `UPDATE planning_layer_state SET active_job_id=NULL,parent_schedule_id=$2,updated_at=now() WHERE scenario_id=$1 AND active_job_id=$3 AND current_layer=$4`, opt.ScenarioID, schedule.ID, jobID, string(opt.Layer)); err != nil {
+				return err
 			}
 		}
 		if jobID != "" {
@@ -784,21 +1036,43 @@ func previewFor(p *engine.Problem, assignments []engine.Assignment, hardViolatio
 // DescribeScheduleLesson supplies the display kind of a fixed event.
 func DescribeScheduleLesson(s *engine.Schedule, i int32) PreviewLesson {
 	view := DescribeLesson(s.P, s.P.Lessons[i], s.Assignment(i))
-	if s.Semester != nil && s.Semester.Plans[i].EventKind != "" {
-		view.Kind = s.Semester.Plans[i].EventKind
+	if s.Semester != nil {
+		plan := s.Semester.Plans[i]
+		if plan.EventKind != "" {
+			view.Kind = plan.EventKind
+		}
+		if plan.LocationKind != "" {
+			view.LocationKind = string(plan.LocationKind.Effective())
+		}
 	}
+	switch domain.LocationKind(view.LocationKind).Effective() {
+	case domain.SharedFacility:
+		view.Place = view.DisplayRoom
+	case domain.Online:
+		view.Place = "Онлайн"
+	case domain.External:
+		view.Place = view.DisplayRoom
+	default:
+		return view
+	}
+	view.Room, view.DisplayRoom = "", ""
 	return view
 }
 
 // DescribeLesson builds the lesson representation shared by saved and live schedules.
 func DescribeLesson(p *engine.Problem, lesson engine.Lesson, assignment engine.Assignment) PreviewLesson {
+	teacher := ""
+	if lesson.Teacher >= 0 && int(lesson.Teacher) < len(p.Teachers) {
+		teacher = p.Teachers[lesson.Teacher].Name
+	}
 	item := PreviewLesson{
 		ID: int64(lesson.ID), Discipline: p.Disciplines[lesson.Discipline].Name,
-		Kind: lesson.Kind, Teacher: p.Teachers[lesson.Teacher].Name, Placed: assignment.Placed,
+		Kind: lesson.Kind, Teacher: teacher, Placed: assignment.Placed,
 		Audience:        make([]string, 0, len(lesson.Units)),
 		AudienceMembers: make([]AudienceMember, 0, len(lesson.Units)),
 	}
 	item.LocationKind = string(lesson.LocationKind.Effective())
+	item.DisplayRoom = lesson.DisplayRoom
 	item.TeacherMode = lesson.TeacherMode
 	for _, idx := range lesson.Teachers {
 		item.TeacherIDs = append(item.TeacherIDs, int64(p.Teachers[idx].ID))
@@ -826,6 +1100,14 @@ func DescribeLesson(p *engine.Problem, lesson engine.Lesson, assignment engine.A
 		item.Parity = assignment.Slot.Parity.String()
 		if assignment.Room != engine.None {
 			item.Room = p.Rooms[assignment.Room].Name
+			switch soft.RoomDepartmentRank(lesson, p.Rooms[assignment.Room]) {
+			case 1:
+				item.RoomReason = "Общая аудитория"
+			case 2:
+				item.RoomReason = "У аудитории нет подтверждённой кафедры"
+			case 3:
+				item.RoomReason = "Использована подходящая аудитория другой кафедры"
+			}
 		}
 	}
 	return item

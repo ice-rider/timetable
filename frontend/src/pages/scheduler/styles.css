@@ -60,6 +60,150 @@
   background: #e5ebe8;
 }
 
+.workflow-shell {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.workflow-navigation {
+  position: sticky;
+  top: 80px;
+  min-width: 0;
+}
+
+.workflow-navigation ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workflow-navigation li {
+  min-width: 0;
+}
+
+.workflow-step {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid #dfe7e2;
+  border-radius: 10px;
+  background: #fff;
+  color: #53645e;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workflow-step:hover {
+  border-color: #9bb9aa;
+}
+
+.workflow-step.is-current {
+  border-color: #19885d;
+  background: #eef8f3;
+  color: #173e30;
+}
+
+.workflow-step.is-blocked:not(.is-current) {
+  color: #77827d;
+}
+
+.workflow-step-number {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: #e8eeeb;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.is-current .workflow-step-number,
+.workflow-step-status {
+  font-size: 11px;
+}
+
+.is-current .workflow-step-number {
+  background: #18764e;
+  color: #fff;
+}
+
+.workflow-step-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.workflow-step-copy strong {
+  font-size: 13px;
+}
+
+.workflow-step-copy > span {
+  color: #728079;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.workflow-step-status {
+  color: #738078;
+  white-space: nowrap;
+}
+
+.workflow-step-reason {
+  margin: 5px 12px 2px 50px;
+  color: #7b6c47;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.workflow-content {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+}
+
+.workflow-heading h1 {
+  margin: 5px 0 0;
+  font-size: clamp(24px, 3vw, 34px);
+  letter-spacing: -0.035em;
+}
+
+.workflow-heading p {
+  margin: 6px 0 0;
+}
+
+.workflow-note,
+.workflow-unavailable {
+  min-width: 0;
+}
+
+.workflow-note > .generation-panel {
+  margin-top: 16px;
+}
+
+.workflow-unavailable {
+  border-left: 4px solid #d3a33d;
+}
+
+.workflow-unavailable h2,
+.workflow-note h2 {
+  margin-top: 0;
+}
+
+.workflow-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 6px;
+}
+
 .generation-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
@@ -505,6 +649,56 @@ fieldset.field input[type='radio'] {
   display: block;
 }
 
+.source-imports {
+  margin-block: 24px;
+}
+
+.source-import-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.source-import-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--schedule-border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.source-import-card h3,
+.source-import-card p {
+  margin: 0;
+}
+
+.source-import-card label {
+  display: grid;
+  gap: 6px;
+}
+
+.source-import-card fieldset {
+  display: grid;
+  gap: 6px;
+}
+
+.source-import-card fieldset label {
+  display: flex;
+  align-items: center;
+}
+
+.source-import-card button,
+.source-import-card .quiet-button {
+  justify-self: start;
+}
+
+.source-import-card li {
+  margin-block: 8px;
+}
+
 .period-cell b {
   font-size: 14px;
 }
@@ -671,3 +865,11 @@ fieldset.field input[type='radio'] {
     min-width: 0;
   }
 }
+.scenario-history { margin-top: 1rem; }
+.scenario-history-tree { list-style: none; margin: 0.75rem 0; padding: 0; display: grid; gap: 0.5rem; overflow-x: auto; }
+.scenario-history-tree li { margin-inline-start: calc(min(var(--history-depth, 0), 8) * 1rem); border-inline-start: 2px solid var(--border, #d8dee8); padding-inline-start: 0.65rem; min-width: min(100%, 38rem); }
+.scenario-history-node { display: grid; gap: 0.2rem; width: 100%; text-align: start; padding: 0.65rem; border: 1px solid var(--border, #d8dee8); border-radius: 0.5rem; background: var(--surface, white); color: inherit; }
+.scenario-history-node[aria-pressed="true"] { outline: 2px solid var(--primary, #3157a4); outline-offset: 1px; }
+.scenario-history-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; border-top: 1px solid var(--border, #d8dee8); padding-top: 0.75rem; }
+.scenario-history-actions label { display: grid; gap: 0.25rem; }
+@media (max-width: 640px) { .scenario-history-actions { align-items: stretch; flex-direction: column; } .scenario-history-actions > button { width: 100%; } }

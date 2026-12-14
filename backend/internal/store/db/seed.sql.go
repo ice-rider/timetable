@@ -74,6 +74,21 @@ func (q *Queries) ResetSeedTeacherIDs(ctx context.Context) error {
 	return err
 }
 
+const setCurriculumPreferences = `-- name: SetCurriculumPreferences :exec
+UPDATE curriculum_items SET preferred_slots = $2, display_room = $3 WHERE id = $1
+`
+
+type SetCurriculumPreferencesParams struct {
+	ID             int64
+	PreferredSlots []byte
+	DisplayRoom    string
+}
+
+func (q *Queries) SetCurriculumPreferences(ctx context.Context, arg SetCurriculumPreferencesParams) error {
+	_, err := q.db.Exec(ctx, setCurriculumPreferences, arg.ID, arg.PreferredSlots, arg.DisplayRoom)
+	return err
+}
+
 const setCurriculumSemesterHours = `-- name: SetCurriculumSemesterHours :exec
 UPDATE curriculum_items SET semester_hours = $2 WHERE id = $1
 `
@@ -89,10 +104,7 @@ func (q *Queries) SetCurriculumSemesterHours(ctx context.Context, arg SetCurricu
 }
 
 const truncateSeedData = `-- name: TruncateSeedData :exec
-TRUNCATE assignment_teachers, additional_teachers, archived_assignments, assignment_audience, assignments, search_checkpoints, schedule_jobs, schedules, lessons, curriculum_audience,
-    curriculum_items, room_availability, rooms, buildings, room_types, periods, time_grid,
-    teacher_availability
-    RESTART IDENTITY
+SELECT reset_seed_data()
 `
 
 func (q *Queries) TruncateSeedData(ctx context.Context) error {

@@ -12,7 +12,7 @@ import (
 )
 
 const createSchedule = `-- name: CreateSchedule :one
-INSERT INTO schedules (name) VALUES ($1) RETURNING id, name, created_at, weight_profile_id, weights_snapshot, teaching_calendar, dataset_version_id, archived
+INSERT INTO schedules (name) VALUES ($1) RETURNING id, name, created_at, weight_profile_id, weights_snapshot, teaching_calendar, dataset_version_id, archived, hidden_draft
 `
 
 func (q *Queries) CreateSchedule(ctx context.Context, name string) (Schedule, error) {
@@ -27,6 +27,7 @@ func (q *Queries) CreateSchedule(ctx context.Context, name string) (Schedule, er
 		&i.TeachingCalendar,
 		&i.DatasetVersionID,
 		&i.Archived,
+		&i.HiddenDraft,
 	)
 	return i, err
 }
@@ -61,7 +62,7 @@ func (q *Queries) DeleteSchedule(ctx context.Context, id int64) (int64, error) {
 }
 
 const getSchedule = `-- name: GetSchedule :one
-SELECT id, name, created_at, weight_profile_id, weights_snapshot, teaching_calendar, dataset_version_id, archived FROM schedules WHERE id = $1
+SELECT id, name, created_at, weight_profile_id, weights_snapshot, teaching_calendar, dataset_version_id, archived, hidden_draft FROM schedules WHERE id = $1 AND NOT hidden_draft
 `
 
 func (q *Queries) GetSchedule(ctx context.Context, id int64) (Schedule, error) {
@@ -76,6 +77,28 @@ func (q *Queries) GetSchedule(ctx context.Context, id int64) (Schedule, error) {
 		&i.TeachingCalendar,
 		&i.DatasetVersionID,
 		&i.Archived,
+		&i.HiddenDraft,
+	)
+	return i, err
+}
+
+const getScheduleIncludingDraft = `-- name: GetScheduleIncludingDraft :one
+SELECT id, name, created_at, weight_profile_id, weights_snapshot, teaching_calendar, dataset_version_id, archived, hidden_draft FROM schedules WHERE id = $1
+`
+
+func (q *Queries) GetScheduleIncludingDraft(ctx context.Context, id int64) (Schedule, error) {
+	row := q.db.QueryRow(ctx, getScheduleIncludingDraft, id)
+	var i Schedule
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.WeightProfileID,
+		&i.WeightsSnapshot,
+		&i.TeachingCalendar,
+		&i.DatasetVersionID,
+		&i.Archived,
+		&i.HiddenDraft,
 	)
 	return i, err
 }
@@ -152,7 +175,7 @@ func (q *Queries) ListAssignments(ctx context.Context, scheduleID int64) ([]Assi
 }
 
 const listSchedules = `-- name: ListSchedules :many
-SELECT id, name, created_at, weight_profile_id, weights_snapshot, teaching_calendar, dataset_version_id, archived FROM schedules ORDER BY created_at DESC, id DESC
+SELECT id, name, created_at, weight_profile_id, weights_snapshot, teaching_calendar, dataset_version_id, archived, hidden_draft FROM schedules WHERE NOT hidden_draft ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListSchedules(ctx context.Context) ([]Schedule, error) {
@@ -173,6 +196,7 @@ func (q *Queries) ListSchedules(ctx context.Context) ([]Schedule, error) {
 			&i.TeachingCalendar,
 			&i.DatasetVersionID,
 			&i.Archived,
+			&i.HiddenDraft,
 		); err != nil {
 			return nil, err
 		}

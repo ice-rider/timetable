@@ -1,4 +1,4 @@
-// Package ttx is the exchange format "ttx/1" (docs/istu-data-format.md §4): JSON Lines, one
+// Package ttx is the exchange format "ttx/1" (docs/flexible-data-model.md): JSON Lines, one
 // record per line, the "kind" field tells the record type. Every import adapter produces a
 // Batch; analysis and loading only ever see this format, never the source files.
 package ttx
@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 )
 
 // Format is the value of Source.Format.
@@ -60,12 +61,35 @@ type Teacher struct {
 
 // Room is a physical room; Key is its code (3-605).
 type Room struct {
-	Kind     string `json:"kind"`
-	Key      string `json:"key"`
-	Building string `json:"building"`
-	Type     string `json:"type"`
-	Title    string `json:"title"`
-	Capacity *int   `json:"capacity"`
+	Kind                string     `json:"kind"`
+	Key                 string     `json:"key"`
+	Building            string     `json:"building"`
+	Type                string     `json:"type"`
+	Title               string     `json:"title"`
+	Capacity            *int       `json:"capacity"`
+	Status              string     `json:"status,omitempty"` // operational, repair, retired
+	AvailabilityKnown   bool       `json:"availability_known,omitempty"`
+	AvailabilitySlots   []RoomSlot `json:"availability_slots,omitempty"`
+	Equipment           []string   `json:"equipment,omitempty"`
+	EquipmentKnown      bool       `json:"equipment_known,omitempty"`
+	Department          string     `json:"department,omitempty"`
+	DepartmentConfirmed bool       `json:"department_confirmed,omitempty"`
+}
+
+// RoomSlot is one explicitly available slot in a room's source calendar. Week is a teaching
+// week number for ttx/2 or odd/even for the two-week cycle in ttx/1.
+type RoomSlot struct {
+	Week   string `json:"week"`
+	Day    string `json:"day"`
+	Period int    `json:"period"`
+}
+
+type occupiedKey struct {
+	building string
+	room     string
+	day      string
+	week     string
+	period   int
 }
 
 // Place is a non-room location: online, none.
@@ -94,24 +118,28 @@ type Member struct {
 
 // Lesson is one observed lesson: one audience in one slot.
 type Lesson struct {
-	Weeks           []int             `json:"weeks,omitempty"`
-	Duration        int               `json:"duration,omitempty"`
-	AlternatingWith int               `json:"alternating_with,omitempty"`
-	Kind            string            `json:"kind"`
-	ID              int               `json:"id"`
-	Refs            []Ref             `json:"refs"`
-	Audience        []Member          `json:"audience"`
-	Day             string            `json:"day"`
-	Period          int               `json:"period"`
-	Parity          string            `json:"parity"` // every, odd (числитель), even (знаменатель)
-	LessonType      string            `json:"lesson_type"`
-	Discipline      string            `json:"discipline"`
-	Teachers        []string          `json:"teachers"`
-	Room            string            `json:"room,omitempty"`
-	Place           string            `json:"place,omitempty"`
-	Raw             map[string]string `json:"raw,omitempty"`
-	Note            string            `json:"note,omitempty"`
-	Flags           []string          `json:"flags,omitempty"`
+	Weeks                     []int             `json:"weeks,omitempty"`
+	Duration                  int               `json:"duration,omitempty"`
+	AlternatingWith           int               `json:"alternating_with,omitempty"`
+	Kind                      string            `json:"kind"`
+	ID                        int               `json:"id"`
+	Refs                      []Ref             `json:"refs"`
+	Audience                  []Member          `json:"audience"`
+	Day                       string            `json:"day"`
+	Period                    int               `json:"period"`
+	Parity                    string            `json:"parity"` // every, odd (числитель), even (знаменатель)
+	LessonType                string            `json:"lesson_type"`
+	Discipline                string            `json:"discipline"`
+	Teachers                  []string          `json:"teachers"`
+	Room                      string            `json:"room,omitempty"`
+	Place                     string            `json:"place,omitempty"`
+	Raw                       map[string]string `json:"raw,omitempty"`
+	Note                      string            `json:"note,omitempty"`
+	Flags                     []string          `json:"flags,omitempty"`
+	RequiredEquipment         []string          `json:"required_equipment,omitempty"`
+	EquipmentRequirementKnown bool              `json:"equipment_requirement_known,omitempty"`
+	Department                string            `json:"department,omitempty"`
+	DepartmentConfirmed       bool              `json:"department_confirmed,omitempty"`
 }
 
 // Issue is a data-quality finding of the adapter, tied to a source cell.
@@ -280,6 +308,16 @@ func (b *Batch) Validate() error {
 	for _, p := range b.Periods {
 		periods[p.N] = true
 	}
+	calendar := map[int]bool{}
+	for _, week := range b.Source.TeachingWeeks {
+		if week < 1 || week > 52 || calendar[week] {
+			return fmt.Errorf("%w: invalid teaching week", ErrFormat)
+		}
+		calendar[week] = true
+	}
+	if b.Source.Format == TeachingFormat && len(calendar) == 0 {
+		return fmt.Errorf("%w: ttx/2 requires a teaching calendar", ErrFormat)
+	}
 	groups := map[string]bool{}
 	for _, g := range b.Groups {
 		groups[g.Key] = true
@@ -290,21 +328,45 @@ func (b *Batch) Validate() error {
 	}
 	rooms := map[string]bool{}
 	for _, r := range b.Rooms {
+		if r.Status != "" && r.Status != "operational" && r.Status != "repair" && r.Status != "retired" {
+			return fmt.Errorf("%w: room %q: unknown status %q", ErrFormat, r.Key, r.Status)
+		}
+		if r.DepartmentConfirmed && r.Department == "" {
+			return fmt.Errorf("%w: room %q: confirmed department is empty", ErrFormat, r.Key)
+		}
+		if r.AvailabilityKnown && r.Status != "operational" {
+			return fmt.Errorf("%w: room %q: availability requires operational status", ErrFormat, r.Key)
+		}
+		if len(r.AvailabilitySlots) > 0 && !r.AvailabilityKnown {
+			return fmt.Errorf("%w: room %q: availability slots require availability_known", ErrFormat, r.Key)
+		}
+		seenSlots := map[occupiedKey]bool{}
+		for _, slot := range r.AvailabilitySlots {
+			if slot.Day == "" || !slices.Contains(Days, slot.Day) || slot.Period < 1 {
+				return fmt.Errorf("%w: room %q: invalid availability slot", ErrFormat, r.Key)
+			}
+			if len(periods) > 0 && !periods[slot.Period] {
+				return fmt.Errorf("%w: room %q: unknown availability period %d", ErrFormat, r.Key, slot.Period)
+			}
+			if b.Source.Format == TeachingFormat {
+				week, err := strconv.Atoi(slot.Week)
+				if err != nil || !calendar[week] {
+					return fmt.Errorf("%w: room %q: invalid availability week %q", ErrFormat, r.Key, slot.Week)
+				}
+			} else if slot.Week != "odd" && slot.Week != "even" {
+				return fmt.Errorf("%w: room %q: availability week must be odd or even", ErrFormat, r.Key)
+			}
+			key := occupiedKey{r.Building, r.Key, slot.Day, slot.Week, slot.Period}
+			if seenSlots[key] {
+				return fmt.Errorf("%w: room %q: duplicate availability slot", ErrFormat, r.Key)
+			}
+			seenSlots[key] = true
+		}
 		rooms[r.Key] = true
 	}
 	places := map[string]bool{}
 	for _, p := range b.Places {
 		places[p.Key] = true
-	}
-	calendar := map[int]bool{}
-	for _, week := range b.Source.TeachingWeeks {
-		if week < 1 || week > 52 || calendar[week] {
-			return fmt.Errorf("%w: invalid teaching week", ErrFormat)
-		}
-		calendar[week] = true
-	}
-	if b.Source.Format == TeachingFormat && len(calendar) == 0 {
-		return fmt.Errorf("%w: ttx/2 requires a teaching calendar", ErrFormat)
 	}
 	ids := map[int]bool{}
 	for i := range b.Lessons {
@@ -341,6 +403,9 @@ func (b *Batch) Validate() error {
 		}
 		if l.Parity == "" {
 			l.Parity = "every"
+		}
+		if l.DepartmentConfirmed && l.Department == "" {
+			return fmt.Errorf("%w: %s: confirmed department is empty", ErrFormat, at)
 		}
 		if l.Parity != "every" && l.Parity != "odd" && l.Parity != "even" {
 			return fmt.Errorf("%w: %s: unknown parity %q", ErrFormat, at, l.Parity)

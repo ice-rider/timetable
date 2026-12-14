@@ -38,6 +38,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # переопределения по названию дисциплины: первое совпавшее правило выигрывает
     # {"match": "регулярка", "room_type": "gym", "kinds": ["seminar"]}  (kinds необязательно)
     "discipline_room_rules": [],
+    # Проверенные обозначения из нагрузки -> ключи справочника кафедр сервера.
+    "department_keys": {},
     # какие типы мероприятий в «(… , Д № 123)» брать: Д — дисциплина; ПП/УП — практики, ВКР, ГЭ — пропускаем
     "event_kinds": ["Д"],
     # формы обучения, которые берём (в Строках: очн / заочн / очно-заочн)
@@ -310,6 +312,7 @@ def build(rows: list[Row], cfg: dict, weeks: int, rep: Report, on_missing_teache
     disciplines: dict[str, dict] = {}
     items: list[dict] = []
     seen_dups: set = set()
+    department_keys = cfg.get("department_keys", {})
     group_whole: dict[str, list[int]] = collections.defaultdict(list)
     group_course: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
     sub_sizes: dict[tuple, list[int]] = collections.defaultdict(list)
@@ -338,13 +341,18 @@ def build(rows: list[Row], cfg: dict, weeks: int, rep: Report, on_missing_teache
             if on_missing_teacher == "skip":
                 rep.skip("преподаватель не назначен", r); continue
             tl = [dict(short=f"Не назначен #{r.n}", dept="", full=f"Не назначен #{r.n}")]
-        if len(tl) > 1:
-            rep.warn("несколько преподавателей", f"row {r.n}: {r.stream} | {r.name[:40]} — взят первый: {tl[0]['short']} (остальные: {', '.join(t['short'] for t in tl[1:])})")
-        t = tl[0]
+        # Порядок преподавателей в источнике задаёт ведущего и кафедру позиции.
+        department = tl[0]["dept"]
+        department_key = department_keys.get(department, "") if department else ""
+        team = {}
+        for teacher in tl:
+            key, full_name = teacher_key(teacher)
+            team.setdefault(key, {"key": key, "full_name": full_name, "short_name": teacher["short"]})
+        teacher_ids = list(team)
 
-        # дубликаты целых групп/потоков (не подгруппы): одна и та же строка дважды
+        # дубликаты целых групп/потоков (не подгруппы)
         if r.stream_type != "ПГ" and not r.division:
-            k = (r.stream, r.event, r.kind_raw, t["short"], r.hours, r.stream_type)
+            k = (r.stream, r.event, r.kind_raw, tuple(teacher_ids), department, r.hours, r.stream_type)
             if k in seen_dups:
                 rep.skip("точный дубликат строки (Г/П)", r); continue
             seen_dups.add(k)
@@ -372,19 +380,27 @@ def build(rows: list[Row], cfg: dict, weeks: int, rep: Report, on_missing_teache
             group_course[e["group"]][e["course"]] += 1
 
         # справочники
-        tkey, tfull = teacher_key(t)
-        teachers.setdefault(tkey, {"key": tkey, "full_name": tfull, "short_name": t["short"]})
+        for key, teacher in team.items():
+            teachers.setdefault(key, teacher)
         if r.name not in disciplines:
             disciplines[r.name] = {"key": r.name, "name": r.name}
         room_type = cfg["room_types"][kinds[r.kind_raw]]
         for rx, rt, ks in rules:
             if rx.search(r.name) and (not ks or kinds[r.kind_raw] in ks):
                 room_type = rt; break
-        items.append({
-            "discipline": r.name, "kind": kinds[r.kind_raw], "teacher": tkey, "room_type": room_type,
+        item = {
+            "discipline": r.name, "kind": kinds[r.kind_raw], "teacher": teacher_ids[0], "room_type": room_type,
             "semester_hours": hours,
             "audience": aud,
-        })
+        }
+        if len(teacher_ids) > 1:
+            item["teacher_ids"] = teacher_ids
+        if department_key:
+            item["department_key"] = department_key
+        else:
+            reason = "неизвестная кафедра" if department else "кафедра не указана"
+            rep.warn(reason, f"row {r.n}: {department}" if department else f"row {r.n}")
+        items.append(item)
 
     rep.counts["curriculum_items"] = len(items)
 
@@ -408,7 +424,7 @@ def build(rows: list[Row], cfg: dict, weeks: int, rep: Report, on_missing_teache
         if g in used_groups:
             subgroups.append({"group": g, "division": dv, "part": pt, "size": pick(v)})
 
-    used_t = {it["teacher"] for it in items}
+    used_t = {key for it in items for key in it.get("teacher_ids", [it["teacher"]])}
     return {
         "groups": groups, "subgroups": subgroups,
         "teachers": sorted((t for k, t in teachers.items() if k in used_t), key=lambda t: t["key"]),
@@ -488,7 +504,8 @@ def validate(ds: dict) -> list[str]:
     for i, it in enumerate(ds["curriculum_items"]):
         p = f"item#{i}"
         if it["discipline"] not in di: err.append(f"{p}: нет дисциплины")
-        if it["teacher"] not in te: err.append(f"{p}: нет преподавателя")
+        if any(key not in te for key in it.get("teacher_ids", [it["teacher"]])):
+            err.append(f"{p}: нет преподавателя")
         if it["room_type"] not in rt: err.append(f"{p}: нет типа аудитории {it['room_type']!r}")
         if it["kind"] not in ("lecture", "seminar", "lab"): err.append(f"{p}: kind")
         if not 1 <= it["semester_hours"] <= 40 * w: err.append(f"{p}: semester_hours={it['semester_hours']}")
@@ -518,7 +535,7 @@ def main() -> None:
     ap.add_argument("input", help="xlsx «Планируемые потоки»")
     ap.add_argument("-o", "--output", required=True)
     ap.add_argument("--base", help="готовый dataset v2: оттуда берутся сетка, аудитории, корпуса, типы аудиторий")
-    ap.add_argument("--config", help="JSON с переопределением kinds / room_types / discipline_room_rules / event_kinds / forms")
+    ap.add_argument("--config", help="JSON с переопределением kinds / room_types / discipline_room_rules / department_keys / event_kinds / forms")
     ap.add_argument("--semester-weeks", type=int, help="недель в семестре (по умолчанию из --base, иначе 18)")
     ap.add_argument("--on-missing-teacher", choices=["skip", "placeholder"], default="skip",
                     help="занятия без преподавателя: пропустить (по умолч.) или завести уникального «Не назначен #N»")

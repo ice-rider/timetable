@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
@@ -37,6 +40,7 @@ type curriculumItem struct {
 	TeacherMode   string           `json:"teacher_mode"`
 	TeacherID     int64            `json:"teacher_id"`
 	RoomType      string           `json:"room_type"`
+	DepartmentKey string           `json:"department_key,omitempty"`
 	WeeklyCount   int16            `json:"weekly_count"`
 	BiweeklyCount int16            `json:"biweekly_count"`
 	Audience      []audienceMember `json:"audience"`
@@ -50,6 +54,7 @@ type curriculumInput struct {
 	TeacherMode   string           `json:"teacher_mode"`
 	TeacherID     int64            `json:"teacher_id"`
 	RoomType      string           `json:"room_type"`
+	DepartmentKey string           `json:"department_key,omitempty"`
 	WeeklyCount   int16            `json:"weekly_count"`
 	BiweeklyCount int16            `json:"biweekly_count"`
 	Audience      []audienceMember `json:"audience"`
@@ -87,6 +92,7 @@ func (in *curriculumInput) validate() error {
 	}
 	v.positive("teacher_id", in.TeacherID)
 	v.code("room_type", in.RoomType)
+	in.DepartmentKey = strings.TrimSpace(in.DepartmentKey)
 	v.between("weekly_count", int64(in.WeeklyCount), 0, maxLessonsPerWeek)
 	v.between("biweekly_count", int64(in.BiweeklyCount), 0, maxLessonsPerWeek)
 	if in.WeeklyCount+in.BiweeklyCount <= 0 {
@@ -118,7 +124,7 @@ func (in *curriculumInput) validate() error {
 func toCurriculumItem(it db.CurriculumItem, aud []db.CurriculumAudience, les []db.Lesson, extra []int64) curriculumItem {
 	return curriculumItem{
 		TeacherIDs: append([]int64{it.TeacherID}, extra...), TeacherMode: domain.TeacherMode(string(it.Kind), 1+len(extra)),
-		ID: it.ID, DisciplineID: it.DisciplineID, Kind: it.Kind, TeacherID: it.TeacherID, RoomType: it.RoomType,
+		ID: it.ID, DisciplineID: it.DisciplineID, Kind: it.Kind, TeacherID: it.TeacherID, RoomType: it.RoomType, DepartmentKey: it.DepartmentKey.String,
 		WeeklyCount: it.WeeklyCount, BiweeklyCount: it.BiweeklyCount,
 		Audience: mapSlice(aud, func(a db.CurriculumAudience) audienceMember {
 			return audienceMember{GroupID: a.GroupID, Division: a.Division, Part: a.Part}
@@ -217,6 +223,7 @@ func (s *server) createCurriculumItem(w http.ResponseWriter, r *http.Request) {
 			it, err := q.CreateCurriculumItem(ctx, db.CreateCurriculumItemParams{
 				DisciplineID: in.DisciplineID, Kind: in.Kind, TeacherID: in.TeacherID, RoomType: in.RoomType,
 				WeeklyCount: in.WeeklyCount, BiweeklyCount: in.BiweeklyCount,
+				DepartmentKey: pgtype.Text{String: in.DepartmentKey, Valid: in.DepartmentKey != ""},
 			})
 			if err != nil {
 				return nil, err
@@ -262,6 +269,7 @@ func (s *server) updateCurriculumItem(w http.ResponseWriter, r *http.Request) {
 			it, err := q.UpdateCurriculumItem(ctx, db.UpdateCurriculumItemParams{
 				ID: id, DisciplineID: in.DisciplineID, Kind: in.Kind, TeacherID: in.TeacherID, RoomType: in.RoomType,
 				WeeklyCount: in.WeeklyCount, BiweeklyCount: in.BiweeklyCount,
+				DepartmentKey: pgtype.Text{String: in.DepartmentKey, Valid: in.DepartmentKey != ""},
 			})
 			if err != nil {
 				return nil, err

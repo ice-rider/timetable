@@ -15,9 +15,11 @@ import { Timetable } from './Timetable.tsx'
 type Props = ReturnType<typeof useSavedSchedule> & {
   filters: ReturnType<typeof useScheduleFilters>
   onSelect: (id: number) => void
+  scenarioID?: number
+  draftEnabled?: boolean
 }
 
-export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSelect }: Props) {
+export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSelect, scenarioID, draftEnabled = false }: Props) {
   const navigate = useNavigate()
   const [exportError, setExportError] = useState('')
   const [excelExporting, setExcelExporting] = useState(false)
@@ -106,6 +108,12 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
       {selected?.teaching_weeks && selected.ready === false && (
         <details className="panel">
           <summary>Диагностика · не размещено {selected.missing_hours ?? 0} ак. ч.</summary>
+          {selected.calendars_confirmed === false && (
+            <p>Календари групп не подтверждены. Расписание можно просматривать как черновик, но нельзя утверждать.</p>
+          )}
+          {selected.warnings?.map((warning, index) => (
+            <p className="warning" key={`warning-${index}`}>{warning}</p>
+          ))}
           <p>Визуализатор покажет размещённые занятия. Неразмещённые остаются в диагностике.</p>
           <ul>
             {selected.violations?.map((v, index) => (
@@ -132,12 +140,28 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
         </div>
       ) : selected ? (
         <>
+          {(selected.changes_from_previous || selected.changes_from_first_layer) && (
+            <section className="panel" aria-label="Изменения между слоями расписания">
+              <h3>Изменения относительно предыдущего слоя</h3>
+              {selected.changes_from_previous && <p>
+                Изменено занятий: {selected.changes_from_previous.changed_lessons}; учебных недель: {selected.changes_from_previous.changed_weeks}; комнат: {selected.changes_from_previous.room_changes}; времени: {selected.changes_from_previous.time_changes}.
+              </p>}
+              {selected.changes_from_first_layer && <p>
+                Накопленные изменения относительно первого слоя: занятий {selected.changes_from_first_layer.changed_lessons}; учебных недель {selected.changes_from_first_layer.changed_weeks}; комнат {selected.changes_from_first_layer.room_changes}; времени {selected.changes_from_first_layer.time_changes}.
+              </p>}
+            </section>
+          )}
           {move?.scheduleId === selected.id && (
             <MoveLesson
               key={move.lesson.id}
               schedule={selected}
               lesson={move.lesson}
-              onSaved={() => schedule.refetch()}
+              onSaved={async (nextScheduleID) => {
+                if (nextScheduleID) onSelect(nextScheduleID)
+                await schedules.refetch()
+                if (!nextScheduleID) await schedule.refetch()
+              }}
+              draftEnabled={Boolean(scenarioID && draftEnabled)}
               onClose={() => setMove(undefined)}
             />
           )}
@@ -145,7 +169,7 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
             schedule={selected}
             filters={filters}
             onMove={
-              selected.teaching_weeks && !selected.archived
+              selected.teaching_weeks && !selected.archived && (!scenarioID || draftEnabled)
                 ? (lesson) => setMove({ scheduleId: selected.id, lesson })
                 : undefined
             }

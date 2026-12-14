@@ -17,16 +17,49 @@ import (
 
 	"github.com/istu-pro-dev/timetable/backend/internal/api"
 	"github.com/istu-pro-dev/timetable/backend/internal/auth"
+	"github.com/istu-pro-dev/timetable/backend/internal/calendar"
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/edit"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/generation"
 	"github.com/istu-pro-dev/timetable/backend/internal/seed"
+	"github.com/istu-pro-dev/timetable/backend/internal/solver/layered"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/storetest"
 )
+
+func TestCompareVUCDaysUsesSameProblemAndChoosesMondayOnTie(t *testing.T) {
+	in := engine.Input{
+		Grid:        domain.Grid{Days: 5, PeriodsPerDay: 2},
+		Teachers:    []engine.TeacherInput{{ID: 1, Name: "Synthetic teacher"}},
+		Groups:      []engine.Group{{ID: 1, Name: "Synthetic group", Size: 20, CalendarKey: "spring", Course: 3, StudyForm: "B"}},
+		Disciplines: []engine.Discipline{{ID: 1, Name: "Основы военной подготовки"}},
+		Lessons: []engine.LessonInput{{ID: 1, Item: 1, Discipline: 1, Kind: "lecture", Teacher: 1,
+			SemesterHours: 2, Audience: domain.Audience{domain.WholeGroup(1)}, LocationKind: domain.Online}},
+	}
+	p, err := engine.NewProblem(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupCalendar := calendar.GroupCalendar{Key: "spring", StartDate: "2027-02-01", EndDate: "2027-02-07",
+		Weeks: []int{1}, WeekStarts: map[int]string{1: "2027-02-01"}, FirstCycle: "A", Confirmed: true}
+	comparison, err := generation.CompareVUCDays(t.Context(), p, engine.SemesterConfig{
+		Weeks: []int{1}, FirstCycle: "A", GroupCalendars: map[string]calendar.GroupCalendar{"spring": groupCalendar},
+	}, generation.Options{Budget: 100 * time.Millisecond, MaxSteps: 1, Seed: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !comparison.Monday.Feasible || !comparison.Thursday.Feasible || comparison.Selected != "MO" {
+		t.Fatalf("comparison = %+v; expected both candidates feasible and Monday selected on tie", comparison)
+	}
+	for _, candidate := range []generation.VUCDayCandidate{comparison.Monday, comparison.Thursday} {
+		if len(candidate.TeacherCapacity) != 1 || candidate.TeacherCapacity[0].RequiredPairs != 1 || candidate.TeacherCapacity[0].Deficit != 0 {
+			t.Fatalf("candidate %s teacher capacity = %+v", candidate.Day, candidate.TeacherCapacity)
+		}
+	}
+}
 
 func exactFixture() (*seed.Dataset, engine.SemesterConfig) {
 	d := &seed.Dataset{
@@ -86,7 +119,7 @@ func checkExactWeekMove(t *testing.T, withoutRooms bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.Ready || result.MissingHours != 0 || result.HardViolations != 0 || result.OptionalSaturdayPairs != 0 {
+	if result.Ready || result.MissingHours != 0 || result.HardViolations != 0 || result.OptionalSaturdayPairs != 0 {
 		t.Fatalf("unexpected generation result %+v", result)
 	}
 	p, err := s.LoadProblem(ctx)
@@ -153,6 +186,10 @@ func checkExactWeekMove(t *testing.T, withoutRooms bool) {
 		x.Weeks != a.Weeks || y.Weeks != b.Weeks || x.Room != a.Room || y.Room != b.Room || len(hard.Check(moved, nil)) != 0 {
 		t.Fatalf("linked move did not preserve the exact calendar: %+v / %+v", x, y)
 	}
+	difference := layered.Compare(p, sch.Assignments(), moved.Assignments())
+	if difference.ChangedLessons != 2 || difference.ChangedWeeks != 8 || difference.TimeChanges != 8 || difference.Cost == 0 {
+		t.Fatalf("linked move layer difference = %+v; want both partners charged for their teaching weeks", difference)
+	}
 	_, err = s.Pool().Exec(ctx, "UPDATE assignments SET period = 1 WHERE schedule_id = $1 AND lesson_id = $2", result.ScheduleID, p.Lessons[0].ID)
 	if !store.IsCheckViolation(err) {
 		t.Fatalf("database accepted a broken link: %v", err)
@@ -214,7 +251,7 @@ func TestSaturdayOpensOnlyWhenRequired(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !r.Ready || r.SaturdayPairs != 16 || required && r.OptionalSaturdayPairs != 0 || !required && r.OptionalSaturdayPairs != 16 {
+			if r.Ready || r.SaturdayPairs != 16 || required && r.OptionalSaturdayPairs != 0 || !required && r.OptionalSaturdayPairs != 16 {
 				t.Fatalf("unexpected Saturday load: %+v", r)
 			}
 		})

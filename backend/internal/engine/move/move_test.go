@@ -240,6 +240,41 @@ func TestApplyUndoRoundTrip(t *testing.T) {
 	}
 }
 
+func BenchmarkMoveEvaluation(b *testing.B) {
+	r := rand.New(rand.NewPCG(19, 23))
+	p, err := engine.NewProblem(enginetest.RandomInput(r, 1500))
+	if err != nil {
+		b.Fatal(err)
+	}
+	s := enginetest.RandomSchedule(r, p)
+	softEval := soft.New(p)
+	moveEval := NewEvaluator(p, nil)
+	l := int32(0)
+	current := s.Assignment(l)
+	to := current
+	to.Slot.Period = to.Slot.Period%p.Grid.PeriodsPerDay + 1
+	if err := s.CanSet(l, to); err != nil {
+		b.Fatal(err)
+	}
+	m := Relocate(s, l, to.Slot, to.Room)
+
+	b.Run("scoped-move", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := moveEval.Evaluate(s, m); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("full-oracle", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = hard.Check(s, nil)
+			_ = softEval.Full(s)
+		}
+	})
+}
+
 func assertSame(t *testing.T, a, b *engine.Schedule) {
 	t.Helper()
 	if !slices.Equal(a.Assignments(), b.Assignments()) {

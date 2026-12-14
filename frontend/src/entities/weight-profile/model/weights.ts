@@ -9,6 +9,7 @@ export const SOFT_CRITERIA = [
   { key: 'edge_slots', title: 'Первая и последняя пара' },
   { key: 'room_count', title: 'Задействовано аудиторий' },
   { key: 'teacher_preferences', title: 'Нежелательные слоты' },
+  { key: 'study_period', title: 'Время по курсу и уровню обучения' },
 ] as const
 
 export type CriterionKey = (typeof SOFT_CRITERIA)[number]['key']
@@ -25,6 +26,7 @@ export const DEFAULT_WEIGHTS: Record<CriterionKey, number> = {
   edge_slots: 2,
   room_count: 0,
   teacher_preferences: 5,
+  study_period: 1,
 }
 
 export type Weights = Record<CriterionKey, number>
@@ -47,6 +49,8 @@ export const CRITERION_DESCRIPTIONS: Record<CriterionKey, string> = {
   room_count: 'Задействовано аудиторий — сколько аудиторий вообще вовлечено в расписание.',
   teacher_preferences:
     'Нежелательные слоты — занятия попадают в нежелательные слоты преподавателя или аудитории.',
+  study_period:
+    'Время по курсу и уровню обучения — штраф за каждую пару по профилю очного курса и уровня; нейтральные формы остаются без штрафа.',
 }
 
 export function normalizeWeights(weights: Partial<Record<string, number>>): Weights {

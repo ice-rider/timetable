@@ -41,12 +41,15 @@ func PortableRooms(result roomingest.Result, buildingKeys, typeCodes map[string]
 		}
 		equipment := splitEquipment(source.Equipment)
 		rooms = append(rooms, PortableRoom{
-			Key:       roomKey(buildingKey, source.Number),
-			Building:  buildingKey,
-			Name:      strings.TrimSpace(source.Number),
-			Type:      typeCode,
-			Capacity:  *source.Capacity,
-			Equipment: domain.NormalizeEquipment(equipment),
+			SourceDepartment: source.Department,
+			SourceFloor:      source.Floor,
+			SourceStatus:     source.StatusCode,
+			Key:              roomKey(buildingKey, source.Number),
+			Building:         buildingKey,
+			Name:             strings.TrimSpace(source.Number),
+			Type:             typeCode,
+			Capacity:         *source.Capacity,
+			Equipment:        domain.NormalizeEquipment(equipment),
 		})
 	}
 	if err := errors.Join(errs...); err != nil {

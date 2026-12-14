@@ -141,6 +141,57 @@ func TestDatasetImportKeepsHistoricalSchedules(t *testing.T) {
 	}
 }
 
+func TestDatasetImportPreservesCurriculumDepartment(t *testing.T) {
+	a := newTestAPI(t)
+	ctx := t.Context()
+	for _, key := range []string{"synthetic-first", "synthetic-second"} {
+		if _, err := a.st.UpsertDepartment(ctx, db.UpsertDepartmentParams{Key: key, Name: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dataset := seed.PortableFromDataset(seed.Build(), "synthetic departments")
+	first, second := &dataset.CurriculumItems[0], &dataset.CurriculumItems[1]
+	first.DepartmentKey = "synthetic-first"
+	second.DepartmentKey = "synthetic-second"
+	second.Teacher, second.TeacherIDs = first.Teacher, first.TeacherIDs
+	second.TeacherMode = first.TeacherMode
+
+	const period = "synthetic term"
+	result := importPortable(t, a, dataset, period)
+	problem, err := a.st.LoadProblemVersion(ctx, result.DatasetVersionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := a.st.ListCurriculumItems(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items[0].TeacherID != items[1].TeacherID {
+		t.Fatal("expected the same lead instructor for both positions")
+	}
+	for i, want := range []string{"synthetic-first", "synthetic-second", ""} {
+		if items[i].DepartmentKey.String != want {
+			t.Errorf("position %d department = %q, want %q", i, items[i].DepartmentKey.String, want)
+		}
+	}
+	seen := make(map[string]bool)
+	for _, lesson := range problem.Lessons {
+		seen[lesson.DepartmentKey] = true
+	}
+	if !seen[first.DepartmentKey] || !seen[second.DepartmentKey] {
+		t.Fatal("versioned lessons lost their curriculum departments")
+	}
+
+	first.DepartmentKey = "unknown-department"
+	a.expectErr(http.StatusUnprocessableEntity, "validation_failed", http.MethodPost, "/api/dataset", map[string]any{
+		"confirm_replace": true, "academic_period": period, "dataset": dataset,
+	})
+	if got := currentDatasetVersion(t, a); got != result.DatasetVersionID {
+		t.Errorf("failed import changed the active version to %d", got)
+	}
+}
+
 type datasetImportResult struct {
 	seed.Counts
 	DatasetVersionID int64 `json:"dataset_version_id"`

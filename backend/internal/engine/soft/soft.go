@@ -8,10 +8,15 @@ package soft
 
 import (
 	"fmt"
+	"math/bits"
 	"slices"
+	"strconv"
+	"strings"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/constraints"
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
+	"github.com/istu-pro-dev/timetable/backend/internal/history/preferences"
 )
 
 // Criterion identifies a soft criterion.
@@ -29,12 +34,14 @@ const (
 	EdgeSlots                              // lessons in the first or last period of the day
 	RoomCount                              // rooms used at least once
 	Preferences                            // lessons in undesired slots of a teacher or room
+	StudyPeriod                            // teaching-period preference by study form, level and course
+	HistoricalPreferences                  // confirmed historical weekday, period, and room preferences
 	NumCriteria
 )
 
 var criterionKeys = [NumCriteria]string{
 	"gaps", "corpus_transitions", "teacher_compactness", "min_working_days", "curriculum_compactness",
-	"room_stability", "room_capacity_waste", "edge_slots", "room_count", "teacher_preferences",
+	"room_stability", "room_capacity_waste", "edge_slots", "room_count", "teacher_preferences", "study_period", "historical_preferences",
 }
 
 // Key returns the stable identifier used in JSON configuration (arch §14.2).
@@ -68,6 +75,8 @@ func DefaultWeights() Weights {
 	w[EdgeSlots] = 2
 	w[RoomCount] = 0
 	w[Preferences] = 5
+	w[StudyPeriod] = 1
+	w[HistoricalPreferences] = 0.05
 	return w
 }
 
@@ -112,7 +121,8 @@ func (b Breakdown) Weighted(w Weights) [NumCriteria]float64 {
 // concurrent use; the schedule passed to its methods is only read.
 type Evaluator struct {
 	p         *engine.Problem
-	byGroup   [][]int32
+	history   preferences.Set
+	byUnit    [][]int32
 	byTeacher [][]int32
 	byItem    map[int64][]int32
 	items     []int64
@@ -121,9 +131,16 @@ type Evaluator struct {
 
 // New precomputes the lesson indexes the evaluator needs.
 func New(p *engine.Problem) *Evaluator {
+	return NewWithHistory(p, nil)
+}
+
+// NewWithHistory adds optional confirmed historical preferences to an evaluator.
+// The set is read-only for the lifetime of the evaluator.
+func NewWithHistory(p *engine.Problem, history preferences.Set) *Evaluator {
 	e := &Evaluator{
 		p:         p,
-		byGroup:   make([][]int32, len(p.Groups)),
+		history:   history.Clone(),
+		byUnit:    make([][]int32, len(p.Units)),
 		byTeacher: make([][]int32, len(p.Teachers)),
 		byItem:    map[int64][]int32{},
 		groupsOf:  make([][]int32, len(p.Lessons)),
@@ -139,10 +156,10 @@ func New(p *engine.Problem) *Evaluator {
 		}
 		e.byItem[l.Item] = append(e.byItem[l.Item], idx)
 		for _, u := range l.Units {
+			e.byUnit[u] = append(e.byUnit[u], idx)
 			g := p.Units[u].Group
 			if !slices.Contains(e.groupsOf[li], g) {
 				e.groupsOf[li] = append(e.groupsOf[li], g)
-				e.byGroup[g] = append(e.byGroup[g], idx)
 			}
 		}
 	}
@@ -160,6 +177,7 @@ const (
 	Item
 	Lesson
 	Room
+	GroupRooms
 )
 
 // Scope is one independent part of the penalty.
@@ -207,6 +225,9 @@ func (e *Evaluator) AddLesson(ss *ScopeSet, l int32, a engine.Assignment) {
 	}
 	for _, w := range assignmentWeeks(a) {
 		for _, g := range e.groupsOf[l] {
+			ss.add(Scope{Kind: GroupRooms, ID: int64(g)})
+		}
+		for _, g := range e.groupsOf[l] {
 			ss.add(Scope{Kind: GroupDay, ID: int64(g), Day: a.Slot.Day, Week: w})
 		}
 		for _, member := range les.Teachers {
@@ -248,6 +269,9 @@ func (e *Evaluator) Full(s *engine.Schedule) Breakdown {
 	for _, it := range e.items {
 		e.measure(s, Scope{Kind: Item, ID: it}, &b)
 	}
+	for g := range e.p.Groups {
+		e.measure(s, Scope{Kind: GroupRooms, ID: int64(g)}, &b)
+	}
 	for l := range e.p.Lessons {
 		e.measure(s, Scope{Kind: Lesson, ID: int64(l)}, &b)
 	}
@@ -285,13 +309,20 @@ func (e *Evaluator) ForTeacher(s *engine.Schedule, t int32) Breakdown {
 func (e *Evaluator) measure(s *engine.Schedule, sc Scope, b *Breakdown) {
 	switch sc.Kind {
 	case GroupDay:
-		e.measureDay(s, e.byGroup[sc.ID], sc.Day, sc.Week, true, b)
+		group := int32(sc.ID)
+		for u := range e.p.Units {
+			if e.p.Units[u].Group == group {
+				e.measureDay(s, e.byUnit[u], sc.Day, sc.Week, true, b)
+			}
+		}
 	case TeacherDay:
 		e.measureDay(s, e.byTeacher[sc.ID], sc.Day, sc.Week, false, b)
 	case TeacherWeek:
 		b[TeacherCompactness] += e.teachingDays(s, e.byTeacher[sc.ID], sc.Week)
 	case Item:
 		e.measureItem(s, e.byItem[sc.ID], b)
+	case GroupRooms:
+		e.measureGroupRooms(s, int32(sc.ID), b)
 	case Lesson:
 		e.measureLesson(s, int32(sc.ID), b)
 	case Room:
@@ -299,6 +330,74 @@ func (e *Evaluator) measure(s *engine.Schedule, sc Scope, b *Breakdown) {
 			b[RoomCount]++
 		}
 	}
+}
+
+// measureGroupRooms keeps room use stable across real lesson positions for a group and
+// discipline. Same-kind positions are a strong relationship; different kinds receive a
+// weaker relationship only when a room can serve both kinds and equipment requirements.
+func (e *Evaluator) measureGroupRooms(s *engine.Schedule, group int32, b *Breakdown) {
+	type bucket struct {
+		kind  string
+		rooms []int32
+	}
+	buckets := map[int32]*bucket{}
+	for li, lesson := range e.p.Lessons {
+		if !lessonHasGroup(e, int32(li), group) {
+			continue
+		}
+		a := s.Assignment(int32(li))
+		if !a.Placed || a.Room == engine.None {
+			continue
+		}
+		// Candidate room overlap captures compatible room type and required equipment.
+		var bucketID int32 = -1
+		for id, existing := range buckets {
+			if e.p.Lessons[id].Discipline == lesson.Discipline && existing.kind == lesson.Kind &&
+				candidateRoomsOverlap(e.p.Lessons[id].Rooms, lesson.Rooms) {
+				bucketID = id
+				break
+			}
+		}
+		if bucketID < 0 {
+			bucketID = int32(li)
+			buckets[bucketID] = &bucket{kind: lesson.Kind}
+		}
+		if !slices.Contains(buckets[bucketID].rooms, a.Room) {
+			buckets[bucketID].rooms = append(buckets[bucketID].rooms, a.Room)
+		}
+	}
+	for _, groupBucket := range buckets {
+		if len(groupBucket.rooms) > 1 {
+			b[RoomStability] += len(groupBucket.rooms) - 1
+		}
+	}
+	// A cross-kind room mismatch is counted once as a weak tie, and only where the
+	// lessons have at least one common candidate room (same type/equipment-compatible).
+	for id, left := range buckets {
+		for otherID, right := range buckets {
+			if otherID <= id || left.kind == right.kind ||
+				e.p.Lessons[id].Discipline != e.p.Lessons[otherID].Discipline ||
+				!candidateRoomsOverlap(e.p.Lessons[id].Rooms, e.p.Lessons[otherID].Rooms) {
+				continue
+			}
+			if !slices.Equal(left.rooms, right.rooms) {
+				b[RoomStability]++
+			}
+		}
+	}
+}
+
+func lessonHasGroup(e *Evaluator, lesson, group int32) bool {
+	return slices.Contains(e.groupsOf[lesson], group)
+}
+
+func candidateRoomsOverlap(a, b []int32) bool {
+	for _, room := range a {
+		if slices.Contains(b, room) {
+			return true
+		}
+	}
+	return false
 }
 
 // maxPeriods bounds PeriodsPerDay (see migrations: 1..16).
@@ -392,9 +491,6 @@ func (e *Evaluator) measureItem(s *engine.Schedule, lessons []int32, b *Breakdow
 		distinct++
 	}
 	b[MinWorkingDays] += min(placed, int(e.p.Grid.Days)) - distinct
-	if len(rooms) > 1 {
-		b[RoomStability] += len(rooms) - 1
-	}
 }
 
 func (e *Evaluator) measureLesson(s *engine.Schedule, l int32, b *Breakdown) {
@@ -403,11 +499,42 @@ func (e *Evaluator) measureLesson(s *engine.Schedule, l int32, b *Breakdown) {
 		return
 	}
 	les := &e.p.Lessons[l]
-	if a.Slot.Period == 1 || int(a.Slot.Period)+a.Length()-1 == int(e.p.Grid.PeriodsPerDay) {
+	if !e.hasStudyPeriodProfile(l) && (a.Slot.Period == 1 || int(a.Slot.Period)+a.Length()-1 == int(e.p.Grid.PeriodsPerDay)) {
 		b[EdgeSlots]++
 	}
-	undesired := false
-	for _, c := range a.AvailabilityCells(e.p.Grid) {
+	for offset := range a.Length() {
+		b[StudyPeriod] += e.studyPeriodPenalty(l, a.Slot.Day, int(a.Slot.Period)+offset)
+	}
+	if frequency, ok := e.history[strconv.FormatInt(int64(les.ID), 10)]; ok {
+		roomIsEligible := hasEligibleHistoricalRoom(s, l, frequency.Rooms, a.AvailabilityCells(e.p.Grid))
+		b[HistoricalPreferences] += preferences.Penalty(frequency, a.Slot.Day, a.Slot.Period, roomName(e.p, a.Room), roomIsEligible)
+	}
+	semesterEvent := s.Semester != nil && int(l) < len(s.Semester.Plans) && s.Semester.Plans[l].EventKind == "pe_online"
+	undesired := !semesterEvent && len(les.PreferredSlots) > 0 && !slices.ContainsFunc(les.PreferredSlots, func(slot domain.PreferredSlot) bool {
+		return slot.Day == a.Slot.Day.String() && slot.Period == a.Slot.Period
+	})
+	vucDayPenalty := 0
+	if s.Semester != nil && s.Semester.Config.VUCDay != "" &&
+		a.Slot.Day.String() == s.Semester.Config.VUCDay &&
+		!isVUCLesson(e.p, les) {
+		// Keep the selected VUC day clear for other classes; the weight makes this a
+		// strong preference while ordinary hard resource conflicts still prevent overlap.
+		vucDayPenalty = 20
+	}
+	cells := a.AvailabilityCells(e.p.Grid)
+	if !semesterEvent && s.Semester != nil && s.Semester.Config.RuleVersion >= constraints.Current {
+		for _, member := range les.Teachers {
+			if slices.Contains(e.p.Teachers[member].Avail, engine.Preferred) &&
+				!slices.ContainsFunc(cells, func(cell int) bool { return e.p.TeacherAvail(member, cell) == engine.Preferred }) {
+				undesired = true
+			}
+		}
+		if a.Room != engine.None && slices.Contains(e.p.Rooms[a.Room].Avail, engine.Preferred) &&
+			!slices.ContainsFunc(cells, func(cell int) bool { return e.p.RoomAvail(a.Room, cell) == engine.Preferred }) {
+			undesired = true
+		}
+	}
+	for _, c := range cells {
 		for _, member := range les.Teachers {
 			if e.p.TeacherAvail(member, c) == engine.Undesired {
 				undesired = true
@@ -421,11 +548,136 @@ func (e *Evaluator) measureLesson(s *engine.Schedule, l int32, b *Breakdown) {
 	if undesired {
 		b[Preferences]++
 	}
+	b[Preferences] += vucDayPenalty
 	if a.Room != engine.None {
 		if waste := e.p.Rooms[a.Room].Capacity - les.Size; waste > 0 {
 			b[CapacityWaste] += waste / 10
 		}
 	}
+}
+
+func roomName(p *engine.Problem, room int32) string {
+	if room < 0 || int(room) >= len(p.Rooms) {
+		return ""
+	}
+	return p.Rooms[room].Name
+}
+
+func hasEligibleHistoricalRoom(s *engine.Schedule, lessonIndex int32, historical map[string]int, cells []int) bool {
+	p, lesson := s.P, &s.P.Lessons[lessonIndex]
+	assignment := s.Assignment(lessonIndex)
+	for _, roomIndex := range lesson.Rooms {
+		if roomIndex < 0 || int(roomIndex) >= len(p.Rooms) {
+			continue
+		}
+		room := p.Rooms[roomIndex]
+		if room.Capacity < lesson.Size || !containsEquipment(room.Equipment, lesson.RequiredEquipment) {
+			continue
+		}
+		if slices.ContainsFunc(cells, func(cell int) bool { return p.RoomAvail(roomIndex, cell) == engine.Unavailable }) {
+			continue
+		}
+		ownLoad := 0
+		if assignment.Placed && assignment.Room == roomIndex {
+			ownLoad = bits.OnesCount64(assignment.Weeks)
+		}
+		if slices.ContainsFunc(cells, func(cell int) bool { return s.RoomLoad(roomIndex, cell) > ownLoad }) {
+			continue
+		}
+		if historical[normalizeRoom(room.Name)] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func containsEquipment(available, required []string) bool {
+	for _, item := range required {
+		if !slices.Contains(available, item) {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeRoom(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(name), " "))
+}
+
+var studyPeriodProfiles = map[string][]int{
+	"bachelor_1_3":   {0, 0, 0, 1, 4, 9, 14},
+	"bachelor_4":     {3, 2, 1, 1, 0, 0, 0},
+	"master_weekday": {30, 30, 25, 20, 8, 0, 0},
+}
+
+func groupStudyPeriodPenalty(group engine.Group, day domain.Day, period int) (int, bool) {
+	if period < 1 || period > 7 {
+		return 0, false
+	}
+	if group.StudyForm == "part_time" || group.StudyForm == "correspondence" {
+		return 0, true
+	}
+	if group.StudyForm != "full_time" {
+		return 0, false
+	}
+	if group.EducationLevel == "master" {
+		if day >= domain.Saturday {
+			return 0, true
+		}
+		return studyPeriodProfiles["master_weekday"][period-1], true
+	}
+	if group.EducationLevel != "bachelor" && group.EducationLevel != "specialist" {
+		return 0, false
+	}
+	switch {
+	case group.Course >= 1 && group.Course <= 3:
+		return studyPeriodProfiles["bachelor_1_3"][period-1], true
+	case group.Course == 4:
+		return studyPeriodProfiles["bachelor_4"][period-1], true
+	case group.Course > 4:
+		return 0, true
+	default:
+		return 0, false
+	}
+}
+
+func (e *Evaluator) hasStudyPeriodProfile(lesson int32) bool {
+	for _, group := range e.groupsOf[lesson] {
+		if _, ok := groupStudyPeriodPenalty(e.p.Groups[group], domain.Monday, 1); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// studyPeriodPenalty uses student counts to combine mixed streams. The resulting
+// per-pair value stays on the same scale as the published profile matrix.
+func (e *Evaluator) studyPeriodPenalty(lesson int32, day domain.Day, period int) int {
+	var weighted, total int
+	for _, groupIndex := range e.groupsOf[lesson] {
+		group := e.p.Groups[groupIndex]
+		students := 0
+		for _, unitIndex := range e.p.Lessons[lesson].Units {
+			unit := e.p.Units[unitIndex]
+			if unit.Group == groupIndex {
+				students += unit.Size
+			}
+		}
+		if students <= 0 {
+			students = 1
+		}
+		value, _ := groupStudyPeriodPenalty(group, day, period)
+		weighted += value * students
+		total += students
+	}
+	if total == 0 {
+		return 0
+	}
+	return (weighted + total/2) / total
+}
+
+func isVUCLesson(p *engine.Problem, lesson *engine.Lesson) bool {
+	return strings.EqualFold(strings.TrimSpace(p.Disciplines[lesson.Discipline].Name), "Основы военной подготовки")
 }
 
 func (e *Evaluator) roomUsed(s *engine.Schedule, r int32) bool {

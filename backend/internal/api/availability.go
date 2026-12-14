@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
@@ -21,7 +22,14 @@ type availabilityEntry struct {
 }
 
 // availability is the full set of exceptions of a teacher or a room.
+type datedAvailability struct {
+	Date   string `json:"date"`
+	Period int16  `json:"period"`
+	Source string `json:"source,omitempty"`
+}
+
 type availability struct {
+	Dated   []datedAvailability `json:"dated,omitempty"`
 	Entries []availabilityEntry `json:"entries"`
 }
 
@@ -58,6 +66,16 @@ func (in *availability) validate() error {
 		}
 		seen[k] = true
 	}
+	v.between("dated", int64(len(in.Dated)), 0, 16*366)
+	for _, entry := range in.Dated {
+		if _, err := time.Parse(time.DateOnly, entry.Date); err != nil {
+			v.addf("dated", "invalid date")
+		}
+		v.between("dated period", int64(entry.Period), 1, 16)
+		if entry.Source != "" && entry.Source != "manual" {
+			v.addf("dated source", "only manual blocks can be edited here")
+		}
+	}
 	return v.err()
 }
 
@@ -77,7 +95,13 @@ func teacherAvailability(ctx context.Context, q *db.Queries, id int64) (availabi
 		return availability{}, orNotFound(err, "teacher")
 	}
 	rows, err := q.ListTeacherAvailabilityOf(ctx, id)
-	return availability{Entries: mapSlice(rows, func(a db.TeacherAvailability) availabilityEntry {
+	if err != nil {
+		return availability{}, err
+	}
+	dated, err := q.ListDatedTeacherBlocksOf(ctx, id)
+	return availability{Dated: mapSlice(dated, func(a db.ListDatedTeacherBlocksOfRow) datedAvailability {
+		return datedAvailability{Date: a.Date, Period: a.Period, Source: a.Source}
+	}), Entries: mapSlice(rows, func(a db.TeacherAvailability) availabilityEntry {
 		return availabilityEntry{Day: a.Day, Period: a.Period, Parity: a.Parity, Status: a.Status}
 	})}, err
 }
@@ -106,6 +130,16 @@ func (s *server) putTeacherAvailability(w http.ResponseWriter, r *http.Request) 
 					TeacherID: id, Day: e.Day, Period: e.Period, Parity: e.Parity, Status: e.Status,
 				}); err != nil {
 					return nil, err
+				}
+			}
+			if in.Dated != nil {
+				if err := q.ClearManualDatedTeacherBlocks(ctx, id); err != nil {
+					return nil, err
+				}
+				for _, entry := range in.Dated {
+					if err := q.AddDatedTeacherBlock(ctx, db.AddDatedTeacherBlockParams{TeacherID: id, Source: "manual", Date: entry.Date, Period: entry.Period}); err != nil {
+						return nil, err
+					}
 				}
 			}
 			after, err := teacherAvailability(ctx, q, id)
@@ -143,6 +177,12 @@ func (s *server) putRoomAvailability(w http.ResponseWriter, r *http.Request) {
 	}
 	var in availability
 	if !s.decode(w, r, &in) {
+		return
+	}
+	if in.Dated != nil {
+		var v validator
+		v.addf("dated", "only supported for teachers")
+		s.writeError(w, v.err(), opWrite)
 		return
 	}
 	s.mutate(w, r, mutation{entity: "room_availability", entityID: idString(id), op: opWrite, status: http.StatusOK,

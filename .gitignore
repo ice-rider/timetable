@@ -103,3 +103,5 @@ docs/dump.xml
 !/docs/work_data/workload_to_dataset.py
 *.[xX][lL][sS]
 *.[xX][lL][sS][xXmMbB]
+.Codex/temp-docs/
+/docs/demo/

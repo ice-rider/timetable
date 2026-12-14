@@ -98,6 +98,22 @@ func (s *Schedule) CopyFrom(src *Schedule) {
 // Assignment returns the placement of lesson l.
 func (s *Schedule) Assignment(l int32) Assignment { return s.asg[l] }
 
+// LessonRequiresRoom applies an exact-semester location override when present.
+func (s *Schedule) LessonRequiresRoom(l int32) bool {
+	if s.Semester != nil && int(l) < len(s.Semester.Plans) && s.Semester.Plans[l].LocationKind != "" {
+		return s.Semester.Plans[l].LocationKind.Effective() == domain.PhysicalRoom
+	}
+	return s.P.Lessons[l].RequiresRoom()
+}
+
+// LessonLocationKind returns the effective location for a scheduled occurrence.
+func (s *Schedule) LessonLocationKind(l int32) domain.LocationKind {
+	if s.Semester != nil && int(l) < len(s.Semester.Plans) && s.Semester.Plans[l].LocationKind != "" {
+		return s.Semester.Plans[l].LocationKind.Effective()
+	}
+	return s.P.Lessons[l].LocationKind.Effective()
+}
+
 // Assignments returns a copy of all placements, indexed by lesson.
 func (s *Schedule) Assignments() []Assignment { return slices.Clone(s.asg) }
 
@@ -142,8 +158,28 @@ func (s *Schedule) CanSet(l int32, a Assignment) error {
 	if a.Weeks == 0 && s.P.Lessons[l].Biweekly != (a.Slot.Parity != domain.EveryWeek) {
 		return fmt.Errorf("%w: lesson %d, slot %v", ErrParityMismatch, s.P.Lessons[l].ID, a.Slot)
 	}
-	if a.Room != None && (!s.P.Lessons[l].RequiresRoom() || a.Room < 0 || int(a.Room) >= len(s.P.Rooms)) {
+	if a.Room != None && (!s.LessonRequiresRoom(l) || a.Room < 0 || int(a.Room) >= len(s.P.Rooms)) {
 		return fmt.Errorf("%w: %d", ErrUnknownRoom, a.Room)
+	}
+	if s.Semester != nil && len(s.Semester.Config.GroupCalendars) != 0 && a.Weeks != 0 {
+		seenGroups := make(map[int32]bool)
+		for _, unitIndex := range s.P.Lessons[l].Units {
+			groupIndex := s.P.Units[unitIndex].Group
+			if seenGroups[groupIndex] {
+				continue
+			}
+			seenGroups[groupIndex] = true
+			group := s.P.Groups[groupIndex]
+			cal, ok := s.Semester.Config.GroupCalendars[group.CalendarKey]
+			if !ok {
+				continue // An unresolved calendar keeps the result a draft.
+			}
+			for _, week := range s.Semester.Config.Weeks {
+				if a.Weeks&(1<<(week-1)) != 0 && !cal.HasTeachingDay(week, int(a.Slot.Day)) {
+					return fmt.Errorf("group %d has no teaching date in week %d on %s", group.ID, week, a.Slot.Day)
+				}
+			}
+		}
 	}
 	return nil
 }

@@ -48,8 +48,10 @@ func (q *Queries) ReadSearchCheckpoints(ctx context.Context, jobID string) (Read
 
 const recoverableSearches = `-- name: RecoverableSearches :many
 SELECT j.id FROM schedule_jobs j
-JOIN search_checkpoints c ON j.id = c.job_id
-WHERE j.status = 'running' AND j.schedule_id IS NULL ORDER BY j.created_at
+LEFT JOIN search_checkpoints c ON j.id = c.job_id
+WHERE (j.status = 'running' AND j.schedule_id IS NULL AND (c.job_id IS NOT NULL OR j.scenario_id IS NOT NULL))
+   OR (j.status = 'queued' AND j.scenario_id IS NOT NULL)
+ORDER BY j.created_at
 `
 
 func (q *Queries) RecoverableSearches(ctx context.Context) ([]string, error) {

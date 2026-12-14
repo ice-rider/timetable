@@ -28,11 +28,14 @@ const None int32 = -1
 // their requirements. Entities are addressed by dense int32 indices; the *ID fields keep the
 // database identifiers. A Problem is shared read-only by every Schedule and solver worker.
 type Problem struct {
-	Grid      domain.Grid
-	Buildings []Building
-	Rooms     []Room
-	Teachers  []Teacher
-	Groups    []Group
+	Grid              domain.Grid
+	Faculties         []domain.Faculty
+	Departments       []domain.Department
+	DepartmentAliases []domain.DepartmentAlias
+	Buildings         []Building
+	Rooms             []Room
+	Teachers          []Teacher
+	Groups            []Group
 	// Units are the audience atoms: every whole group and every subgroup that appears
 	// anywhere in the curriculum.
 	Units []Unit
@@ -76,21 +79,25 @@ type Building struct {
 
 // Room is a teaching room.
 type Room struct {
-	ID        domain.RoomID
-	Name      string
-	Building  int32
-	Type      string
-	Capacity  int
-	Equipment []string
+	DepartmentKeys []string
+	Shared         bool
+	ID             domain.RoomID
+	Name           string
+	Building       int32
+	Type           string
+	Capacity       int
+	Equipment      []string
 	// Avail has one entry per grid cell.
 	Avail []Availability
 }
 
 // Teacher is a teacher with per-cell availability.
 type Teacher struct {
-	ID    domain.TeacherID
-	Name  string
-	Avail []Availability
+	DatedBlocks    []DatedTeacherBlock
+	ID             domain.TeacherID
+	Name           string
+	Avail          []Availability
+	DepartmentKeys []string
 }
 
 // Group is a student group.
@@ -124,8 +131,11 @@ type Discipline struct {
 
 // Lesson is one schedulable occurrence from the curriculum.
 type Lesson struct {
+	PreferredSlots    []domain.PreferredSlot
+	DisplayRoom       string
 	ID                domain.LessonID
 	Item              int64 // curriculum item ID; lessons of one item are siblings
+	DepartmentKey     string
 	Discipline        int32
 	Kind              string
 	Teacher           int32 // First member for legacy consumers.
@@ -152,15 +162,18 @@ func (p *Problem) DivisionGroup(division int32) int32 {
 // Input describes a problem in terms of database identifiers. NewProblem validates it and
 // builds the indexed Problem.
 type Input struct {
-	Grid             domain.Grid
-	MaxLessonsPerDay int
-	Buildings        []Building
-	Rooms            []RoomInput
-	Teachers         []TeacherInput
-	Groups           []Group
-	Subgroups        []SubgroupInput
-	Disciplines      []Discipline
-	Lessons          []LessonInput
+	Grid              domain.Grid
+	Faculties         []domain.Faculty
+	Departments       []domain.Department
+	DepartmentAliases []domain.DepartmentAlias
+	MaxLessonsPerDay  int
+	Buildings         []Building
+	Rooms             []RoomInput
+	Teachers          []TeacherInput
+	Groups            []Group
+	Subgroups         []SubgroupInput
+	Disciplines       []Discipline
+	Lessons           []LessonInput
 }
 
 // SlotAvailability is an availability exception for one slot.
@@ -171,20 +184,29 @@ type SlotAvailability struct {
 
 // RoomInput describes a room.
 type RoomInput struct {
-	ID        domain.RoomID
-	Name      string
-	Building  domain.BuildingID
-	Type      string
-	Capacity  int
-	Equipment []string
-	Avail     []SlotAvailability
+	DepartmentKeys []string
+	Shared         bool
+	ID             domain.RoomID
+	Name           string
+	Building       domain.BuildingID
+	Type           string
+	Capacity       int
+	Equipment      []string
+	Avail          []SlotAvailability
 }
 
 // TeacherInput describes a teacher.
+type DatedTeacherBlock struct {
+	Date   string `json:"date"`
+	Period uint8  `json:"period"`
+}
+
 type TeacherInput struct {
-	ID    domain.TeacherID
-	Name  string
-	Avail []SlotAvailability
+	DatedBlocks    []DatedTeacherBlock
+	ID             domain.TeacherID
+	Name           string
+	Avail          []SlotAvailability
+	DepartmentKeys []string
 }
 
 // SubgroupInput gives the size of a subgroup.
@@ -197,8 +219,11 @@ type SubgroupInput struct {
 
 // LessonInput describes a lesson.
 type LessonInput struct {
+	PreferredSlots    []domain.PreferredSlot
+	DisplayRoom       string
 	ID                domain.LessonID
 	Item              int64
+	DepartmentKey     string
 	Discipline        domain.DisciplineID
 	Kind              string
 	Teacher           domain.TeacherID
@@ -228,6 +253,7 @@ func NewProblem(in Input) (*Problem, error) {
 	b := &problemBuilder{
 		p: &Problem{
 			Grid: in.Grid, MaxLessonsPerDay: in.MaxLessonsPerDay,
+			Faculties: slices.Clone(in.Faculties), Departments: slices.Clone(in.Departments), DepartmentAliases: slices.Clone(in.DepartmentAliases),
 			lessonIndex: map[domain.LessonID]int32{}, roomIndex: map[domain.RoomID]int32{},
 		},
 		buildings: map[domain.BuildingID]int32{},
@@ -294,6 +320,7 @@ func (b *problemBuilder) addRooms(in Input) error {
 		}
 		b.p.roomIndex[x.ID] = int32(len(b.p.Rooms))
 		b.p.Rooms = append(b.p.Rooms, Room{
+			DepartmentKeys: slices.Clone(x.DepartmentKeys), Shared: x.Shared,
 			ID: x.ID, Name: x.Name, Building: bi, Type: x.Type, Capacity: x.Capacity, Equipment: domain.NormalizeEquipment(x.Equipment), Avail: avail,
 		})
 	}
@@ -310,7 +337,7 @@ func (b *problemBuilder) addTeachers(in Input) error {
 			return invalid("teacher %d: %v", x.ID, err)
 		}
 		b.teachers[x.ID] = int32(len(b.p.Teachers))
-		b.p.Teachers = append(b.p.Teachers, Teacher{ID: x.ID, Name: x.Name, Avail: avail})
+		b.p.Teachers = append(b.p.Teachers, Teacher{ID: x.ID, Name: x.Name, Avail: avail, DatedBlocks: slices.Clone(x.DatedBlocks), DepartmentKeys: slices.Clone(x.DepartmentKeys)})
 	}
 	return nil
 }
@@ -363,7 +390,7 @@ func (b *problemBuilder) addLessons(in Input) error {
 			return invalid("duplicate lesson %d", x.ID)
 		}
 		ids := x.TeacherIDs
-		if len(ids) == 0 {
+		if len(ids) == 0 && !(x.Kind == "curator" && x.Teacher == 0) {
 			ids = []domain.TeacherID{x.Teacher}
 		} else if x.Teacher != 0 && x.Teacher != ids[0] {
 			return invalid("lesson %d: inconsistent first teacher", x.ID)
@@ -390,8 +417,12 @@ func (b *problemBuilder) addLessons(in Input) error {
 		if !x.LocationKind.Valid() {
 			return invalid("lesson %d: invalid location kind", x.ID)
 		}
-		l := Lesson{LocationKind: x.LocationKind.Effective(),
-			ID: x.ID, Item: x.Item, Discipline: di, Kind: x.Kind, Teacher: team[0], Teachers: team, TeacherMode: mode,
+		firstTeacher := None
+		if len(team) > 0 {
+			firstTeacher = team[0]
+		}
+		l := Lesson{PreferredSlots: slices.Clone(x.PreferredSlots), DisplayRoom: x.DisplayRoom, LocationKind: x.LocationKind.Effective(), DepartmentKey: x.DepartmentKey,
+			ID: x.ID, Item: x.Item, Discipline: di, Kind: x.Kind, Teacher: firstTeacher, Teachers: team, TeacherMode: mode,
 			SemesterHours: x.SemesterHours, Sequence: x.Sequence, Biweekly: x.Biweekly, RoomType: x.RoomType, RequiredEquipment: domain.NormalizeEquipment(x.RequiredEquipment),
 		}
 		l.Rooms = roomsByType[x.RoomType]

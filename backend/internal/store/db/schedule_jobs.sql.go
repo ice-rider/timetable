@@ -12,7 +12,7 @@ import (
 )
 
 const getScheduleJob = `-- name: GetScheduleJob :one
-SELECT id, name, status, stage, progress, lessons, placed, hard_violations, soft_penalty, steps, elapsed, budget_seconds, seed, error, schedule_id, weight_profile_id, weights_snapshot, preview, result, continuation_of, continue_from_schedule_id, attempt, total_budget_seconds, stop_when_zero, stageb_state, checkpoint_at, created_at, started_at, finished_at, updated_at, scenario_id FROM schedule_jobs WHERE id = $1
+SELECT id,name,status,stage,progress,lessons,placed,hard_violations,soft_penalty,steps,elapsed,budget_seconds,seed,error,schedule_id,weight_profile_id,weights_snapshot,preview,result,continuation_of,continue_from_schedule_id,attempt,total_budget_seconds,stop_when_zero,stageb_state,checkpoint_at,created_at,started_at,finished_at,updated_at,scenario_id,layer,cancel_requested FROM schedule_jobs WHERE id = $1
 `
 
 func (q *Queries) GetScheduleJob(ctx context.Context, id string) (ScheduleJob, error) {
@@ -50,12 +50,14 @@ func (q *Queries) GetScheduleJob(ctx context.Context, id string) (ScheduleJob, e
 		&i.FinishedAt,
 		&i.UpdatedAt,
 		&i.ScenarioID,
+		&i.Layer,
+		&i.CancelRequested,
 	)
 	return i, err
 }
 
 const listScheduleJobs = `-- name: ListScheduleJobs :many
-SELECT id, name, status, stage, progress, lessons, placed, hard_violations, soft_penalty, steps, elapsed, budget_seconds, seed, error, schedule_id, weight_profile_id, weights_snapshot, preview, result, continuation_of, continue_from_schedule_id, attempt, total_budget_seconds, stop_when_zero, stageb_state, checkpoint_at, created_at, started_at, finished_at, updated_at, scenario_id FROM schedule_jobs ORDER BY created_at DESC, id DESC
+SELECT id,name,status,stage,progress,lessons,placed,hard_violations,soft_penalty,steps,elapsed,budget_seconds,seed,error,schedule_id,weight_profile_id,weights_snapshot,preview,result,continuation_of,continue_from_schedule_id,attempt,total_budget_seconds,stop_when_zero,stageb_state,checkpoint_at,created_at,started_at,finished_at,updated_at,scenario_id,layer,cancel_requested FROM schedule_jobs ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListScheduleJobs(ctx context.Context) ([]ScheduleJob, error) {
@@ -99,6 +101,8 @@ func (q *Queries) ListScheduleJobs(ctx context.Context) ([]ScheduleJob, error) {
 			&i.FinishedAt,
 			&i.UpdatedAt,
 			&i.ScenarioID,
+			&i.Layer,
+			&i.CancelRequested,
 		); err != nil {
 			return nil, err
 		}
@@ -115,10 +119,10 @@ INSERT INTO schedule_jobs (
     id, name, status, stage, progress, lessons, placed, hard_violations, soft_penalty, steps, elapsed,
     budget_seconds, seed, error, schedule_id, weight_profile_id, weights_snapshot, preview, result,
     continuation_of, continue_from_schedule_id, attempt, total_budget_seconds, stop_when_zero,
-    stageb_state, checkpoint_at, created_at, started_at, finished_at, updated_at
+    stageb_state, checkpoint_at, created_at, started_at, finished_at, updated_at, scenario_id, layer
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
-    $22, $23, $24, $25, $26, COALESCE($27, now()), $28, $29, now()
+    $22, $23, $24, $25, $26, COALESCE($27, now()), $28, $29, now(), $30, $31
 )
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name,
@@ -146,10 +150,12 @@ ON CONFLICT (id) DO UPDATE SET
     stop_when_zero = EXCLUDED.stop_when_zero,
     stageb_state = EXCLUDED.stageb_state,
     checkpoint_at = EXCLUDED.checkpoint_at,
+    scenario_id = EXCLUDED.scenario_id,
+    layer = EXCLUDED.layer,
     started_at = EXCLUDED.started_at,
     finished_at = EXCLUDED.finished_at,
     updated_at = now()
-RETURNING id, name, status, stage, progress, lessons, placed, hard_violations, soft_penalty, steps, elapsed, budget_seconds, seed, error, schedule_id, weight_profile_id, weights_snapshot, preview, result, continuation_of, continue_from_schedule_id, attempt, total_budget_seconds, stop_when_zero, stageb_state, checkpoint_at, created_at, started_at, finished_at, updated_at, scenario_id
+RETURNING id,name,status,stage,progress,lessons,placed,hard_violations,soft_penalty,steps,elapsed,budget_seconds,seed,error,schedule_id,weight_profile_id,weights_snapshot,preview,result,continuation_of,continue_from_schedule_id,attempt,total_budget_seconds,stop_when_zero,stageb_state,checkpoint_at,created_at,started_at,finished_at,updated_at,scenario_id,layer,cancel_requested
 `
 
 type UpsertScheduleJobParams struct {
@@ -182,6 +188,8 @@ type UpsertScheduleJobParams struct {
 	Column27               interface{}
 	StartedAt              pgtype.Timestamptz
 	FinishedAt             pgtype.Timestamptz
+	ScenarioID             pgtype.Int8
+	Layer                  pgtype.Text
 }
 
 func (q *Queries) UpsertScheduleJob(ctx context.Context, arg UpsertScheduleJobParams) (ScheduleJob, error) {
@@ -215,6 +223,8 @@ func (q *Queries) UpsertScheduleJob(ctx context.Context, arg UpsertScheduleJobPa
 		arg.Column27,
 		arg.StartedAt,
 		arg.FinishedAt,
+		arg.ScenarioID,
+		arg.Layer,
 	)
 	var i ScheduleJob
 	err := row.Scan(
@@ -249,6 +259,8 @@ func (q *Queries) UpsertScheduleJob(ctx context.Context, arg UpsertScheduleJobPa
 		&i.FinishedAt,
 		&i.UpdatedAt,
 		&i.ScenarioID,
+		&i.Layer,
+		&i.CancelRequested,
 	)
 	return i, err
 }

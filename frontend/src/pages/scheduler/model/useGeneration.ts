@@ -4,6 +4,7 @@ import {
   getGenerationJob,
   startGeneration,
   stopGeneration,
+  continueGeneration,
   type GenerationJob,
 } from '@/entities/generation-job'
 import type { Weights } from '@/entities/weight-profile'
@@ -16,6 +17,8 @@ export type GenerationSettings = {
   durationSeconds?: number
   profileId: number | null
   weights: Weights
+  scenarioId?: number
+  requestedLayer?: 'full_time' | 'full_time_part_time' | 'all_forms'
 }
 
 export const generationJobQueryKey = ['generation-job']
@@ -42,6 +45,9 @@ export function useGeneration(onNewJob: () => void) {
     setJobID(created.id)
     onNewJob()
     localStorage.setItem(JOB_ID_KEY, created.id)
+    if (created.scenario_id) {
+      void queryClient.invalidateQueries({ queryKey: ['scenario-layers', created.scenario_id] })
+    }
   }
 
   function resetJob() {
@@ -50,8 +56,14 @@ export function useGeneration(onNewJob: () => void) {
   }
 
   const start = useMutation({
-    mutationFn: ({ name, timeMode, durationSeconds, profileId, weights }: GenerationSettings) => {
-      const common = { name, weight_profile_id: profileId, weights }
+    mutationFn: ({ name, timeMode, durationSeconds, profileId, weights, scenarioId, requestedLayer }: GenerationSettings) => {
+      const common = {
+        name,
+        weight_profile_id: profileId,
+        weights,
+        ...(scenarioId ? { scenario_id: scenarioId } : {}),
+        ...(requestedLayer ? { layer: requestedLayer } : {}),
+      }
       return timeMode === 'duration'
         ? startGeneration({
             ...common,
@@ -68,6 +80,11 @@ export function useGeneration(onNewJob: () => void) {
     onSuccess: (updated) => queryClient.setQueryData([...generationJobQueryKey, jobID], updated),
   })
 
+  const continueCurrent = useMutation({
+    mutationFn: () => continueGeneration(jobID, { time_mode: 'duration', duration_seconds: 30 }),
+    onSuccess: rememberJob,
+  })
+
   function stopAndSave() {
     stop.mutate()
   }
@@ -79,5 +96,6 @@ export function useGeneration(onNewJob: () => void) {
     start,
     stop,
     stopAndSave,
+    continueCurrent,
   }
 }

@@ -13,6 +13,8 @@ type GenerationTime =
 export async function startGeneration(
   input: GenerationTime & {
     name: string
+    scenario_id?: number
+    layer?: 'full_time' | 'full_time_part_time' | 'all_forms'
     seed?: number
     weight_profile_id?: number | null
     weights?: Record<string, number>

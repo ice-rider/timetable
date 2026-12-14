@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/auth"
+	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
 	"github.com/istu-pro-dev/timetable/backend/internal/generation"
 	"github.com/istu-pro-dev/timetable/backend/internal/httpx"
@@ -33,6 +34,9 @@ const (
 var errJobsBusy = errors.New("generation queue is full")
 
 type generateInput struct {
+	ScenarioID      int64  `json:"scenario_id,omitempty"`
+	RequestedLayer  string `json:"layer,omitempty"`
+	VUCVersionID    *int64 `json:"vuc_version_id,omitempty"`
 	TimeMode        string `json:"time_mode"`
 	DurationSeconds *int   `json:"duration_seconds"`
 	Name            string `json:"name"`
@@ -48,6 +52,11 @@ type generateInput struct {
 	ContinueFromScheduleID *int64        `json:"continue_from_schedule_id,omitempty"`
 	Attempt                int           `json:"attempt,omitempty"`
 	Resume                 *stageb.State `json:"-"`
+	scenarioID             int64
+	layer                  engine.StudyFormLayer
+	parentScheduleID       int64
+	vucVersionID           int64
+	ownerID                int64
 }
 
 // Zero is reserved for jobs without a deadline in storage.
@@ -101,6 +110,18 @@ func (in *generateInput) validate() error {
 	}
 	if in.TotalBudgetSeconds < 0 {
 		v.addf("total_budget_seconds", "must be >= 0")
+	}
+	if in.VUCVersionID != nil && (in.ScenarioID <= 0 || *in.VUCVersionID <= 0) {
+		v.addf("vuc_version_id", "requires a positive scenario_id and version id")
+	}
+	if in.ScenarioID < 0 {
+		v.addf("scenario_id", "must be positive when provided")
+	}
+	if in.RequestedLayer != "" && in.RequestedLayer != "full_time" && in.RequestedLayer != "full_time_part_time" && in.RequestedLayer != "all_forms" {
+		v.addf("layer", "must be full_time, full_time_part_time, or all_forms")
+	}
+	if in.RequestedLayer != "" && in.ScenarioID == 0 {
+		v.addf("layer", "requires scenario_id")
 	}
 	return v.err()
 }
@@ -175,12 +196,18 @@ type generationJob struct {
 	attempt                int
 	totalBudgetSeconds     int
 	stopWhenZero           bool
+	scenarioID             int64
+	layer                  engine.StudyFormLayer
+	parentScheduleID       int64
+	vucVersionID           int64
 	createdAt              time.Time
 	startedAt              *time.Time
 	finishedAt             *time.Time
 }
 
 type jobView struct {
+	ScenarioID             int64                      `json:"scenario_id,omitempty"`
+	Layer                  engine.StudyFormLayer      `json:"layer,omitempty"`
 	TimeMode               string                     `json:"time_mode"`
 	DurationSeconds        int                        `json:"duration_seconds,omitempty"`
 	ID                     string                     `json:"id"`
@@ -247,12 +274,121 @@ func (m *jobManager) start(actor store.Actor, in generateInput) (jobView, error)
 		return jobView{}, fmt.Errorf("create generation job id: %w", err)
 	}
 	id := hex.EncodeToString(rawID[:])
+	var scenarioOwner pgx.Tx
+	if in.ScenarioID > 0 {
+		if in.ownerID <= 0 {
+			return jobView{}, errors.New("scenario generation requires an authenticated owner")
+		}
+		var currentLayer string
+		var active *string
+		var parent *int64
+		var pinnedVUC *int64
+		var stateRevision int64
+		var scenarioVersion int64
+		var activeVersion pgtype.Int8
+		var parentVersion pgtype.Int8
+		if err := m.st.Pool().QueryRow(context.Background(), `SELECT sc.dataset_version_id,ad.dataset_version_id,st.current_layer,st.active_job_id,st.parent_schedule_id,st.vuc_version_id,st.revision,ps.dataset_version_id
+			FROM planning_layer_state st JOIN planning_scenarios sc ON sc.id=st.scenario_id JOIN active_dataset ad ON ad.singleton
+			LEFT JOIN schedules ps ON ps.id=st.parent_schedule_id WHERE st.scenario_id=$1 AND sc.owner_id=$2`, in.ScenarioID, in.ownerID).Scan(&scenarioVersion, &activeVersion, &currentLayer, &active, &parent, &pinnedVUC, &stateRevision, &parentVersion); err != nil {
+			return jobView{}, err
+		}
+		if !activeVersion.Valid || scenarioVersion != activeVersion.Int64 {
+			return jobView{}, store.ErrDatasetChanged
+		}
+		if parent != nil && (!parentVersion.Valid || parentVersion.Int64 != scenarioVersion || parentVersion.Int64 != activeVersion.Int64) {
+			return jobView{}, store.ErrDatasetChanged
+		}
+		if currentLayer == "complete" || active != nil {
+			return jobView{}, errors.New("scenario already has an active job or all layers are complete")
+		}
+		in.layer = engine.StudyFormLayer(currentLayer)
+		in.scenarioID = in.ScenarioID
+		if in.RequestedLayer != "" && in.RequestedLayer != currentLayer {
+			return jobView{}, errors.New("requested layer is not the scenario's current layer")
+		}
+		if parent != nil {
+			in.parentScheduleID = *parent
+		}
+		if in.VUCVersionID != nil {
+			var valid bool
+			if err := m.st.Pool().QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM planning_versions WHERE id=$1 AND scenario_id=$2 AND vuc_day IN ('MO','TH'))`, *in.VUCVersionID, in.ScenarioID).Scan(&valid); err != nil || !valid {
+				return jobView{}, errors.New("VUC version does not belong to the scenario")
+			}
+			in.vucVersionID = *in.VUCVersionID
+			pinnedVUC = in.VUCVersionID
+		} else if pinnedVUC != nil {
+			in.vucVersionID = *pinnedVUC
+		}
+		if in.layer == "full_time" && parent == nil {
+			// The first layer branches from the scenario's root and has no schedule parent.
+		}
+		ownerTx, lockErr := m.ownSearch(context.Background(), id)
+		if lockErr != nil || ownerTx == nil {
+			if lockErr == nil {
+				lockErr = errors.New("cannot claim scenario generation job")
+			}
+			return jobView{}, lockErr
+		}
+		scenarioOwner = ownerTx
+		err := m.st.InTx(context.Background(), func(q *db.Queries, tx pgx.Tx) error {
+			var lockedLayer string
+			var lockedActive *string
+			var lockedRevision int64
+			if err := tx.QueryRow(context.Background(), `SELECT current_layer,active_job_id,revision FROM planning_layer_state WHERE scenario_id=$1 FOR UPDATE`, in.ScenarioID).Scan(&lockedLayer, &lockedActive, &lockedRevision); err != nil {
+				return err
+			}
+			if lockedLayer != currentLayer || lockedActive != nil || lockedRevision != stateRevision {
+				return errors.New("scenario layer changed before generation claim")
+			}
+			var hasDraft bool
+			if err := tx.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM planning_drafts WHERE scenario_id=$1)`, in.ScenarioID).Scan(&hasDraft); err != nil {
+				return err
+			}
+			if hasDraft {
+				return errors.New("commit or reject the open draft before starting generation")
+			}
+			activeLocked, err := q.ShareActiveDataset(context.Background())
+			if err != nil {
+				return err
+			}
+			if !activeLocked.Valid || activeLocked.Int64 != scenarioVersion {
+				return store.ErrDatasetChanged
+			}
+			if parent != nil {
+				var version pgtype.Int8
+				if err := tx.QueryRow(context.Background(), `SELECT dataset_version_id FROM schedules WHERE id=$1`, *parent).Scan(&version); err != nil {
+					return err
+				}
+				if !version.Valid || version.Int64 != scenarioVersion {
+					return store.ErrDatasetChanged
+				}
+			}
+			if _, err := tx.Exec(context.Background(), `INSERT INTO schedule_jobs (id,name,status,budget_seconds,seed,scenario_id,layer) VALUES ($1,$2,'queued',$3,$4,$5,$6)`, id, in.Name, in.BudgetSeconds, int64(in.Seed), in.ScenarioID, currentLayer); err != nil {
+				return err
+			}
+			claimed, err := tx.Exec(context.Background(), `UPDATE planning_layer_state SET active_job_id=$2,vuc_version_id=COALESCE($3,vuc_version_id),updated_at=now() WHERE scenario_id=$1 AND active_job_id IS NULL AND current_layer=$4 AND parent_schedule_id IS NOT DISTINCT FROM $5 AND revision=$6`, in.ScenarioID, id, pinnedVUC, currentLayer, parent, stateRevision)
+			if err != nil {
+				return err
+			}
+			if claimed.RowsAffected() != 1 {
+				return errors.New("scenario layer was claimed by another job or parent changed")
+			}
+			return nil
+		})
+		if err != nil {
+			_ = scenarioOwner.Rollback(context.Background())
+			return jobView{}, err
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &generationJob{
 		id: id, name: in.Name, status: "queued", budgetSeconds: in.BudgetSeconds, cancel: cancel,
 		weightProfileID: in.WeightProfileID, seed: in.Seed, continuationOf: in.ContinuationOf,
 		attempt: in.Attempt, totalBudgetSeconds: in.TotalBudgetSeconds, stopWhenZero: in.StopWhenZero,
 		continueFromScheduleID: in.ContinueFromScheduleID, createdAt: time.Now(), stageBState: in.Resume,
+		scenarioID: in.scenarioID, layer: in.layer, parentScheduleID: in.parentScheduleID,
+		vucVersionID: in.vucVersionID,
+		owner:        scenarioOwner,
 	}
 	attempt := in.Attempt
 	if attempt <= 0 {
@@ -270,6 +406,16 @@ func (m *jobManager) start(actor store.Actor, in generateInput) (jobView, error)
 
 func (m *jobManager) run(ctx context.Context, actor store.Actor, in generateInput, job *generationJob) {
 	defer job.cancel()
+	defer func() {
+		job.mu.RLock()
+		terminalWithoutSchedule := (job.status == "failed" || job.status == "cancelled") && job.scheduleID == 0
+		job.mu.RUnlock()
+		if terminalWithoutSchedule && job.scenarioID > 0 {
+			_, _ = m.st.Pool().Exec(context.Background(), `UPDATE planning_layer_state SET active_job_id=NULL,updated_at=now() WHERE scenario_id=$1 AND active_job_id=$2`, job.scenarioID, job.id)
+		}
+	}()
+	stopMonitor := m.watchCancellation(ctx, job.id, job.cancel)
+	defer stopMonitor()
 	defer func() {
 		if job.owner != nil {
 			_ = job.owner.Rollback(context.Background())
@@ -337,6 +483,7 @@ func (m *jobManager) run(ctx context.Context, actor store.Actor, in generateInpu
 	job.mu.Unlock()
 	result, err := m.service.Generate(ctx, actor, generation.Options{
 		JobID: job.id, Restore: job.restore, UntilStopped: in.TimeMode == "until_stopped", Name: in.Name, Budget: time.Duration(in.BudgetSeconds) * time.Second, Seed: in.Seed,
+		Layer: job.layer, ScenarioID: job.scenarioID, VUCVersionID: job.vucVersionID, ParentScheduleID: job.parentScheduleID,
 		WeightProfileID: in.WeightProfileID,
 		Weights:         weightsFromSnapshot(job.weightsSnapshot),
 		Resume:          in.Resume, StopWhenZero: in.StopWhenZero,
@@ -452,6 +599,7 @@ func (m *jobManager) persistJob(ctx context.Context, job *generationJob) {
 		ContinueFromScheduleID: continueFromSchedule, Attempt: int32(attempt), TotalBudgetSeconds: totalBudget,
 		StopWhenZero: job.stopWhenZero, StagebState: stageBState, CheckpointAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 		Column27: createdAt, StartedAt: startedAt, FinishedAt: finishedAt,
+		ScenarioID: pgtype.Int8{Int64: job.scenarioID, Valid: job.scenarioID != 0}, Layer: pgtype.Text{String: string(job.layer), Valid: job.layer != ""},
 	})
 }
 
@@ -488,13 +636,16 @@ func jobFromDBRow(row db.ScheduleJob) *generationJob {
 		progress: generation.Progress{Stage: row.Stage, Percent: int(row.Progress), Lessons: int(row.Lessons),
 			Placed: int(row.Placed), HardViolations: int(row.HardViolations), SoftPenalty: row.SoftPenalty,
 			Steps: row.Steps, Elapsed: row.Elapsed},
-		err:             textFromPgtype(row.Error),
-		scheduleID:      pInt8(row.ScheduleID),
-		weightProfileID: int64Ptr(row.WeightProfileID),
-		weightsSnapshot: mapFromJSON(row.WeightsSnapshot),
-		attempt:         int(row.Attempt), totalBudgetSeconds: pInt4ToInt(row.TotalBudgetSeconds),
+		err:                    textFromPgtype(row.Error),
+		scheduleID:             pInt8(row.ScheduleID),
+		continuationOf:         textFromPgtype(row.ContinuationOf),
+		continueFromScheduleID: int64Ptr(row.ContinueFromScheduleID),
+		weightProfileID:        int64Ptr(row.WeightProfileID),
+		weightsSnapshot:        mapFromJSON(row.WeightsSnapshot),
+		attempt:                int(row.Attempt), totalBudgetSeconds: pInt4ToInt(row.TotalBudgetSeconds),
 		stopWhenZero: row.StopWhenZero,
-		createdAt:    timestamptzToTime(row.CreatedAt), startedAt: timestamptzToTimePtr(row.StartedAt),
+		scenarioID:   pInt8(row.ScenarioID), layer: engine.StudyFormLayer(textFromPgtype(row.Layer)),
+		createdAt: timestamptzToTime(row.CreatedAt), startedAt: timestamptzToTimePtr(row.StartedAt),
 		finishedAt: timestamptzToTimePtr(row.FinishedAt),
 	}
 	if len(row.StagebState) > 0 {
@@ -577,6 +728,7 @@ func scheduleJobFromDB(row db.ScheduleJob) jobView {
 		_ = json.Unmarshal(row.Result, &result)
 	}
 	v := jobView{
+		ScenarioID: pInt8(row.ScenarioID), Layer: engine.StudyFormLayer(textFromPgtype(row.Layer)),
 		TimeMode: timeMode(int(row.BudgetSeconds)), DurationSeconds: int(row.BudgetSeconds), ID: row.ID, Status: row.Status, Stage: row.Stage, Progress: int(row.Progress),
 		Lessons: int(row.Lessons), Placed: int(row.Placed), HardViolations: int(row.HardViolations),
 		SoftPenalty: row.SoftPenalty, Steps: row.Steps, Elapsed: row.Elapsed, BudgetSeconds: int(row.BudgetSeconds),
@@ -638,6 +790,52 @@ func (m *jobManager) stop(id string) bool {
 	return true
 }
 
+// requestStop persists cancellation so a worker in another API process sees it.
+func (m *jobManager) requestStop(ctx context.Context, id string) (bool, error) {
+	result, err := m.st.Pool().Exec(ctx, `UPDATE schedule_jobs SET cancel_requested=true,updated_at=now() WHERE id=$1 AND status IN ('queued','running')`, id)
+	if err != nil {
+		return false, err
+	}
+	if result.RowsAffected() > 0 {
+		m.stop(id)
+		return true, nil
+	}
+	row, err := m.st.GetScheduleJob(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	terminal := row.Status == "completed" || row.Status == "cancelled" || row.Status == "failed"
+	if terminal {
+		return true, nil
+	}
+	return false, nil
+}
+
+func (m *jobManager) watchCancellation(ctx context.Context, id string, cancel context.CancelFunc) func() {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(300 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				var requested bool
+				if err := m.st.Pool().QueryRow(ctx, `SELECT cancel_requested FROM schedule_jobs WHERE id=$1`, id).Scan(&requested); err == nil && requested {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}
+
 func (m *jobManager) getJob(id string) (*generationJob, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -677,6 +875,7 @@ func (m *jobManager) continueJob(ctx context.Context, actor store.Actor, id stri
 	}
 	next := generateInput{
 		TimeMode: in.TimeMode, Name: src.name,
+		ScenarioID: src.scenarioID, RequestedLayer: string(src.layer),
 		BudgetSeconds:          in.BudgetSeconds,
 		Seed:                   src.seed,
 		Weights:                weightsMap,
@@ -749,6 +948,7 @@ func viewJob(job *generationJob) jobView {
 	job.mu.RLock()
 	defer job.mu.RUnlock()
 	v := jobView{
+		ScenarioID: job.scenarioID, Layer: job.layer,
 		TimeMode: timeMode(job.budgetSeconds), DurationSeconds: job.budgetSeconds, ID: job.id, Status: job.status, Stage: job.progress.Stage, Progress: job.progress.Percent,
 		Lessons: job.progress.Lessons, Placed: job.progress.Placed,
 		HardViolations: job.progress.HardViolations, SoftPenalty: job.progress.SoftPenalty,
@@ -794,6 +994,12 @@ func (s *server) registerGeneration() {
 	admin("GET /api/schedules", s.listSchedules)
 	admin("GET /api/schedules/{id}", s.getSchedule)
 	admin("POST /api/schedules/{id}/move", s.postScheduleMove)
+	admin("GET /api/schedules/{id}/draft", s.getScheduleDraft)
+	admin("POST /api/schedules/{id}/draft/move", s.postScheduleDraftMove)
+	admin("POST /api/schedules/{id}/draft/undo", s.postScheduleDraftUndo)
+	admin("POST /api/schedules/{id}/draft/redo", s.postScheduleDraftRedo)
+	admin("POST /api/schedules/{id}/draft/reject", s.postScheduleDraftReject)
+	admin("POST /api/schedules/{id}/draft/commit", s.postScheduleDraftCommit)
 }
 
 func (s *server) postScheduleJob(w http.ResponseWriter, r *http.Request) {
@@ -811,11 +1017,16 @@ func (s *server) postScheduleJob(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
+	in.ownerID = principal.UserID
 	job, err := s.jobs.start(principal.Actor(), in)
 	if err != nil {
 		if errors.Is(err, errJobsBusy) {
 			w.Header().Set("Retry-After", "5")
 			httpx.WriteError(w, http.StatusTooManyRequests, "jobs_busy", "the generation queue is full, retry shortly")
+			return
+		}
+		if errors.Is(err, store.ErrDatasetChanged) {
+			httpx.WriteError(w, http.StatusConflict, "dataset_changed", "scenario or parent schedule references a different dataset version")
 			return
 		}
 		s.logger.Error("cannot create generation job", "err", err)
@@ -882,12 +1093,21 @@ func (s *server) stopScheduleJob(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid_request", "job id must be a 32-character hexadecimal id")
 		return
 	}
-	if !s.jobs.stop(id) {
+	stopped, err := s.jobs.requestStop(r.Context(), id)
+	if err != nil {
+		s.writeError(w, err, opWrite)
+		return
+	}
+	if !stopped {
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "schedule job not found")
 		return
 	}
-	job, _ := s.jobs.get(id)
-	httpx.WriteJSON(w, http.StatusOK, job)
+	row, err := s.store.GetScheduleJob(r.Context(), id)
+	if err != nil {
+		s.writeError(w, err, opRead)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, scheduleJobFromDB(row))
 }
 
 func validJobID(id string) bool {

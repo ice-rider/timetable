@@ -57,7 +57,9 @@ export function GenerationProgress({
           <h2>{diagnostic ? 'Сохранена диагностика' : STATUS_LABELS[currentJob.status]}</h2>
           <p className="muted">
             {diagnostic
-              ? `Непроставленные часы · ${currentJob.result?.missing_hours ?? 0}`
+              ? currentJob.result?.calendars_confirmed === false
+                ? `Календари групп не подтверждены · непроставленные часы: ${currentJob.result?.missing_hours ?? 0}`
+                : `Непроставленные часы · ${currentJob.result?.missing_hours ?? 0}`
               : currentJob.status === 'queued'
                 ? STAGE_LABELS.queued
                 : (STAGE_LABELS[currentJob.stage] ?? currentJob.stage)}

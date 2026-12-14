@@ -59,6 +59,8 @@ func newServer(d Deps) *server {
 		s.handle(pattern, authRoutes[pattern])
 	}
 	s.registerReference()
+	s.registerCalendars()
+	s.registerDepartments()
 	s.registerWeightProfiles()
 	s.registerReview()
 	s.registerGeneration()
@@ -66,7 +68,31 @@ func newServer(d Deps) *server {
 	s.registerDataset()
 	s.registerScenarios()
 	s.registerIssues()
+	s.registerHistory()
 	return s
+}
+
+func (s *server) registerDepartments() {
+	read := func(pattern string, h http.HandlerFunc) { s.handle(pattern, auth.Require()(s.withStore(h))) }
+	write := func(pattern string, h http.HandlerFunc) {
+		s.handle(pattern, auth.Require(auth.RoleAdmin)(s.withStore(h)))
+	}
+	read("GET /api/faculties", s.listFaculties)
+	write("PUT /api/faculties/{key}", s.putFaculty)
+	read("GET /api/departments", s.listDepartments)
+	write("PUT /api/departments/{key}", s.putDepartment)
+	read("GET /api/department-aliases", s.listDepartmentAliases)
+	write("PUT /api/department-aliases", s.putDepartmentAlias)
+	read("GET /api/room-departments", s.listRoomDepartments)
+	write("PUT /api/room-departments", s.updateRoomDepartments)
+	read("GET /api/teachers/{id}/departments", s.getTeacherDepartments)
+	write("PUT /api/teachers/{id}/departments", s.putTeacherDepartments)
+}
+
+func (s *server) registerCalendars() {
+	s.handle("GET /api/group-calendars", auth.Require()(s.withStore(http.HandlerFunc(s.listGroupCalendars))))
+	s.handle("GET /api/group-calendars/{key}", auth.Require()(s.withStore(http.HandlerFunc(s.getGroupCalendar))))
+	s.handle("PUT /api/group-calendars/{key}", auth.Require(auth.RoleAdmin)(s.withStore(http.HandlerFunc(s.putGroupCalendar))))
 }
 
 // registerReference registers the reference-data CRUD endpoints. Reads need any authenticated
@@ -115,6 +141,7 @@ func (s *server) registerReference() {
 	write("DELETE /api/teachers/{id}", s.deleteTeacher)
 	read("GET /api/teachers/{id}/availability", s.getTeacherAvailability)
 	write("PUT /api/teachers/{id}/availability", s.putTeacherAvailability)
+	write("PUT /api/council-availability", s.replaceCouncilAvailability)
 
 	read("GET /api/disciplines", s.listDisciplines)
 	write("POST /api/disciplines", s.createDiscipline)

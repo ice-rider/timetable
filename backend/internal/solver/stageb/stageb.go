@@ -20,13 +20,17 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/move"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
+	"github.com/istu-pro-dev/timetable/backend/internal/history/preferences"
 	"github.com/istu-pro-dev/timetable/backend/internal/solver"
+	"github.com/istu-pro-dev/timetable/backend/internal/solver/layered"
 )
 
 // Options configures a run.
 type Options struct {
 	// Weights of the soft criteria; the zero value means soft.DefaultWeights().
 	Weights *soft.Weights
+	// HistoricalPreferences contains explicitly confirmed matches from the active dataset.
+	HistoricalPreferences preferences.Set
 	// Policy is the strictness of hard rules; only Hard rules are enforced.
 	Policy hard.Policy
 	// Budget bounds the run time; zero means 60 seconds.
@@ -38,7 +42,8 @@ type Options struct {
 	MaxSteps int64
 	Seed     uint64
 	// ChangePenalty is added for every lesson whose slot or room differs from Baseline.
-	ChangePenalty float64
+	ChangePenalty     float64
+	LayeredChangeCost bool
 	// Baseline is the reference placement for ChangePenalty; nil means the starting schedule.
 	Baseline []engine.Assignment
 	// T0 and TEnd are the start and final temperatures; zero means automatic: T0 accepts an
@@ -64,6 +69,7 @@ type Snapshot struct {
 	Soft           soft.Breakdown
 	HardViolations int
 	Changes        int
+	ChangeCost     float64
 	Step           int64
 	Elapsed        time.Duration
 }
@@ -103,9 +109,10 @@ type Optimizer struct {
 	base  []engine.Assignment
 	moves []int32 // lessons that may move (not pinned)
 
-	cur     float64 // current cost
-	curSoft soft.Breakdown
-	changes int
+	cur        float64 // current cost
+	curSoft    soft.Breakdown
+	changes    int
+	changeCost float64
 	// conflicts is the sum of local hard conflicts over all lessons. Moves change it by the
 	// moved lessons' share only, so it is exact for feasible schedules and a guide otherwise.
 	conflicts int
@@ -124,7 +131,7 @@ func New(g *solver.Graph, s *engine.Schedule, opt Options) *Optimizer {
 	if opt.Weights != nil {
 		o.w = *opt.Weights
 	}
-	o.ev = soft.New(o.p)
+	o.ev = soft.NewWithHistory(o.p, opt.HistoricalPreferences)
 	o.chk = newChecker(o.p, opt.Policy, g.Siblings)
 	o.pcg = rand.NewPCG(opt.Seed, opt.Seed^0x9E3779B97F4A7C15)
 	o.rng = rand.New(o.pcg)
@@ -165,15 +172,26 @@ func (o *Optimizer) set(l int32, a engine.Assignment) {
 // recompute derives the current cost from scratch.
 func (o *Optimizer) recompute() {
 	o.curSoft = o.ev.Full(o.s)
-	o.changes, o.conflicts = 0, 0
+	o.changes, o.changeCost, o.conflicts = 0, 0, 0
 	for l := range o.p.Lessons {
 		li := int32(l)
 		if differs(o.s.Assignment(li), o.base[l]) {
 			o.changes++
 		}
+		o.changeCost += o.assignmentChangeCost(li, o.base[l], o.s.Assignment(li))
 		o.conflicts += o.chk.local(o.s, li)
 	}
-	o.cur = o.cost(o.curSoft, o.changes, o.conflicts)
+	o.cur = o.curSoft.Total(o.w) + o.changeCost + o.opt.ChangePenalty*float64(o.changes) + hardWeight*float64(o.conflicts)
+}
+
+func (o *Optimizer) assignmentChangeCost(l int32, before, after engine.Assignment) float64 {
+	if o.opt.LayeredChangeCost {
+		return layered.ChangeCost(o.p, l, before, after)
+	}
+	if differs(before, after) {
+		return o.opt.ChangePenalty
+	}
+	return 0
 }
 
 func (o *Optimizer) cost(b soft.Breakdown, changes, conflicts int) float64 {
@@ -193,16 +211,17 @@ func (o *Optimizer) State() State { return o.state }
 func (o *Optimizer) saveBest(step int64, elapsed time.Duration) {
 	o.best.Store(&Snapshot{
 		Assignments: o.s.Assignments(), Cost: o.cur, Soft: o.curSoft, Changes: o.changes,
-		HardViolations: o.hardCount(), Step: step, Elapsed: elapsed,
+		ChangeCost: o.changeCost, HardViolations: o.hardCount(), Step: step, Elapsed: elapsed,
 	})
 }
 
 // delta is the evaluated effect of a candidate move.
 type delta struct {
-	soft      soft.Breakdown
-	changes   int
-	conflicts int
-	feasible  bool
+	soft       soft.Breakdown
+	changes    int
+	changeCost float64
+	conflicts  int
+	feasible   bool
 }
 
 // try applies m, measures it and leaves it applied; the caller undoes it if rejected.
@@ -218,6 +237,7 @@ func (o *Optimizer) try(m move.Move) (delta, move.Move, bool) {
 		if differs(a, o.base[l]) {
 			d.changes--
 		}
+		d.changeCost -= o.assignmentChangeCost(l, o.base[l], a)
 	}
 	for _, c := range m.Changes {
 		o.ev.AddLesson(&o.scopes, c.Lesson, c.To)
@@ -233,6 +253,7 @@ func (o *Optimizer) try(m move.Move) (delta, move.Move, bool) {
 		if differs(o.s.Assignment(l), o.base[l]) {
 			d.changes++
 		}
+		d.changeCost += o.assignmentChangeCost(l, o.base[l], o.s.Assignment(l))
 	}
 	d.conflicts = after - before
 	d.feasible = after <= before
@@ -315,18 +336,19 @@ func (o *Optimizer) Run(ctx context.Context) Stats {
 			o.undo(undo)
 			continue
 		}
-		dc := d.soft.Total(o.w) + o.opt.ChangePenalty*float64(d.changes) + hardWeight*float64(d.conflicts)
+		dc := d.soft.Total(o.w) + d.changeCost + o.opt.ChangePenalty*float64(d.changes) + hardWeight*float64(d.conflicts)
 		if dc <= 0 || o.rng.Float64() < math.Exp(-dc/temp) {
 			st.Accepted++
 			o.cur += dc
 			o.curSoft = o.curSoft.Add(d.soft)
 			o.changes += d.changes
+			o.changeCost += d.changeCost
 			o.conflicts += d.conflicts
 			if o.cur < o.Best().Cost-1e-9 {
 				st.Improved++
 				o.saveBest(step, elapsed0+time.Since(start))
 			}
-			if o.opt.StopWhenZero && o.conflicts == 0 && o.curSoft.Total(o.w) == 0 {
+			if o.opt.StopWhenZero && o.conflicts == 0 && o.curSoft.Total(o.w) == 0 && o.changeCost == 0 && o.changes == 0 {
 				break
 			}
 		} else {
@@ -386,7 +408,7 @@ func (o *Optimizer) calibrate() float64 {
 		if !d.feasible {
 			continue
 		}
-		if dc := d.soft.Total(o.w) + o.opt.ChangePenalty*float64(d.changes); dc > 0 {
+		if dc := d.soft.Total(o.w) + d.changeCost + o.opt.ChangePenalty*float64(d.changes); dc > 0 {
 			sum += dc
 			n++
 		}
@@ -403,7 +425,7 @@ func (o *Optimizer) calibrate() float64 {
 func (o *Optimizer) propose() (move.Move, bool) {
 	l := o.moves[o.rng.IntN(len(o.moves))]
 	a := o.s.Assignment(l)
-	if o.opt.ChangePenalty > 0 && o.rng.IntN(10) == 0 {
+	if (o.opt.ChangePenalty > 0 || o.opt.LayeredChangeCost) && o.rng.IntN(10) == 0 {
 		if b := o.base[l]; differs(a, b) && b.Placed {
 			if !o.p.Lessons[l].RequiresRoom() {
 				b.Room = engine.None

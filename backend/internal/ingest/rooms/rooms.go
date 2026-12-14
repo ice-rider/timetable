@@ -19,6 +19,7 @@ type Room struct {
 	Number      string
 	Type        string
 	Purpose     string
+	Floor       string
 	Status      string
 	StatusCode  string
 	Capacity    *int
@@ -44,10 +45,11 @@ type Result struct {
 }
 
 type columns struct {
-	building, number, typ, purpose, status, capacity, department, equipment int
+	building, number, typ, purpose, status, capacity, department, equipment, floor int
 }
 
 var aliases = map[string][]string{
+	"floor":      {"этаж", "floor"},
 	"building":   {"корпус", "здание", "номер корпуса", "building"},
 	"number":     {"кабинет", "аудитория", "номер кабинета", "номер аудитории", "ауд", "room", "room number"},
 	"type":       {"тип", "тип аудитории", "тип кабинета", "type"},
@@ -139,7 +141,7 @@ func findHeader(s *sheet.Sheet) (int, columns, bool) {
 			return row, columns{
 				building: building, number: number, typ: column(found, "type"), purpose: column(found, "purpose"),
 				status: column(found, "status"), capacity: column(found, "capacity"), department: column(found, "department"),
-				equipment: column(found, "equipment"),
+				equipment: column(found, "equipment"), floor: column(found, "floor"),
 			}, true
 		}
 	}
@@ -166,6 +168,7 @@ func parseRow(s *sheet.Sheet, row int, c columns) Room {
 		r.Capacity = &n
 	}
 	r.Department = at(s, row, c.department)
+	r.Floor = at(s, row, c.floor)
 	r.Equipment = at(s, row, c.equipment)
 	return r
 }

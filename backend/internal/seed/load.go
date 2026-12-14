@@ -2,6 +2,8 @@ package seed
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +16,10 @@ import (
 
 // Actor is the audit actor of a seed load.
 var Actor = store.Actor{Type: db.ActorTypeHuman, ID: "seed"}
+
+// ErrScenarioHistoryExists prevents the destructive demo seed reset from removing
+// schedules that immutable scenario versions may reference.
+var ErrScenarioHistoryExists = errors.New("seed replacement is blocked by immutable scenario history")
 
 // Counts is the number of rows the seed writes per table.
 type Counts struct {
@@ -56,8 +62,8 @@ func (d *Dataset) Counts() Counts {
 }
 
 // Load replaces all reference data, curriculum, lessons and schedules with the dataset in one
-// transaction, together with one audit row. Running it again yields the same rows and IDs
-// (identities are restarted), so it is idempotent. The audit log is kept.
+// transaction, together with one audit row. It refuses to reset while immutable scenario history
+// exists. Without scenario history, repeating a load yields the same rows and IDs, so it is idempotent.
 func Load(ctx context.Context, s *store.Store, d *Dataset) (Counts, error) {
 	return LoadAs(ctx, s, d, Actor)
 }
@@ -71,7 +77,14 @@ func LoadAs(ctx context.Context, s *store.Store, d *Dataset, actor store.Actor) 
 		After:    counts,
 		Reason:   "load dataset (replaces reference data, curriculum and schedules)",
 	}
-	_, err := s.WithAudit(ctx, actor, change, func(q *db.Queries, _ pgx.Tx, _ *store.Change) error {
+	_, err := s.WithAudit(ctx, actor, change, func(q *db.Queries, tx pgx.Tx, _ *store.Change) error {
+		var hasHistory bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM planning_versions)`).Scan(&hasHistory); err != nil {
+			return fmt.Errorf("check immutable scenario history: %w", err)
+		}
+		if hasHistory {
+			return ErrScenarioHistoryExists
+		}
 		if err := q.SetActiveDataset(ctx, pgtype.Int8{}); err != nil {
 			return err
 		}
@@ -139,6 +152,11 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 			return fmt.Errorf("room %s: %w", r.Name, err)
 		}
 		rooms[i] = row.ID
+		if r.SourceDepartment != "" || r.SourceFloor != "" || r.SourceStatus != "" {
+			if err := q.SetRoomSource(ctx, db.SetRoomSourceParams{ID: row.ID, SourceDepartment: r.SourceDepartment, SourceFloor: r.SourceFloor, SourceStatus: r.SourceStatus}); err != nil {
+				return fmt.Errorf("room source metadata: %w", err)
+			}
+		}
 		if len(r.Equipment) > 0 {
 			if err := q.SetRoomEquipment(ctx, db.SetRoomEquipmentParams{ID: row.ID, Equipment: r.Equipment}); err != nil {
 				return fmt.Errorf("room equipment: %w", err)
@@ -211,6 +229,7 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 			roomType = "no_room"
 		}
 		row, err := q.CreateCurriculumItem(ctx, db.CreateCurriculumItemParams{
+			DepartmentKey: pgtype.Text{String: it.DepartmentKey, Valid: it.DepartmentKey != ""},
 			DisciplineID:  disciplines[it.Discipline],
 			Kind:          it.Kind,
 			TeacherID:     teachers[it.Teacher],
@@ -220,6 +239,15 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 		})
 		if err != nil {
 			return fmt.Errorf("curriculum item %s: %w", d.Disciplines[it.Discipline], err)
+		}
+		if len(it.PreferredSlots) > 0 || it.DisplayRoom != "" {
+			preferred, err := json.Marshal(it.PreferredSlots)
+			if err != nil {
+				return err
+			}
+			if err = q.SetCurriculumPreferences(ctx, db.SetCurriculumPreferencesParams{ID: row.ID, PreferredSlots: preferred, DisplayRoom: it.DisplayRoom}); err != nil {
+				return fmt.Errorf("curriculum preferences: %w", err)
+			}
 		}
 		if len(it.RequiredEquipment) > 0 {
 			if err := q.SetRequiredEquipment(ctx, db.SetRequiredEquipmentParams{ID: row.ID, RequiredEquipment: it.RequiredEquipment}); err != nil {
@@ -257,7 +285,7 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 				return fmt.Errorf("curriculum audience: %w", err)
 			}
 		}
-		for seq := 1; seq <= it.Lessons(); seq++ {
+		for seq := 1; seq <= RequiredLessonOccurrences(it); seq++ {
 			if _, err := q.CreateLesson(ctx, db.CreateLessonParams{
 				CurriculumItemID: row.ID, Seq: int16(seq), Biweekly: seq > it.Weekly,
 			}); err != nil {

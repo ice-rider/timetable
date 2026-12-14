@@ -68,6 +68,8 @@ func (c *colouring) repair(queue []int32, opt RepairOptions) []int32 {
 	}
 	c.indexRooms()
 	queue = slices.Clone(queue)
+	best := c.s.Assignments()
+	bestPlaced := placedAssignments(best)
 	evictions := make([]int, n)
 	tabu := map[tabuKey]int{}
 
@@ -83,6 +85,9 @@ func (c *colouring) repair(queue []int32, opt RepairOptions) []int32 {
 		}
 		if c.choose(l) {
 			c.roomAdd(l)
+			if count := placedAssignments(c.s.Assignments()); count > bestPlaced {
+				best, bestPlaced = c.s.Assignments(), count
+			}
 			continue
 		}
 		slot, room, victims, ok := c.cheapestEviction(l, evictions, tabu, step)
@@ -100,9 +105,35 @@ func (c *colouring) repair(queue []int32, opt RepairOptions) []int32 {
 		}
 		c.place(l, slot, room)
 		c.roomAdd(l)
+		if count := placedAssignments(c.s.Assignments()); count > bestPlaced {
+			best, bestPlaced = c.s.Assignments(), count
+		}
+	}
+	// A cancelled or bounded search may have evicted more lessons than it managed to
+	// restore. Keep the best complete state reached, including the original placements.
+	if placedAssignments(c.s.Assignments()) < bestPlaced {
+		for i, a := range best {
+			_ = c.s.Set(int32(i), a)
+		}
+	}
+	queue = queue[:0]
+	for l := range c.g.P.Lessons {
+		if !c.s.Assignment(int32(l)).Placed {
+			queue = append(queue, int32(l))
+		}
 	}
 	slices.Sort(queue)
 	return slices.Compact(queue)
+}
+
+func placedAssignments(assignments []engine.Assignment) int {
+	count := 0
+	for _, a := range assignments {
+		if a.Placed {
+			count++
+		}
+	}
+	return count
 }
 
 // mostConstrained returns the index in queue of the lesson with the fewest usable slots.

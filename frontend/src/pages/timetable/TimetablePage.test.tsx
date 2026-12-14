@@ -59,6 +59,16 @@ const report: ReviewReport = {
   teachers: [],
   issues: [],
   notes: [],
+  room_analytics: {
+    rooms: [],
+    week_basis: 'parity_cycle',
+    equipment_shortages: [],
+    other_department_use: [],
+    availability_complete: false,
+    equipment_data_available: false,
+    department_data_available: false,
+    limitations: [],
+  },
 }
 
 function renderTimetable(path = '/vizualize-timetable') {

@@ -9,6 +9,15 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
+func TestRequiredLessonOccurrencesForResidualLabs(t *testing.T) {
+	for hours, want := range map[int]int{2: 1, 4: 1, 6: 2, 10: 3, 16: 1, 30: 8} {
+		got := RequiredLessonOccurrences(Item{Kind: db.LessonKindLab, SemesterHours: hours, Weekly: 1})
+		if got != want {
+			t.Errorf("hours %d: occurrences=%d, want %d", hours, got, want)
+		}
+	}
+}
+
 // Feasibility limits: the dataset must be solvable in principle.
 const (
 	maxGroupLoad   = 24.0 // pairs per week

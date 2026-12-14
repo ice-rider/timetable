@@ -101,7 +101,7 @@ func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) (Group
 }
 
 const createRoom = `-- name: CreateRoom :one
-INSERT INTO rooms (building_id, name, room_type, capacity) VALUES ($1, $2, $3, $4) RETURNING id, building_id, name, room_type, capacity, equipment
+INSERT INTO rooms (building_id, name, room_type, capacity) VALUES ($1, $2, $3, $4) RETURNING id, building_id, name, room_type, capacity, equipment, source_department, source_floor, source_status
 `
 
 type CreateRoomParams struct {
@@ -126,6 +126,9 @@ func (q *Queries) CreateRoom(ctx context.Context, arg CreateRoomParams) (Room, e
 		&i.RoomType,
 		&i.Capacity,
 		&i.Equipment,
+		&i.SourceDepartment,
+		&i.SourceFloor,
+		&i.SourceStatus,
 	)
 	return i, err
 }
@@ -292,7 +295,7 @@ func (q *Queries) GetGroup(ctx context.Context, id int64) (Group, error) {
 }
 
 const getRoom = `-- name: GetRoom :one
-SELECT id, building_id, name, room_type, capacity, equipment FROM rooms WHERE id = $1
+SELECT id, building_id, name, room_type, capacity, equipment, source_department, source_floor, source_status FROM rooms WHERE id = $1
 `
 
 func (q *Queries) GetRoom(ctx context.Context, id int64) (Room, error) {
@@ -305,6 +308,9 @@ func (q *Queries) GetRoom(ctx context.Context, id int64) (Room, error) {
 		&i.RoomType,
 		&i.Capacity,
 		&i.Equipment,
+		&i.SourceDepartment,
+		&i.SourceFloor,
+		&i.SourceStatus,
 	)
 	return i, err
 }
@@ -493,7 +499,7 @@ func (q *Queries) ListRoomTypes(ctx context.Context) ([]RoomType, error) {
 }
 
 const listRooms = `-- name: ListRooms :many
-SELECT id, building_id, name, room_type, capacity, equipment FROM rooms ORDER BY building_id, name
+SELECT id, building_id, name, room_type, capacity, equipment, source_department, source_floor, source_status FROM rooms ORDER BY building_id, name
 `
 
 func (q *Queries) ListRooms(ctx context.Context) ([]Room, error) {
@@ -512,6 +518,9 @@ func (q *Queries) ListRooms(ctx context.Context) ([]Room, error) {
 			&i.RoomType,
 			&i.Capacity,
 			&i.Equipment,
+			&i.SourceDepartment,
+			&i.SourceFloor,
+			&i.SourceStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -735,7 +744,7 @@ func (q *Queries) UpdateGroup(ctx context.Context, arg UpdateGroupParams) (Group
 }
 
 const updateRoom = `-- name: UpdateRoom :one
-UPDATE rooms SET building_id = $2, name = $3, room_type = $4, capacity = $5 WHERE id = $1 RETURNING id, building_id, name, room_type, capacity, equipment
+UPDATE rooms SET building_id = $2, name = $3, room_type = $4, capacity = $5 WHERE id = $1 RETURNING id, building_id, name, room_type, capacity, equipment, source_department, source_floor, source_status
 `
 
 type UpdateRoomParams struct {
@@ -762,6 +771,9 @@ func (q *Queries) UpdateRoom(ctx context.Context, arg UpdateRoomParams) (Room, e
 		&i.RoomType,
 		&i.Capacity,
 		&i.Equipment,
+		&i.SourceDepartment,
+		&i.SourceFloor,
+		&i.SourceStatus,
 	)
 	return i, err
 }

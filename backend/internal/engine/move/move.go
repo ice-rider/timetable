@@ -13,6 +13,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
+	"github.com/istu-pro-dev/timetable/backend/internal/history/preferences"
 )
 
 // Change sets the full assignment of one lesson. To.Placed == false removes the lesson from
@@ -171,6 +172,11 @@ func NewEvaluator(p *engine.Problem, pol hard.Policy) *Evaluator {
 	return &Evaluator{Soft: soft.New(p), Policy: pol}
 }
 
+// NewEvaluatorWithHistory creates a move evaluator with confirmed history hints.
+func NewEvaluatorWithHistory(p *engine.Problem, pol hard.Policy, history preferences.Set) *Evaluator {
+	return &Evaluator{Soft: soft.NewWithHistory(p, history), Policy: pol}
+}
+
 // Evaluate computes the effect of the move in dry-run mode: s is modified temporarily and
 // restored before returning.
 func (e *Evaluator) Evaluate(s *engine.Schedule, m Move) (Result, error) {
@@ -189,14 +195,14 @@ func (e *Evaluator) Evaluate(s *engine.Schedule, m Move) (Result, error) {
 
 	var res Result
 	res.SoftBefore = e.Soft.Measure(s, &scopes)
-	before := hard.Involving(hard.Check(s, e.Policy), lessons...)
+	before := hard.CheckInvolving(s, e.Policy, lessons...)
 
 	undo, err := Apply(s, m)
 	if err != nil {
 		return Result{}, err
 	}
 	res.SoftAfter = e.Soft.Measure(s, &scopes)
-	res.Violations = hard.Involving(hard.Check(s, e.Policy), lessons...)
+	res.Violations = hard.CheckInvolving(s, e.Policy, lessons...)
 	if _, err := Apply(s, undo); err != nil {
 		panic(fmt.Sprintf("move: undo failed: %v", err))
 	}

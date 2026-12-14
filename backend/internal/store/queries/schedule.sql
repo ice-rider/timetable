@@ -1,7 +1,10 @@
 -- name: ListSchedules :many
-SELECT * FROM schedules ORDER BY created_at DESC, id DESC;
+SELECT * FROM schedules WHERE NOT hidden_draft ORDER BY created_at DESC, id DESC;
 
 -- name: GetSchedule :one
+SELECT * FROM schedules WHERE id = $1 AND NOT hidden_draft;
+
+-- name: GetScheduleIncludingDraft :one
 SELECT * FROM schedules WHERE id = $1;
 
 -- name: CreateSchedule :one

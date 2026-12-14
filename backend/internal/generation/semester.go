@@ -1,6 +1,7 @@
 package generation
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,24 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/constraints"
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
+	"github.com/istu-pro-dev/timetable/backend/internal/engine/compiler"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
+	"github.com/istu-pro-dev/timetable/backend/internal/solver/layered"
 )
-
-type semesterSlot struct {
-	assignments [2]engine.Assignment
-	rooms       [2][]int32
-}
-
-type semesterTask struct {
-	lessons [2]int32
-	n       int
-	options []semesterSlot
-	weekday bool
-	fixed   bool
-}
 
 func readSemester(path string) (engine.SemesterConfig, error) {
 	var cfg engine.SemesterConfig
@@ -50,109 +41,13 @@ func readSemester(path string) (engine.SemesterConfig, error) {
 	return cfg, nil
 }
 
-func semesterTasks(ctx context.Context, s *engine.Schedule) ([]semesterTask, error) {
-	var tasks []semesterTask
-	for i, plan := range s.Semester.Plans {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if plan.Duration == 0 {
-			continue
-		}
-		task := semesterTask{lessons: [2]int32{int32(i), engine.None}, n: 1, fixed: plan.Fixed != nil}
-		var partner engine.LessonPlan
-		if plan.Partner != 0 {
-			j, _ := s.P.LessonIndex(plan.Partner)
-			if int(j) < i {
-				continue
-			}
-			task.lessons[1], task.n = j, 2
-			partner = s.Semester.Plans[j]
-		}
-		for _, slot := range s.P.Grid.Slots() {
-			if slot.Day > domain.Saturday && !task.fixed {
-				continue
-			}
-			if task.fixed && (slot.Day != plan.Fixed.Slot.Day || slot.Period != plan.Fixed.Slot.Period) {
-				continue
-			}
-			for _, r := range plan.Recurrence {
-				a := plan.Assignment(slot, engine.None, r)
-				var fixedRoom *int32
-				if task.fixed {
-					a = *plan.Fixed
-					fixedRoom = &plan.Fixed.Room
-				}
-				rooms := eligibleRooms(s, int32(i), a, fixedRoom)
-				if len(rooms) == 0 {
-					continue
-				}
-				opt := semesterSlot{assignments: [2]engine.Assignment{a, {}}, rooms: [2][]int32{rooms, nil}}
-				if task.n == 1 {
-					task.options = append(task.options, opt)
-				}
-				if task.n == 2 {
-					for _, r2 := range partner.Recurrence {
-						b := partner.Assignment(slot, engine.None, r2)
-						if a.Weeks&b.Weeks != 0 {
-							continue
-						}
-						rooms2 := eligibleRooms(s, task.lessons[1], b, nil)
-						if len(rooms2) == 0 {
-							continue
-						}
-						opt.assignments[1], opt.rooms[1] = b, rooms2
-						task.options = append(task.options, opt)
-					}
-				}
-			}
-		}
-		task.weekday = slices.ContainsFunc(task.options, func(o semesterSlot) bool { return o.assignments[0].Slot.Day < domain.Saturday })
-		if task.fixed && len(task.options) == 0 {
-			return nil, fmt.Errorf("fixed event lesson %d has no valid slot or room", s.P.Lessons[i].ID)
-		}
-		tasks = append(tasks, task)
-	}
-	return tasks, nil
-}
-
-func eligibleRooms(s *engine.Schedule, l int32, a engine.Assignment, fixed *int32) []int32 {
-	plan := s.Semester.Plans[l]
-	if s.CanSet(l, a) != nil {
-		return nil
-	}
-	cells := a.AvailabilityCells(s.P.Grid)
-	for _, cell := range cells {
-		if s.P.TeamUnavailable(&s.P.Lessons[l], cell) {
-			return nil
-		}
-	}
-	if !s.P.Lessons[l].RequiresRoom() {
-		if plan.Allows(a) && (fixed == nil || *fixed == engine.None) {
-			return []int32{engine.None}
-		}
-		return nil
-	}
-	var rooms []int32
-	for _, room := range plan.Rooms {
-		if fixed != nil && room != *fixed {
-			continue
-		}
-		a.Room = room
-		if plan.Allows(a) && !slices.ContainsFunc(cells, func(cell int) bool { return s.P.RoomAvail(room, cell) == engine.Unavailable }) {
-			rooms = append(rooms, room)
-		}
-	}
-	return rooms
-}
-
 // Four-day feasibility is checked using each teacher's own permitted blocks.
 // A truncated search leaves the limit in force.
-func needsMoreDays(ctx context.Context, tasks []semesterTask) bool {
-	if len(tasks) <= 4 || slices.ContainsFunc(tasks, func(t semesterTask) bool { return len(t.options) == 0 }) {
+func needsMoreDays(ctx context.Context, tasks []compiler.Task) bool {
+	if len(tasks) <= 4 || slices.ContainsFunc(tasks, func(t compiler.Task) bool { return len(t.Options) == 0 }) {
 		return false
 	}
-	slices.SortStableFunc(tasks, func(a, b semesterTask) int { return len(a.options) - len(b.options) })
+	slices.SortStableFunc(tasks, func(a, b compiler.Task) int { return len(a.Options) - len(b.Options) })
 	var occupied [7][17]uint64
 	var attempts int
 	var unknown bool
@@ -166,15 +61,15 @@ func needsMoreDays(ctx context.Context, tasks []semesterTask) bool {
 			return false
 		}
 		task := tasks[i]
-		for _, option := range task.options {
+		for _, option := range task.Options {
 			attempts++
-			day := option.assignments[0].Slot.Day
+			day := option.Assignments[0].Slot.Day
 			next := days | 1<<day
 			if bits.OnesCount8(next) > 4 {
 				continue
 			}
 			conflict := false
-			for _, a := range option.assignments[:task.n] {
+			for _, a := range option.Assignments[:task.Count] {
 				for k := range a.Length() {
 					if occupied[day][int(a.Slot.Period)+k]&a.Weeks != 0 {
 						conflict = true
@@ -185,7 +80,7 @@ func needsMoreDays(ctx context.Context, tasks []semesterTask) bool {
 			if conflict {
 				continue
 			}
-			for _, a := range option.assignments[:task.n] {
+			for _, a := range option.Assignments[:task.Count] {
 				for k := range a.Length() {
 					occupied[day][int(a.Slot.Period)+k] |= a.Weeks
 				}
@@ -193,7 +88,7 @@ func needsMoreDays(ctx context.Context, tasks []semesterTask) bool {
 			if fits(i+1, next) {
 				return true
 			}
-			for _, a := range option.assignments[:task.n] {
+			for _, a := range option.Assignments[:task.Count] {
 				for k := range a.Length() {
 					occupied[day][int(a.Slot.Period)+k] &^= a.Weeks
 				}
@@ -208,26 +103,14 @@ func needsMoreDays(ctx context.Context, tasks []semesterTask) bool {
 }
 
 type semesterAttempt struct {
-	s            *engine.Schedule
-	teachers     [][]int32
-	groups       [][]int32
-	rooms        [][]int32
-	lessonGroups [][]int32
+	s        *engine.Schedule
+	teachers [][]int32
 }
 
 func newSemesterAttempt(p *engine.Problem, sem *engine.Semester) *semesterAttempt {
 	s := engine.NewSchedule(p)
 	s.Semester = sem
-	a := &semesterAttempt{s: s, teachers: make([][]int32, len(p.Teachers)), groups: make([][]int32, len(p.Groups)), rooms: make([][]int32, len(p.Rooms)), lessonGroups: make([][]int32, len(p.Lessons))}
-	for i, l := range p.Lessons {
-		for _, u := range l.Units {
-			g := p.Units[u].Group
-			if !slices.Contains(a.lessonGroups[i], g) {
-				a.lessonGroups[i] = append(a.lessonGroups[i], g)
-			}
-		}
-	}
-	return a
+	return &semesterAttempt{s: s, teachers: make([][]int32, len(p.Teachers))}
 }
 
 func (a *semesterAttempt) place(l int32, v engine.Assignment) {
@@ -235,23 +118,17 @@ func (a *semesterAttempt) place(l int32, v engine.Assignment) {
 	for _, t := range a.s.P.Lessons[l].Teachers {
 		a.teachers[t] = append(a.teachers[t], l)
 	}
-	if v.Room != engine.None {
-		a.rooms[v.Room] = append(a.rooms[v.Room], l)
-	}
-	for _, g := range a.lessonGroups[l] {
-		a.groups[g] = append(a.groups[g], l)
-	}
 }
 
 func (a *semesterAttempt) placementIssue(l int32, v engine.Assignment) string {
 	s, p := a.s, a.s.P
+	if issue := hard.PlacementIssue(s, l, v); issue != nil {
+		return issue.Rule.String() + ": " + issue.Message
+	}
 	for _, teacher := range p.Lessons[l].Teachers {
 		days := uint8(1 << v.Slot.Day)
 		for _, o := range a.teachers[teacher] {
 			b := s.Assignment(o)
-			if b.Overlaps(v) {
-				return "накладка преподавателя"
-			}
 			days |= 1 << b.Slot.Day
 		}
 		t := p.Teachers[teacher].ID
@@ -259,68 +136,37 @@ func (a *semesterAttempt) placementIssue(l int32, v engine.Assignment) string {
 			return "более четырёх рабочих дней у совместителя"
 		}
 	}
-	for _, g := range a.lessonGroups[l] {
-		var sameDay []int32
-		for _, o := range a.groups[g] {
-			if !sharesStudents(p, l, o, g) {
-				continue
-			}
-			b := s.Assignment(o)
-			if b.Overlaps(v) {
-				return "накладка учащихся"
-			}
-			if hard.BadOrder(s, l, v, o, b) {
-				return "порядок лекций, практик и лабораторных"
-			}
-			if b.Slot.Day == v.Slot.Day && b.Weeks&v.Weeks != 0 {
-				sameDay = append(sameDay, o)
-			}
-		}
-		if len(hard.DailyLimit(s, l, v, g, sameDay)) != 0 {
-			return "дневной лимит пар у учащихся"
-		}
-	}
 	return ""
 }
 
-func sharesStudents(p *engine.Problem, l, o, g int32) bool {
-	for _, u := range p.Lessons[l].Units {
-		x := p.Units[u]
-		if x.Group != g {
-			continue
-		}
-		for _, v := range p.Lessons[o].Units {
-			y := p.Units[v]
-			if y.Group == g && (x.Division == engine.None || y.Division == engine.None || x.Division != y.Division || x.Part == y.Part) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (a *semesterAttempt) selectRooms(task semesterTask, slot semesterSlot, rng *rand.Rand) ([2]engine.Assignment, string) {
-	chosen := slot.assignments
-	for i, l := range task.lessons[:task.n] {
+func (a *semesterAttempt) selectRooms(task compiler.Task, slot compiler.Candidate, rng *rand.Rand) ([2]engine.Assignment, string) {
+	chosen := slot.Assignments
+	for i, l := range task.Lessons[:task.Count] {
 		if reason := a.placementIssue(l, chosen[i]); reason != "" {
 			return chosen, reason
 		}
-		if !a.s.P.Lessons[l].RequiresRoom() {
+		if !a.s.LessonRequiresRoom(l) {
 			chosen[i].Room = engine.None
 			continue
 		}
-		rooms := slot.rooms[i]
+		lesson := a.s.P.Lessons[l]
+		rooms := slot.Rooms[i]
+		ranked := !task.Fixed && a.s.Semester.Config.RuleVersion >= constraints.Current
+		if ranked {
+			rooms = a.rankedRooms(lesson, chosen[i], rooms, rng)
+		}
 		start := 0
-		if rng != nil {
+		if rng != nil && !ranked {
 			start = rng.IntN(len(rooms))
 		}
 		chosen[i].Room = engine.None
 		for j := range rooms {
 			r := rooms[(start+j)%len(rooms)]
-			if !slices.ContainsFunc(a.rooms[r], func(o int32) bool { return a.s.Assignment(o).Overlaps(chosen[i]) }) {
-				chosen[i].Room = r
+			chosen[i].Room = r
+			if hard.PlacementIssue(a.s, l, chosen[i]) == nil {
 				break
 			}
+			chosen[i].Room = engine.None
 		}
 		if chosen[i].Room == engine.None {
 			return chosen, "занята подходящая аудитория"
@@ -329,61 +175,299 @@ func (a *semesterAttempt) selectRooms(task semesterTask, slot semesterSlot, rng 
 	return chosen, ""
 }
 
-func (a *semesterAttempt) choose(task semesterTask, slot semesterSlot, rng *rand.Rand) bool {
+func (a *semesterAttempt) rankedRooms(lesson engine.Lesson, chosen engine.Assignment, rooms []int32, rng *rand.Rand) []int32 {
+	if len(rooms) < 2 {
+		return rooms
+	}
+	order := slices.Clone(rooms)
+	if rng != nil {
+		rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+	}
+	type rank struct{ department, transitions, equipment int }
+	ranks := make(map[int32]rank, len(order))
+	for _, index := range order {
+		room := a.s.P.Rooms[index]
+		r := rank{department: soft.RoomDepartmentRank(lesson, room), equipment: max(0, len(room.Equipment)-len(lesson.RequiredEquipment))}
+		for _, teacher := range lesson.Teachers {
+			for _, other := range a.teachers[teacher] {
+				v := a.s.Assignment(other)
+				if v.Room == engine.None || v.Slot.Day != chosen.Slot.Day || v.WeekMask()&chosen.WeekMask() == 0 {
+					continue
+				}
+				adjacent := int(v.Slot.Period)+v.Length() == int(chosen.Slot.Period) ||
+					int(chosen.Slot.Period)+chosen.Length() == int(v.Slot.Period)
+				if adjacent && a.s.P.Rooms[v.Room].Building != room.Building {
+					r.transitions++
+				}
+			}
+		}
+		ranks[index] = r
+	}
+	slices.SortStableFunc(order, func(x, y int32) int {
+		a, b := ranks[x], ranks[y]
+		if result := cmp.Compare(a.department, b.department); result != 0 {
+			return result
+		}
+		if result := cmp.Compare(a.transitions, b.transitions); result != 0 {
+			return result
+		}
+		return cmp.Compare(a.equipment, b.equipment)
+	})
+	return order
+}
+
+func (a *semesterAttempt) choose(task compiler.Task, slot compiler.Candidate, rng *rand.Rand) bool {
 	chosen, reason := a.selectRooms(task, slot, rng)
 	if reason != "" {
 		return false
 	}
-	for i, l := range task.lessons[:task.n] {
+	for i, l := range task.Lessons[:task.Count] {
 		a.place(l, chosen[i])
 	}
 	return true
 }
 
+// chooseWithLayerRepair tries a bounded local displacement set when a new task
+// conflicts with previously placed, movable lessons. It accepts the move only if
+// every displaced parent task can be reinserted and no prior load is lost.
+func chooseWithLayerRepair(a *semesterAttempt, task compiler.Task, slot compiler.Candidate, all []compiler.Task, baseline []engine.Assignment, saturday bool, rng *rand.Rand) (*semesterAttempt, bool) {
+	taskByLesson := make([]int, len(a.s.P.Lessons))
+	for i := range taskByLesson {
+		taskByLesson[i] = -1
+	}
+	for ti, candidate := range all {
+		for _, l := range candidate.Lessons[:candidate.Count] {
+			taskByLesson[l] = ti
+		}
+	}
+	taskIndex := taskByLesson[task.Lessons[0]]
+	if taskIndex < 0 || all[taskIndex].Fixed {
+		return nil, false
+	}
+
+	removed := make(map[int]bool)
+	var displaced []int
+	for range len(all) {
+		probe := cloneSemesterAttempt(a, taskByLesson, removed)
+		candidate := slot
+		valid := true
+		for i, l := range task.Lessons[:task.Count] {
+			assignment := candidate.Assignments[i]
+			if a.s.LessonRequiresRoom(l) {
+				if len(candidate.Rooms[i]) == 0 {
+					valid = false
+					break
+				}
+				assignment.Room = candidate.Rooms[i][0]
+			} else {
+				assignment.Room = engine.None
+			}
+			if err := probe.s.Set(l, assignment); err != nil {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			return nil, false
+		}
+		incoming := task.Lessons[:task.Count]
+		blockers := map[int]bool{}
+		for _, violation := range hard.Involving(hard.Check(probe.s, hard.Policy{hard.H7Completeness: hard.Off}), incoming...) {
+			if violation.Strictness != hard.Hard {
+				continue
+			}
+			for _, l := range violation.Lessons {
+				if slices.Contains(incoming, l) {
+					continue
+				}
+				if int(l) >= len(baseline) || !baseline[l].Placed || !a.s.Assignment(l).Placed || a.s.Assignment(l).Pinned {
+					return nil, false
+				}
+				blocker := taskByLesson[l]
+				if blocker < 0 || all[blocker].Fixed || blocker == taskIndex {
+					return nil, false
+				}
+				for _, displacedLesson := range all[blocker].Lessons[:all[blocker].Count] {
+					if int(displacedLesson) >= len(baseline) || !baseline[displacedLesson].Placed || a.s.Assignment(displacedLesson).Pinned {
+						return nil, false
+					}
+				}
+				blockers[blocker] = true
+			}
+		}
+		if len(blockers) == 0 {
+			break
+		}
+		added := false
+		for blocker := range blockers {
+			if !removed[blocker] {
+				removed[blocker] = true
+				displaced = append(displaced, blocker)
+				added = true
+			}
+		}
+		if !added {
+			return nil, false
+		}
+	}
+	if len(displaced) == 0 {
+		return nil, false
+	}
+
+	trial := cloneSemesterAttempt(a, taskByLesson, removed)
+	if !trial.choose(task, slot, rng) {
+		return nil, false
+	}
+	slices.SortStableFunc(displaced, func(x, y int) int {
+		if len(all[x].Options) != len(all[y].Options) {
+			return len(all[x].Options) - len(all[y].Options)
+		}
+		return x - y
+	})
+	for _, index := range displaced {
+		displacedTask := all[index]
+		options := slices.Clone(displacedTask.Options)
+		slices.SortStableFunc(options, func(x, y compiler.Candidate) int {
+			return cmp.Compare(candidateChangeCost(a.s.P, displacedTask, baseline, x), candidateChangeCost(a.s.P, displacedTask, baseline, y))
+		})
+		inserted := false
+		for _, option := range options {
+			if !saturday && displacedTask.Weekday && option.Assignments[0].Slot.Day == domain.Saturday {
+				continue
+			}
+			option = preferBaselineRooms(displacedTask, baseline, option)
+			candidateAttempt := cloneSemesterAttempt(trial, taskByLesson, nil)
+			if candidateAttempt.choose(displacedTask, option, nil) {
+				trial, inserted = candidateAttempt, true
+				break
+			}
+		}
+		if !inserted {
+			return nil, false
+		}
+	}
+	for l, before := range baseline {
+		if !before.Placed {
+			continue
+		}
+		after := trial.s.Assignment(int32(l))
+		if !after.Placed || before.Pinned && after != before {
+			return nil, false
+		}
+	}
+	return trial, true
+}
+
+func cloneSemesterAttempt(source *semesterAttempt, taskByLesson []int, removed map[int]bool) *semesterAttempt {
+	clone := newSemesterAttempt(source.s.P, source.s.Semester)
+	for l, assignment := range source.s.Assignments() {
+		if !assignment.Placed {
+			continue
+		}
+		if removed != nil && l < len(taskByLesson) && taskByLesson[l] >= 0 && removed[taskByLesson[l]] {
+			continue
+		}
+		clone.place(int32(l), assignment)
+	}
+	return clone
+}
+
+func candidateChangeCost(p *engine.Problem, task compiler.Task, baseline []engine.Assignment, candidate compiler.Candidate) float64 {
+	var cost float64
+	for i, l := range task.Lessons[:task.Count] {
+		if int(l) >= len(baseline) {
+			continue
+		}
+		after := candidate.Assignments[i]
+		if len(candidate.Rooms[i]) > 0 {
+			after.Room = candidate.Rooms[i][0]
+		}
+		cost += layered.ChangeCost(p, l, baseline[l], after)
+	}
+	return cost
+}
+
+func preferBaselineRooms(task compiler.Task, baseline []engine.Assignment, candidate compiler.Candidate) compiler.Candidate {
+	for i, l := range task.Lessons[:task.Count] {
+		if int(l) >= len(baseline) || !baseline[l].Placed || candidate.Assignments[i].Slot != baseline[l].Slot {
+			continue
+		}
+		rooms := candidate.Rooms[i]
+		if index := slices.Index(rooms, baseline[l].Room); index > 0 {
+			rooms = slices.Clone(rooms)
+			copy(rooms[1:index+1], rooms[0:index])
+			rooms[0] = baseline[l].Room
+			candidate.Rooms[i] = rooms
+		}
+	}
+	return candidate
+}
+
 type semesterBest struct {
 	s                                *engine.Schedule
+	hardViolations                   int
 	missing, saturday, totalSaturday int
 	score                            float64
+	changeCost                       float64
 	balance                          int
 	steps                            int64
 }
 
 func (b semesterBest) zero() bool {
-	return b.missing == 0 && b.saturday == 0 && b.score == 0 && hard.ConflictCount(hard.Check(b.s, nil)) == 0
+	return b.missing == 0 && b.saturday == 0 && b.score == 0 && b.changeCost == 0 && hard.ConflictCount(hard.Check(b.s, nil)) == 0
 }
 
 func (b semesterBest) better(o semesterBest) bool {
 	if o.s == nil {
 		return true
 	}
+	if b.hardViolations != o.hardViolations {
+		return b.hardViolations < o.hardViolations
+	}
 	if b.missing != o.missing {
 		return b.missing < o.missing
 	}
-	if b.saturday != o.saturday {
-		return b.saturday < o.saturday
+	if b.changeCost != o.changeCost {
+		return b.changeCost < o.changeCost
 	}
 	if b.score != o.score {
 		return b.score < o.score
 	}
+	if b.saturday != o.saturday {
+		return b.saturday < o.saturday
+	}
 	return b.balance < o.balance
 }
 
-func evaluateSemester(a *semesterAttempt, tasks []semesterTask, evaluator *soft.Evaluator, w soft.Weights, step int64) semesterBest {
+func evaluateSemester(a *semesterAttempt, tasks []compiler.Task, evaluator *soft.Evaluator, w soft.Weights, baseline []engine.Assignment, step int64) semesterBest {
 	missing, _ := hard.MissingSemesterHours(a.s)
-	b := semesterBest{s: a.s, missing: missing, score: evaluator.Full(a.s).Total(w), steps: step}
+	b := semesterBest{s: a.s, hardViolations: hard.ConflictCount(hard.Check(a.s, nil)), missing: missing, score: evaluator.Full(a.s).Total(w), steps: step}
+	if len(baseline) == len(a.s.P.Lessons) {
+		b.changeCost = layered.Compare(a.s.P, baseline, a.s.Assignments()).Cost
+	}
+	if a.s.Semester.Config.RuleVersion >= constraints.Current {
+		_, heavy := hard.Split(hard.Check(a.s, hard.Policy{hard.H7Completeness: hard.Off}))
+		b.score += float64(len(heavy)*constraints.LessonOrderPenalty + soft.RoomDepartmentPenalty(a.s))
+	}
 	for _, task := range tasks {
-		for _, l := range task.lessons[:task.n] {
+		for _, l := range task.Lessons[:task.Count] {
 			v := a.s.Assignment(l)
 			if v.Placed && v.Slot.Day == domain.Saturday {
 				pairs := v.Length() * bits.OnesCount64(v.Weeks)
 				b.totalSaturday += pairs
-				if task.weekday && !task.fixed {
+				if task.Weekday && !task.Fixed {
 					b.saturday += pairs
 				}
 			}
 		}
 	}
-	for _, lessons := range a.groups {
+	for group := range a.s.P.Groups {
+		var lessons []int32
+		for li, lesson := range a.s.P.Lessons {
+			if slices.ContainsFunc(lesson.Units, func(unit int32) bool { return a.s.P.Units[unit].Group == int32(group) }) {
+				lessons = append(lessons, int32(li))
+			}
+		}
 		var periods [52][5]int
 		for _, l := range lessons {
 			v := a.s.Assignment(l)
@@ -403,7 +487,7 @@ func evaluateSemester(a *semesterAttempt, tasks []semesterTask, evaluator *soft.
 	return b
 }
 
-func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester, tasks []semesterTask, opt Options, seed uint64, saturday bool) semesterBest {
+func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester, tasks []compiler.Task, opt Options, seed uint64, saturday bool) semesterBest {
 	rng := rand.New(rand.NewPCG(seed, seed^0x9E3779B97F4A7C15))
 	order := slices.Clone(tasks)
 	weights := soft.DefaultWeights()
@@ -412,59 +496,81 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 	}
 	var best semesterBest
 	var attempts int64
-	evaluator := soft.New(p)
+	evaluator := soft.NewWithHistory(p, opt.HistoricalPreferences)
 	for best.s == nil || ctx.Err() == nil && (opt.MaxSteps <= 0 || attempts < opt.MaxSteps) {
 		a := newSemesterAttempt(p, sem)
+		for l, assignment := range opt.InitialAssignments {
+			if l >= len(p.Lessons) || !assignment.Placed || hard.SemesterPlacementIssue(a.s, int32(l), assignment) != "" || hard.PlacementIssue(a.s, int32(l), assignment) != nil {
+				continue
+			}
+			a.place(int32(l), assignment)
+		}
 		rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
 		if attempts%4 != 3 {
-			slices.SortStableFunc(order, func(x, y semesterTask) int { return len(x.options) - len(y.options) })
+			slices.SortStableFunc(order, func(x, y compiler.Task) int { return len(x.Options) - len(y.Options) })
 		}
-		slices.SortStableFunc(order, func(x, y semesterTask) int {
+		slices.SortStableFunc(order, func(x, y compiler.Task) int {
 			switch {
-			case x.fixed == y.fixed:
+			case x.Fixed == y.Fixed:
 				return 0
-			case x.fixed:
+			case x.Fixed:
 				return -1
 			default:
 				return 1
 			}
 		})
 		for _, task := range order {
-			if task.fixed {
-				a.choose(task, task.options[0], rng)
+			if task.Fixed {
+				if a.s.Assignment(task.Lessons[0]).Placed {
+					continue
+				}
+				a.choose(task, task.Options[0], rng)
 			}
 		}
 		if best.s != nil && attempts%4 != 3 {
 			// Keep most placements from the best solution and reinsert the rest as a batch.
 			for _, task := range order {
-				if task.fixed || rng.IntN(5) == 0 || !best.s.Assignment(task.lessons[0]).Placed {
+				if task.Fixed || rng.IntN(5) == 0 || !best.s.Assignment(task.Lessons[0]).Placed {
 					continue
 				}
-				for _, l := range task.lessons[:task.n] {
+				for _, l := range task.Lessons[:task.Count] {
 					a.place(l, best.s.Assignment(l))
 				}
 			}
 		}
 		for _, task := range order {
-			if len(task.options) == 0 || a.s.Assignment(task.lessons[0]).Placed {
+			if len(task.Options) == 0 || a.s.Assignment(task.Lessons[0]).Placed {
 				continue
 			}
-			if ctx.Err() != nil && !task.fixed {
+			if ctx.Err() != nil && !task.Fixed {
 				break
 			}
-			start := rng.IntN(len(task.options))
-			for i := range task.options {
-				option := task.options[(start+i)%len(task.options)]
-				if !saturday && !task.fixed && task.weekday && option.assignments[0].Slot.Day == domain.Saturday {
+			start := rng.IntN(len(task.Options))
+			for i := range task.Options {
+				option := task.Options[(start+i)%len(task.Options)]
+				if !saturday && !task.Fixed && task.Weekday && option.Assignments[0].Slot.Day == domain.Saturday {
 					continue
 				}
 				if a.choose(task, option, rng) {
 					break
 				}
+				newLayerTask := true
+				for _, lesson := range task.Lessons[:task.Count] {
+					if int(lesson) < len(opt.InitialAssignments) && opt.InitialAssignments[lesson].Placed {
+						newLayerTask = false
+						break
+					}
+				}
+				if newLayerTask {
+					if repaired, ok := chooseWithLayerRepair(a, task, option, tasks, opt.InitialAssignments, saturday, rng); ok {
+						a = repaired
+						break
+					}
+				}
 			}
 		}
 		attempts++
-		b := evaluateSemester(a, tasks, evaluator, weights, attempts)
+		b := evaluateSemester(a, tasks, evaluator, weights, opt.InitialAssignments, attempts)
 		if b.better(best) {
 			best = b
 		}
@@ -476,33 +582,33 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 	return best
 }
 
-func diagnoseUnplaced(s *engine.Schedule, tasks []semesterTask) map[domain.LessonID]string {
+func diagnoseUnplaced(s *engine.Schedule, tasks []compiler.Task) map[domain.LessonID]string {
 	attempt := newSemesterAttempt(s.P, s.Semester)
 	for l, a := range s.Assignments() {
-		if a.Placed && (a.Room != engine.None || !s.P.Lessons[l].RequiresRoom()) {
+		if a.Placed && (a.Room != engine.None || !s.LessonRequiresRoom(int32(l))) {
 			attempt.place(int32(l), a)
 		}
 	}
 	diagnosis := map[domain.LessonID]string{}
 	for _, task := range tasks {
-		if s.Assignment(task.lessons[0]).Placed {
+		if s.Assignment(task.Lessons[0]).Placed {
 			continue
 		}
 		var reason string
-		if len(task.options) == 0 {
+		if len(task.Options) == 0 {
 			reason = "Ни один слот не проходит ограничения доступности преподавателя, кабинета и семестра"
-			if task.n == 2 {
+			if task.Count == 2 {
 				reason = "Для обеих подгрупп нет общего разрешённого слота"
 			}
-			for _, l := range task.lessons[:task.n] {
-				if s.P.Lessons[l].RequiresRoom() && len(s.Semester.Plans[l].Rooms) == 0 {
+			for _, l := range task.Lessons[:task.Count] {
+				if s.LessonRequiresRoom(l) && len(s.Semester.Plans[l].Rooms) == 0 {
 					reason = "Нет аудитории нужного типа, вместимости или оборудования"
 					break
 				}
 			}
 		} else {
 			var causes []string
-			for _, option := range task.options {
+			for _, option := range task.Options {
 				_, why := attempt.selectRooms(task, option, nil)
 				if why == "" {
 					reason = "Поиск завершился до размещения блока. В текущем варианте есть допустимый слот"
@@ -516,7 +622,7 @@ func diagnoseUnplaced(s *engine.Schedule, tasks []semesterTask) map[domain.Lesso
 				reason = "Допустимые слоты исключены по следующим причинам: " + strings.Join(causes, ", ")
 			}
 		}
-		for _, l := range task.lessons[:task.n] {
+		for _, l := range task.Lessons[:task.Count] {
 			diagnosis[s.P.Lessons[l].ID] = reason
 		}
 	}
@@ -535,30 +641,25 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 	if opt.Name == "" {
 		opt.Name = "Рабочее расписание"
 	}
-	sem, err := engine.BuildSemester(p, cfg)
-	if err != nil {
-		return nil, err
-	}
-	empty := engine.NewSchedule(p)
-	empty.Semester = sem
 	loadCtx := ctx
 	if opt.Restore != nil {
 		var cancel context.CancelFunc
 		loadCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 	}
-	tasks, err := semesterTasks(loadCtx, empty)
+	compiled, err := compiler.Compile(loadCtx, p, cfg)
 	if err != nil {
 		return nil, err
 	}
+	sem, tasks := compiled.Semester, compiled.Tasks
 	if len(tasks) == 0 {
 		return nil, ErrEmptyCurriculum
 	}
 	sem.MoreDays = map[domain.TeacherID]bool{}
 	for _, id := range cfg.PartTime {
-		var teacherTasks []semesterTask
+		var teacherTasks []compiler.Task
 		for _, task := range tasks {
-			if p.HasTeacher(&p.Lessons[task.lessons[0]], id) {
+			if p.HasTeacher(&p.Lessons[task.Lessons[0]], id) {
 				teacherTasks = append(teacherTasks, task)
 			}
 		}
@@ -567,8 +668,8 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 	fixed := newSemesterAttempt(p, sem)
 	rng := rand.New(rand.NewPCG(0, 1))
 	for _, task := range tasks {
-		if task.fixed && !fixed.choose(task, task.options[0], rng) {
-			return nil, fmt.Errorf("fixed event lesson %d conflicts with another fixed event", p.Lessons[task.lessons[0]].ID)
+		if task.Fixed && !fixed.choose(task, task.Options[0], rng) {
+			return nil, fmt.Errorf("fixed event lesson %d conflicts with another fixed event", p.Lessons[task.Lessons[0]].ID)
 		}
 	}
 	workers := resolveParallelism(opt.Parallelism)
@@ -613,7 +714,7 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 				a.place(int32(i), v)
 			}
 		}
-		best = evaluateSemester(a, tasks, soft.New(p), *opt.Weights, saved.Steps)
+		best = evaluateSemester(a, tasks, soft.NewWithHistory(p, opt.HistoricalPreferences), *opt.Weights, opt.InitialAssignments, saved.Steps)
 		totalSteps = saved.Steps
 		opt.Seed = saved.NextSeed - uint64(workers)
 	} else {
@@ -676,13 +777,173 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 	}
 	violations, _ := hard.Split(hard.Check(sch, nil))
 	missing, active := hard.MissingSemesterHours(sch)
-	res := Result{Name: opt.Name, Lessons: active, Placed: placedCount(sch.Assignments()), HardViolations: hard.ConflictCount(violations),
-		SoftPenalty: best.score, Steps: totalSteps, Duration: time.Since(started).String(), Cancelled: ctx.Err() != nil,
-		Violations: convertViolations(p, violations), Ready: missing == 0 && len(violations) == 0, MissingHours: missing, MissingReasonCounts: reasonCounts, OptionalSaturdayPairs: best.saturday, SaturdayPairs: best.totalSaturday}
+	warnings := slices.Clone(sch.Semester.Warnings)
+	for _, series := range sch.Semester.Series {
+		warnings = append(warnings, series.Warnings...)
+	}
+	slices.Sort(warnings)
+	warnings = slices.Compact(warnings)
+	res := Result{Name: opt.Name, VUCDay: cfg.VUCDay, Lessons: active, Placed: placedCount(sch.Assignments()), HardViolations: hard.ConflictCount(violations),
+		CalendarsConfirmed: sch.Semester.CalendarsConfirmed(p),
+		SoftPenalty:        best.score, Steps: totalSteps, Duration: time.Since(started).String(), Cancelled: ctx.Err() != nil,
+		Violations: convertViolations(p, violations), Ready: sch.Semester.CalendarsConfirmed(p) && missing == 0 && len(violations) == 0 && !sch.Semester.ReviewRequired, MissingHours: missing, MissingReasonCounts: reasonCounts, Warnings: warnings, OptionalSaturdayPairs: best.saturday, SaturdayPairs: best.totalSaturday}
 	w := soft.DefaultWeights()
 	if opt.Weights != nil {
 		w = *opt.Weights
 	}
-	res.Soft = SoftCriterias(p, sch, w)
+	res.Soft = SoftCriterias(p, sch, w, opt.HistoricalPreferences)
 	return &Solved{Problem: p, Schedule: sch, Result: res}, nil
+}
+
+// VUCDayCandidate contains one same-budget, same-seed evaluation of a semester-wide VUC day.
+// ProvenImpossible is set only when compilation proves a VUC lesson has no candidate slot;
+// an incomplete search is reported as unknown through Feasible=false and ProvenImpossible=false.
+type VUCDayCandidate struct {
+	Day              string               `json:"day"`
+	Feasible         bool                 `json:"feasible"`
+	ProvenImpossible bool                 `json:"proven_impossible"`
+	TimedOut         bool                 `json:"timed_out"`
+	TeacherCapacity  []VUCTeacherCapacity `json:"teacher_capacity,omitempty"`
+	Result           Result               `json:"result"`
+}
+
+type VUCTeacherCapacity struct {
+	TeacherID      int64  `json:"teacher_id"`
+	Teacher        string `json:"teacher"`
+	RequiredPairs  int    `json:"required_pairs"`
+	AvailablePairs int    `json:"available_pairs"`
+	Deficit        int    `json:"deficit"`
+}
+
+type VUCDayComparison struct {
+	Selected string          `json:"selected,omitempty"`
+	Monday   VUCDayCandidate `json:"monday"`
+	Thursday VUCDayCandidate `json:"thursday"`
+}
+
+// CompareVUCDays evaluates Monday and Thursday over the complete Problem with identical
+// generation options. A tie deliberately selects Monday.
+func CompareVUCDays(ctx context.Context, p *engine.Problem, cfg engine.SemesterConfig, opt Options) (VUCDayComparison, error) {
+	comparison := VUCDayComparison{}
+	if !slices.ContainsFunc(p.Lessons, func(lesson engine.Lesson) bool {
+		return isVUCLessonName(p.Disciplines[lesson.Discipline].Name)
+	}) {
+		return comparison, errors.New("curriculum has no Основы военной подготовки lessons")
+	}
+	choices := []struct {
+		day string
+		out *VUCDayCandidate
+	}{{"MO", &comparison.Monday}, {"TH", &comparison.Thursday}}
+	for _, choice := range choices {
+		candidateCfg := cfg
+		candidateCfg.VUCDay = choice.day
+		compiled, err := compiler.Compile(ctx, p, candidateCfg)
+		if err != nil {
+			return comparison, err
+		}
+		choice.out.Day = choice.day
+		choice.out.TeacherCapacity = vucTeacherCapacity(p, compiled, candidateCfg)
+		choice.out.ProvenImpossible = slices.ContainsFunc(choice.out.TeacherCapacity, func(c VUCTeacherCapacity) bool { return c.Deficit > 0 })
+		for _, id := range compiled.EmptyDomains {
+			index, ok := p.LessonIndex(id)
+			if ok && isVUCLessonName(p.Disciplines[p.Lessons[index].Discipline].Name) {
+				choice.out.ProvenImpossible = true
+				break
+			}
+		}
+		if choice.out.ProvenImpossible {
+			continue
+		}
+		candidateOpt := opt
+		candidateOpt.recorder, candidateOpt.Restore, candidateOpt.Resume = nil, nil, nil
+		solved, err := solveSemester(ctx, p, candidateCfg, candidateOpt, nil)
+		if err != nil {
+			return comparison, err
+		}
+		choice.out.Result = solved.Result
+		choice.out.Feasible = solved.Result.Ready && !solved.Result.Cancelled
+		choice.out.TimedOut = !choice.out.Feasible && !choice.out.ProvenImpossible && !solved.Result.Cancelled
+	}
+	if comparison.Monday.Feasible && comparison.Thursday.Feasible {
+		if betterVUCCandidate(comparison.Thursday, comparison.Monday) {
+			comparison.Selected = "TH"
+		} else {
+			comparison.Selected = "MO"
+		}
+	} else if comparison.Monday.Feasible {
+		comparison.Selected = "MO"
+	} else if comparison.Thursday.Feasible {
+		comparison.Selected = "TH"
+	}
+	return comparison, nil
+}
+
+func vucTeacherCapacity(p *engine.Problem, compiled *compiler.CompiledProblem, cfg engine.SemesterConfig) []VUCTeacherCapacity {
+	type slotKey struct{ week, period int }
+	required := make([]int, len(p.Teachers))
+	available := make([]map[slotKey]struct{}, len(p.Teachers))
+	for i := range available {
+		available[i] = map[slotKey]struct{}{}
+	}
+	for i, plan := range compiled.Semester.Plans {
+		lesson := &p.Lessons[i]
+		if !isVUCLessonName(p.Disciplines[lesson.Discipline].Name) {
+			continue
+		}
+		for _, recurrence := range plan.Recurrence {
+			count := bits.OnesCount64(recurrence.Weeks)
+			for _, teacher := range lesson.Teachers {
+				required[teacher] += count
+			}
+		}
+	}
+	for _, task := range compiled.Tasks {
+		for _, option := range task.Options {
+			for i, lessonIndex := range task.Lessons[:task.Count] {
+				lesson := &p.Lessons[lessonIndex]
+				if !isVUCLessonName(p.Disciplines[lesson.Discipline].Name) {
+					continue
+				}
+				a := option.Assignments[i]
+				if a.Slot.Day.String() != cfg.VUCDay {
+					continue
+				}
+				for week := 1; week <= 52; week++ {
+					if a.Weeks&(uint64(1)<<(week-1)) == 0 {
+						continue
+					}
+					for offset := range a.Length() {
+						cell := slotKey{week: week, period: int(a.Slot.Period) + offset}
+						for _, teacher := range lesson.Teachers {
+							available[teacher][cell] = struct{}{}
+						}
+					}
+				}
+			}
+		}
+	}
+	var out []VUCTeacherCapacity
+	for i, need := range required {
+		if need == 0 {
+			continue
+		}
+		capacity := len(available[i])
+		out = append(out, VUCTeacherCapacity{TeacherID: int64(p.Teachers[i].ID), Teacher: p.Teachers[i].Name,
+			RequiredPairs: need, AvailablePairs: capacity, Deficit: max(0, need-capacity)})
+	}
+	return out
+}
+
+func betterVUCCandidate(a, b VUCDayCandidate) bool {
+	if a.Result.HardViolations != b.Result.HardViolations {
+		return a.Result.HardViolations < b.Result.HardViolations
+	}
+	if a.Result.Placed != b.Result.Placed {
+		return a.Result.Placed > b.Result.Placed
+	}
+	return a.Result.SoftPenalty < b.Result.SoftPenalty
+}
+
+func isVUCLessonName(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), "Основы военной подготовки")
 }

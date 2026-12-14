@@ -8,6 +8,12 @@ import (
 // Day is a day of the teaching week, Monday = 0.
 type Day uint8
 
+// PreferredSlot is a soft time preference independent of teaching-week parity.
+type PreferredSlot struct {
+	Day    string `json:"day"`
+	Period uint8  `json:"period"`
+}
+
 // Days of the week.
 const (
 	Monday Day = iota

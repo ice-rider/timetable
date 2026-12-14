@@ -3,15 +3,18 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"time"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/edit"
+	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
 	"github.com/istu-pro-dev/timetable/backend/internal/generation"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
+	"github.com/jackc/pgx/v5"
 )
 
 type scheduleSummary struct {
@@ -23,27 +26,44 @@ type scheduleSummary struct {
 }
 
 type scheduleDetail struct {
-	DatasetVersionID int64                      `json:"dataset_version_id,omitempty"`
-	Archived         bool                       `json:"archived"`
-	TeachingWeeks    []int                      `json:"teaching_weeks,omitempty"`
-	Ready            bool                       `json:"ready"`
-	MissingHours     int                        `json:"missing_hours"`
-	Violations       []edit.Violation           `json:"violations,omitempty"`
-	ID               int64                      `json:"id"`
-	Name             string                     `json:"name"`
-	CreatedAt        time.Time                  `json:"created_at"`
-	Days             int                        `json:"days"`
-	PeriodsPerDay    int                        `json:"periods_per_day"`
-	Periods          []period                   `json:"periods"`
-	Lessons          []generation.PreviewLesson `json:"lessons"`
-	Placed           int                        `json:"placed"`
-	HardViolations   int                        `json:"hard_violations"`
-	SoftPenalty      float64                    `json:"soft_penalty"`
+	DatasetVersionID      int64                      `json:"dataset_version_id,omitempty"`
+	Archived              bool                       `json:"archived"`
+	TeachingWeeks         []int                      `json:"teaching_weeks,omitempty"`
+	Ready                 bool                       `json:"ready"`
+	CalendarsConfirmed    bool                       `json:"calendars_confirmed"`
+	MissingHours          int                        `json:"missing_hours"`
+	Warnings              []string                   `json:"warnings,omitempty"`
+	Layer                 engine.StudyFormLayer      `json:"layer,omitempty"`
+	IncludedForms         []string                   `json:"included_forms,omitempty"`
+	RemainingLessonIDs    []int64                    `json:"remaining_lesson_ids,omitempty"`
+	LayerComplete         *bool                      `json:"layer_complete,omitempty"`
+	ChangesFromPrevious   *generationLayerDifference `json:"changes_from_previous,omitempty"`
+	ChangesFromFirstLayer *generationLayerDifference `json:"changes_from_first_layer,omitempty"`
+	Violations            []edit.Violation           `json:"violations,omitempty"`
+	ID                    int64                      `json:"id"`
+	Name                  string                     `json:"name"`
+	CreatedAt             time.Time                  `json:"created_at"`
+	Days                  int                        `json:"days"`
+	PeriodsPerDay         int                        `json:"periods_per_day"`
+	Periods               []period                   `json:"periods"`
+	Lessons               []generation.PreviewLesson `json:"lessons"`
+	Placed                int                        `json:"placed"`
+	HardViolations        int                        `json:"hard_violations"`
+	SoftPenalty           float64                    `json:"soft_penalty"`
 	// WeightsSnapshot is the effective soft-criterion weights used to generate this schedule.
 	WeightsSnapshot map[string]float64 `json:"weights_snapshot,omitempty"`
 	WeightProfileID *int64             `json:"weight_profile_id,omitempty"`
 	// Soft lists every soft criterion with its value, effective weight and weighted contribution.
 	Soft []generation.SoftCriterion `json:"soft,omitempty"`
+}
+
+type generationLayerDifference struct {
+	ChangedLessons int     `json:"changed_lessons"`
+	ChangedWeeks   int     `json:"changed_weeks"`
+	RoomChanges    int     `json:"room_changes"`
+	TimeChanges    int     `json:"time_changes"`
+	Cost           float64 `json:"cost"`
+	WeekBasis      string  `json:"week_basis"`
 }
 
 func (s *server) listSchedules(w http.ResponseWriter, r *http.Request) {
@@ -93,15 +113,78 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 		var teachingWeeks []int
 		var missingHours int
+		var warnings []string
+		var layer engine.StudyFormLayer
+		var includedForms []string
+		var remainingLessonIDs []int64
+		var layerComplete *bool
+		var layerRaw string
+		var remainingRaw, layerWarningsRaw []byte
+		var complete bool
+		var changesFromPrevious, changesFromFirstLayer *generationLayerDifference
+		layerErr := s.store.Pool().QueryRow(ctx, `SELECT layer,remaining_lesson_ids,warnings,complete FROM planning_versions WHERE schedule_id=$1 AND layer IS NOT NULL ORDER BY id DESC LIMIT 1`, id).Scan(&layerRaw, &remainingRaw, &layerWarningsRaw, &complete)
+		if layerErr == nil {
+			layer = engine.StudyFormLayer(layerRaw)
+			includedForms, _ = layer.Forms()
+			_ = json.Unmarshal(remainingRaw, &remainingLessonIDs)
+			_ = json.Unmarshal(layerWarningsRaw, &warnings)
+			layerComplete = &complete
+		} else if !errors.Is(layerErr, pgx.ErrNoRows) {
+			return nil, layerErr
+		} else {
+			var resultRaw []byte
+			jobErr := s.store.Pool().QueryRow(ctx, `SELECT layer,result FROM schedule_jobs WHERE schedule_id=$1 AND layer IS NOT NULL ORDER BY updated_at DESC LIMIT 1`, id).Scan(&layerRaw, &resultRaw)
+			if jobErr == nil {
+				layer = engine.StudyFormLayer(layerRaw)
+				includedForms, _ = layer.Forms()
+				var result generation.Result
+				if err := json.Unmarshal(resultRaw, &result); err == nil {
+					remainingLessonIDs, warnings = result.RemainingLessonIDs, result.Warnings
+					complete = result.Ready && len(result.RemainingLessonIDs) == 0 && result.HardViolations == 0
+					layerComplete = &complete
+				}
+			} else if !errors.Is(jobErr, pgx.ErrNoRows) {
+				return nil, jobErr
+			}
+		}
+		var resultRaw []byte
+		if err := s.store.Pool().QueryRow(ctx, `SELECT result FROM schedule_jobs WHERE schedule_id=$1 AND layer IS NOT NULL ORDER BY updated_at DESC LIMIT 1`, id).Scan(&resultRaw); err == nil {
+			var result generation.Result
+			if json.Unmarshal(resultRaw, &result) == nil {
+				if result.Layer != "" {
+					previous := generationLayerDifference(result.ChangesFromPrevious)
+					changesFromPrevious = &previous
+					if result.ChangesFromFirstLayer.WeekBasis != "" {
+						first := generationLayerDifference(result.ChangesFromFirstLayer)
+						changesFromFirstLayer = &first
+					}
+				}
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		calendarsConfirmed := true
 		hardCount := len(hardViolations)
 		if sch.Semester != nil {
+			calendarsConfirmed = sch.Semester.CalendarsConfirmed(p)
 			teachingWeeks = sch.Semester.Config.Weeks
 			hardCount = hard.ConflictCount(hardViolations)
 			missingHours, _ = hard.MissingSemesterHours(sch)
+			warnings = append(warnings, sch.Semester.Warnings...)
+		}
+		if layerComplete != nil {
+			hardViolations = layerViolationsForForms(hardViolations, p, includedForms)
+			hardCount = hard.ConflictCount(hardViolations)
+		}
+		ready := calendarsConfirmed && placed == len(lessons) && len(hardViolations) == 0 && (sch.Semester == nil || !sch.Semester.ReviewRequired)
+		if layerComplete != nil {
+			ready = *layerComplete && calendarsConfirmed && len(hardViolations) == 0 && (sch.Semester == nil || !sch.Semester.ReviewRequired)
 		}
 		return scheduleDetail{DatasetVersionID: row.DatasetVersionID.Int64, Archived: row.Archived,
-			TeachingWeeks: teachingWeeks, Ready: placed == len(lessons) && len(hardViolations) == 0,
-			MissingHours: missingHours, Violations: edit.ConvertViolations(p, hardViolations),
+			ChangesFromPrevious: changesFromPrevious, ChangesFromFirstLayer: changesFromFirstLayer,
+			TeachingWeeks: teachingWeeks, Ready: ready, Layer: layer, IncludedForms: includedForms, RemainingLessonIDs: remainingLessonIDs, LayerComplete: layerComplete,
+			CalendarsConfirmed: calendarsConfirmed,
+			MissingHours:       missingHours, Warnings: warnings, Violations: edit.ConvertViolations(p, hardViolations),
 			ID: row.ID, Name: row.Name, CreatedAt: row.CreatedAt.Time,
 			Days: int(grid.Days), PeriodsPerDay: int(grid.PeriodsPerDay),
 			Periods: mapSlice(periodRows, toPeriod), Lessons: lessons, Placed: placed,
@@ -112,6 +195,40 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 			Soft:            generation.SoftCriterias(p, sch, weights),
 		}, nil
 	})
+}
+
+func layerViolationsForForms(vs []hard.Violation, p *engine.Problem, forms []string) []hard.Violation {
+	if len(forms) == 0 {
+		return vs
+	}
+	selected := make(map[string]bool, len(forms))
+	for _, form := range forms {
+		selected[form] = true
+	}
+	out := make([]hard.Violation, 0, len(vs))
+	for _, violation := range vs {
+		if violation.Rule != hard.H7Completeness {
+			out = append(out, violation)
+			continue
+		}
+		included := false
+		for _, lessonIndex := range violation.Lessons {
+			if lessonIndex < 0 || int(lessonIndex) >= len(p.Lessons) {
+				continue
+			}
+			for _, unitIndex := range p.Lessons[lessonIndex].Units {
+				group := p.Groups[p.Units[unitIndex].Group]
+				if selected[group.StudyForm] {
+					included = true
+					break
+				}
+			}
+		}
+		if included {
+			out = append(out, violation)
+		}
+	}
+	return out
 }
 
 func weightsForSchedule(row db.Schedule) soft.Weights {

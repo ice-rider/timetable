@@ -16,7 +16,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/store/storetest"
 )
 
-func testProblem(t *testing.T) *engine.Problem {
+func testProblem(t testing.TB) *engine.Problem {
 	t.Helper()
 	p, err := engine.NewProblem(engine.Input{
 		Grid:      domain.Grid{Days: 2, PeriodsPerDay: 2},

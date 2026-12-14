@@ -58,11 +58,12 @@ type Building struct{ Name, Address string }
 
 // Room belongs to Buildings[Building].
 type Room struct {
-	Building  int
-	Name      string
-	Type      string
-	Capacity  int
-	Equipment []string
+	SourceDepartment, SourceFloor, SourceStatus string
+	Building                                    int
+	Name                                        string
+	Type                                        string
+	Capacity                                    int
+	Equipment                                   []string
 }
 
 // Group is a student group.
@@ -122,6 +123,9 @@ type Member struct {
 
 // Item is a curriculum item: Weekly lessons every week plus Biweekly lessons every other week.
 type Item struct {
+	PreferredSlots    []PreferredSlot
+	DisplayRoom       string
+	DepartmentKey     string
 	Discipline        int
 	Kind              db.LessonKind
 	Teacher           int
@@ -134,6 +138,20 @@ type Item struct {
 	Weekly            int
 	Biweekly          int
 	Audience          []Member
+}
+
+// RequiredLessonOccurrences returns the legacy projection count, extended with
+// stable rows for each exact double block and a possible single-pair residual.
+func RequiredLessonOccurrences(it Item) int {
+	n := it.Lessons()
+	if it.Kind != db.LessonKindLab || it.SemesterHours <= 2 || it.SemesterHours%4 == 0 || it.SemesterHours%2 != 0 {
+		return n
+	}
+	required := it.SemesterHours / 4
+	if it.SemesterHours%4 == 2 {
+		required++
+	}
+	return max(n, required)
 }
 
 // Load is the weekly load of an item in pairs, counting a biweekly lesson as half a pair.

@@ -197,3 +197,81 @@ func (s *Store) ReadSchedule(ctx context.Context, id int64) (row db.Schedule, sc
 	})
 	return
 }
+
+// CompactHistory replaces assignment rows for immutable, version-linked schedules
+// with their verified compact history state. It never compacts a current layer
+// parent or a schedule used by a queued/running job.
+func (s *Store) CompactHistory(ctx context.Context, limit int) (int, error) {
+	if limit < 1 {
+		return 0, errors.New("compaction limit must be positive")
+	}
+	compacted := 0
+	err := s.InTx(ctx, func(_ *db.Queries, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT schedule.id, schedule.dataset_version_id, state.record_id
+			FROM schedules schedule
+			JOIN LATERAL (
+				SELECT version_state.record_id
+				FROM planning_versions version
+				JOIN planning_scenarios scenario ON scenario.id=version.scenario_id
+				JOIN planning_version_states version_state ON version_state.version_id=version.id
+				WHERE version.schedule_id=schedule.id
+				  AND scenario.dataset_version_id=schedule.dataset_version_id
+				ORDER BY version.id LIMIT 1
+			) state ON true
+			WHERE schedule.dataset_version_id IS NOT NULL
+			  AND NOT EXISTS (SELECT 1 FROM compacted_schedule_states compacted WHERE compacted.schedule_id=schedule.id)
+			  AND NOT EXISTS (SELECT 1 FROM planning_layer_state layer WHERE layer.parent_schedule_id=schedule.id)
+			  AND NOT EXISTS (SELECT 1 FROM planning_drafts draft WHERE draft.base_schedule_id=schedule.id)
+			  AND NOT EXISTS (SELECT 1 FROM schedule_jobs job WHERE job.status IN ('queued','running')
+			      AND (job.schedule_id=schedule.id OR job.continue_from_schedule_id=schedule.id))
+			  AND (EXISTS (SELECT 1 FROM assignments assignment WHERE assignment.schedule_id=schedule.id)
+			       OR EXISTS (SELECT 1 FROM archived_assignments archived WHERE archived.schedule_id=schedule.id))
+			ORDER BY schedule.id
+			LIMIT $1 FOR UPDATE OF schedule SKIP LOCKED`, limit)
+		if err != nil {
+			return fmt.Errorf("select schedules for compaction: %w", err)
+		}
+		type candidate struct{ scheduleID, datasetID, recordID int64 }
+		candidates := make([]candidate, 0, limit)
+		for rows.Next() {
+			var item candidate
+			if err := rows.Scan(&item.scheduleID, &item.datasetID, &item.recordID); err != nil {
+				rows.Close()
+				return err
+			}
+			candidates = append(candidates, item)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		for _, item := range candidates {
+			var storedState, sourceState []byte
+			var recordCalendarHash, scheduleCalendarHash string
+			if err := tx.QueryRow(ctx, `SELECT restore_planning_state(record.id), load_planning_schedule_state($2,$3),
+				record.calendar_hash, encode(digest(convert_to(COALESCE(schedule.teaching_calendar::text,''),'UTF8'),'sha256'),'hex')
+				FROM planning_state_records record JOIN schedules schedule ON schedule.id=$2 WHERE record.id=$1`,
+				item.recordID, item.scheduleID, item.datasetID).Scan(&storedState, &sourceState, &recordCalendarHash, &scheduleCalendarHash); err != nil {
+				return fmt.Errorf("verify schedule %d before compaction: %w", item.scheduleID, err)
+			}
+			if string(storedState) != string(sourceState) || recordCalendarHash != scheduleCalendarHash {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO compacted_schedule_states(schedule_id,dataset_version_id,record_id) VALUES($1,$2,$3)`, item.scheduleID, item.datasetID, item.recordID); err != nil {
+				return fmt.Errorf("mark schedule %d compacted: %w", item.scheduleID, err)
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM assignments WHERE schedule_id=$1`, item.scheduleID); err != nil {
+				return fmt.Errorf("remove compacted assignments for schedule %d: %w", item.scheduleID, err)
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM archived_assignments WHERE schedule_id=$1`, item.scheduleID); err != nil {
+				return fmt.Errorf("remove compacted archive for schedule %d: %w", item.scheduleID, err)
+			}
+			compacted++
+		}
+		return nil
+	})
+	return compacted, err
+}

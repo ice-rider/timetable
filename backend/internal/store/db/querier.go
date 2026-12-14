@@ -12,7 +12,10 @@ import (
 
 type Querier interface {
 	AddCurriculumAudience(ctx context.Context, arg AddCurriculumAudienceParams) error
+	AddDatedTeacherBlock(ctx context.Context, arg AddDatedTeacherBlockParams) error
+	AddRoomDepartmentMember(ctx context.Context, arg AddRoomDepartmentMemberParams) error
 	AddTeacher(ctx context.Context, arg AddTeacherParams) error
+	AddTeacherDepartment(ctx context.Context, arg AddTeacherDepartmentParams) error
 	AdditionalTeachersOf(ctx context.Context, curriculumItemID int64) ([]int64, error)
 	ArchiveIssues(ctx context.Context, arg ArchiveIssuesParams) error
 	ArchiveSchedule(ctx context.Context, arg ArchiveScheduleParams) error
@@ -24,8 +27,12 @@ type Querier interface {
 	ClearActiveRooms(ctx context.Context) error
 	ClearAdditionalTeachers(ctx context.Context, curriculumItemID int64) error
 	ClearCurriculumAudience(ctx context.Context, curriculumItemID int64) error
+	ClearDatedTeacherBlockSource(ctx context.Context, source string) error
+	ClearManualDatedTeacherBlocks(ctx context.Context, teacherID int64) error
 	ClearRoomAvailability(ctx context.Context, roomID int64) error
+	ClearRoomDepartmentMembers(ctx context.Context, arg ClearRoomDepartmentMembersParams) error
 	ClearTeacherAvailability(ctx context.Context, teacherID int64) error
+	ClearTeacherDepartments(ctx context.Context, teacherID int64) error
 	CountActiveAdmins(ctx context.Context) (int64, error)
 	CreateBuilding(ctx context.Context, arg CreateBuildingParams) (Building, error)
 	CreateCurriculumItem(ctx context.Context, arg CreateCurriculumItemParams) (CurriculumItem, error)
@@ -36,6 +43,7 @@ type Querier interface {
 	CreateRoom(ctx context.Context, arg CreateRoomParams) (Room, error)
 	CreateRoomType(ctx context.Context, arg CreateRoomTypeParams) (RoomType, error)
 	CreateScenarioRoot(ctx context.Context, scenarioID int64) (int64, error)
+	CreateScenarioVUCDayVersion(ctx context.Context, arg CreateScenarioVUCDayVersionParams) (CreateScenarioVUCDayVersionRow, error)
 	CreateSchedule(ctx context.Context, name string) (Schedule, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateSourceDocumentVersion(ctx context.Context, arg CreateSourceDocumentVersionParams) (int64, error)
@@ -53,6 +61,7 @@ type Querier interface {
 	DeleteLessonsOfItem(ctx context.Context, curriculumItemID int64) error
 	DeletePeriod(ctx context.Context, number int16) (int64, error)
 	DeleteRoom(ctx context.Context, id int64) (int64, error)
+	DeleteRoomDepartmentConfirmation(ctx context.Context, arg DeleteRoomDepartmentConfirmationParams) error
 	DeleteRoomType(ctx context.Context, code string) (int64, error)
 	DeleteSchedule(ctx context.Context, id int64) (int64, error)
 	DeleteSeedDisciplines(ctx context.Context) error
@@ -62,22 +71,28 @@ type Querier interface {
 	DeleteSubgroup(ctx context.Context, id int64) (int64, error)
 	DeleteSubgroupOf(ctx context.Context, arg DeleteSubgroupOfParams) (int64, error)
 	DeleteTeacher(ctx context.Context, id int64) (int64, error)
+	DeleteTeacherDepartment(ctx context.Context, arg DeleteTeacherDepartmentParams) (int64, error)
 	DeleteWeightProfile(ctx context.Context, id int64) (int64, error)
 	EnsureAcademicPeriod(ctx context.Context, label string) error
 	FinishSearch(ctx context.Context, arg FinishSearchParams) (int64, error)
 	GetArchivedAssignments(ctx context.Context, scheduleID int64) ([]byte, error)
 	GetBuilding(ctx context.Context, id int64) (Building, error)
+	GetCompactedScheduleState(ctx context.Context, scheduleID int64) ([]byte, error)
 	GetCurriculumItem(ctx context.Context, id int64) (CurriculumItem, error)
 	GetDatasetDocument(ctx context.Context, arg GetDatasetDocumentParams) ([]byte, error)
 	GetDatasetSnapshot(ctx context.Context, datasetVersionID int64) ([]byte, error)
+	GetDepartment(ctx context.Context, key string) (Department, error)
 	GetDiscipline(ctx context.Context, id int64) (Discipline, error)
+	GetFaculty(ctx context.Context, key string) (Faculty, error)
 	GetGroup(ctx context.Context, id int64) (Group, error)
+	GetGroupCalendar(ctx context.Context, key string) (GroupCalendar, error)
 	GetPeriod(ctx context.Context, number int16) (Period, error)
 	GetRoom(ctx context.Context, id int64) (Room, error)
 	// Queries used by the reference-data REST API (single-row access for CRUD).
 	GetRoomType(ctx context.Context, code string) (RoomType, error)
 	GetScenarioByRequest(ctx context.Context, arg GetScenarioByRequestParams) (int64, error)
 	GetSchedule(ctx context.Context, id int64) (Schedule, error)
+	GetScheduleIncludingDraft(ctx context.Context, id int64) (Schedule, error)
 	GetScheduleJob(ctx context.Context, id string) (ScheduleJob, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (Session, error)
 	GetSubgroupOf(ctx context.Context, arg GetSubgroupOfParams) (Subgroup, error)
@@ -103,13 +118,21 @@ type Querier interface {
 	ListCurriculumAudienceOf(ctx context.Context, curriculumItemID int64) ([]CurriculumAudience, error)
 	ListCurriculumItems(ctx context.Context) ([]CurriculumItem, error)
 	ListCurriculumItemsFiltered(ctx context.Context, arg ListCurriculumItemsFilteredParams) ([]CurriculumItem, error)
+	ListDatedTeacherBlocks(ctx context.Context) ([]ListDatedTeacherBlocksRow, error)
+	ListDatedTeacherBlocksOf(ctx context.Context, teacherID int64) ([]ListDatedTeacherBlocksOfRow, error)
+	ListDepartmentAliases(ctx context.Context) ([]DepartmentAlias, error)
+	ListDepartments(ctx context.Context) ([]Department, error)
+	ListDepartmentsOfTeacher(ctx context.Context, teacherID int64) ([]string, error)
 	ListDisciplines(ctx context.Context) ([]Discipline, error)
+	ListFaculties(ctx context.Context) ([]Faculty, error)
+	ListGroupCalendars(ctx context.Context) ([]GroupCalendar, error)
 	ListGroups(ctx context.Context) ([]Group, error)
 	ListLessons(ctx context.Context) ([]Lesson, error)
 	ListLessonsOf(ctx context.Context, curriculumItemID int64) ([]Lesson, error)
 	ListPeriods(ctx context.Context) ([]Period, error)
 	ListRoomAvailability(ctx context.Context) ([]RoomAvailability, error)
 	ListRoomAvailabilityOf(ctx context.Context, roomID int64) ([]RoomAvailability, error)
+	ListRoomDepartments(ctx context.Context) ([]ListRoomDepartmentsRow, error)
 	ListRoomTypes(ctx context.Context) ([]RoomType, error)
 	ListRooms(ctx context.Context) ([]Room, error)
 	ListRoomsFiltered(ctx context.Context, arg ListRoomsFilteredParams) ([]Room, error)
@@ -120,11 +143,13 @@ type Querier interface {
 	ListSubgroupsOf(ctx context.Context, groupID int64) ([]Subgroup, error)
 	ListTeacherAvailability(ctx context.Context) ([]TeacherAvailability, error)
 	ListTeacherAvailabilityOf(ctx context.Context, teacherID int64) ([]TeacherAvailability, error)
+	ListTeacherDepartments(ctx context.Context) ([]TeacherDepartment, error)
 	ListTeachers(ctx context.Context) ([]Teacher, error)
 	ListWeightProfiles(ctx context.Context) ([]WeightProfile, error)
 	LockActiveDataset(ctx context.Context) (pgtype.Int8, error)
 	LockCurrentSchedules(ctx context.Context) ([]int64, error)
 	LockIssueDataset(ctx context.Context, id int64) (int64, error)
+	LockRoomDepartmentTarget(ctx context.Context, id int64) (LockRoomDepartmentTargetRow, error)
 	LockSchedule(ctx context.Context, id int64) (int64, error)
 	LockWorkingProjection(ctx context.Context) error
 	// Preserve reference attributes not consumed by the solver, including legacy
@@ -132,6 +157,9 @@ type Querier interface {
 	ProjectionMetadata(ctx context.Context) ([]byte, error)
 	PutArchivedAssignments(ctx context.Context, arg PutArchivedAssignmentsParams) error
 	PutDatasetSnapshot(ctx context.Context, arg PutDatasetSnapshotParams) error
+	ReadPlanningStateCheckpoint(ctx context.Context, arg ReadPlanningStateCheckpointParams) (ReadPlanningStateCheckpointRow, error)
+	// The restore function verifies the SHA-256 of the materialized canonical state.
+	ReadPlanningVersionState(ctx context.Context, versionID int64) (ReadPlanningVersionStateRow, error)
 	ReadScenario(ctx context.Context, arg ReadScenarioParams) (ReadScenarioRow, error)
 	ReadSearchCheckpoints(ctx context.Context, jobID string) (ReadSearchCheckpointsRow, error)
 	RecoverableSearches(ctx context.Context) ([]string, error)
@@ -139,15 +167,18 @@ type Querier interface {
 	ResetSeedGroupIDs(ctx context.Context) error
 	ResetSeedSubgroupIDs(ctx context.Context) error
 	ResetSeedTeacherIDs(ctx context.Context) error
+	ResolveDepartmentAlias(ctx context.Context, normalized string) ([]string, error)
 	ResolveIssue(ctx context.Context, arg ResolveIssueParams) (int64, error)
 	RotateSearchCheckpoint(ctx context.Context, arg RotateSearchCheckpointParams) error
 	SaveIssue(ctx context.Context, arg SaveIssueParams) error
 	SetActiveDataset(ctx context.Context, datasetVersionID pgtype.Int8) error
+	SetCurriculumPreferences(ctx context.Context, arg SetCurriculumPreferencesParams) error
 	SetCurriculumSemesterHours(ctx context.Context, arg SetCurriculumSemesterHoursParams) error
 	SetLocationKind(ctx context.Context, arg SetLocationKindParams) error
 	SetRequiredEquipment(ctx context.Context, arg SetRequiredEquipmentParams) error
 	SetRoomAvailability(ctx context.Context, arg SetRoomAvailabilityParams) error
 	SetRoomEquipment(ctx context.Context, arg SetRoomEquipmentParams) error
+	SetRoomSource(ctx context.Context, arg SetRoomSourceParams) error
 	SetTeacherAvailability(ctx context.Context, arg SetTeacherAvailabilityParams) error
 	SetTeachingCalendar(ctx context.Context, arg SetTeachingCalendarParams) error
 	ShareActiveDataset(ctx context.Context) (pgtype.Int8, error)
@@ -164,7 +195,12 @@ type Querier interface {
 	UpdateTeacher(ctx context.Context, arg UpdateTeacherParams) (Teacher, error)
 	UpdateWeightProfile(ctx context.Context, arg UpdateWeightProfileParams) (WeightProfile, error)
 	UpsertAssignment(ctx context.Context, arg UpsertAssignmentParams) error
+	UpsertDepartment(ctx context.Context, arg UpsertDepartmentParams) (Department, error)
+	UpsertDepartmentAlias(ctx context.Context, arg UpsertDepartmentAliasParams) error
+	UpsertFaculty(ctx context.Context, arg UpsertFacultyParams) (Faculty, error)
+	UpsertGroupCalendar(ctx context.Context, arg UpsertGroupCalendarParams) error
 	UpsertPeriod(ctx context.Context, arg UpsertPeriodParams) (Period, error)
+	UpsertRoomDepartmentConfirmation(ctx context.Context, arg UpsertRoomDepartmentConfirmationParams) error
 	UpsertRoomType(ctx context.Context, arg UpsertRoomTypeParams) (RoomType, error)
 	UpsertScheduleJob(ctx context.Context, arg UpsertScheduleJobParams) (ScheduleJob, error)
 	UpsertTimeGrid(ctx context.Context, arg UpsertTimeGridParams) (TimeGrid, error)

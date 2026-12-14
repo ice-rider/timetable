@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
+	"github.com/istu-pro-dev/timetable/backend/internal/solver/layered"
 	"github.com/istu-pro-dev/timetable/backend/internal/solver/stageb"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
@@ -29,7 +30,42 @@ type SearchState struct {
 	Elapsed  time.Duration
 	Workers  []stageb.State
 	Semester *SemesterState
+	Workflow WorkflowContext
 	Actor    store.Actor
+}
+
+// WorkflowContext binds a private search checkpoint to its scenario layer and
+// parent. It is empty for searches that do not belong to a layered scenario.
+type WorkflowContext struct {
+	ScenarioID       int64
+	Layer            engine.StudyFormLayer
+	VUCVersionID     int64
+	ParentScheduleID int64
+}
+
+func workflowContext(opt Options) WorkflowContext {
+	if opt.Layer == "" && opt.ScenarioID == 0 && opt.VUCVersionID == 0 && opt.ParentScheduleID == 0 {
+		return WorkflowContext{}
+	}
+	return WorkflowContext{
+		ScenarioID: opt.ScenarioID, Layer: opt.Layer,
+		VUCVersionID: opt.VUCVersionID, ParentScheduleID: opt.ParentScheduleID,
+	}
+}
+
+func (c WorkflowContext) empty() bool {
+	return c == (WorkflowContext{})
+}
+
+func (c WorkflowContext) valid() bool {
+	if c.empty() {
+		return true
+	}
+	if c.ScenarioID <= 0 {
+		return false
+	}
+	_, err := c.Layer.Forms()
+	return err == nil
 }
 
 // Semester attempts restart at a batch boundary with disjoint PCG seeds.
@@ -45,7 +81,11 @@ func inputDigest(p *engine.Problem, cfg *engine.SemesterConfig, opt Options) ([3
 	for i := range divisions {
 		divisions[i] = p.DivisionName(int32(i))
 	}
-	raw, err := json.Marshal([]any{p, divisions, cfg, opt.Weights, opt.UntilStopped})
+	inputs := []any{p, divisions, cfg, opt.Weights, opt.HistoricalPreferences, opt.UntilStopped}
+	if opt.Layer != "" {
+		inputs = append(inputs, opt.ScenarioID, opt.Layer, opt.VUCVersionID, opt.ParentScheduleID, opt.InitialAssignments, opt.ReferenceAssignments, layered.PolicyVersion)
+	}
+	raw, err := json.Marshal(inputs)
 	return sha256.Sum256(raw), err
 }
 
@@ -101,10 +141,23 @@ func (s *Service) prepareSearch(ctx context.Context, actor store.Actor, p *engin
 	if err != nil {
 		return fmt.Errorf("fingerprint search: %w", err)
 	}
-	state := SearchState{Version: searchVersion, Input: hash, Seed: opt.Seed, Actor: actor}
+	workflow := workflowContext(*opt)
+	if !workflow.valid() {
+		return ErrIncompatibleSearch
+	}
+	state := SearchState{Version: searchVersion, Input: hash, Seed: opt.Seed, Actor: actor, Workflow: workflow}
 	if saved := opt.Restore; saved != nil {
 		if saved.Version != searchVersion || saved.Input != hash || saved.Seed != opt.Seed || (saved.Semester != nil) != (cfg != nil) {
 			return ErrIncompatibleSearch
+		}
+		if saved.Workflow != workflow {
+			// Older layered checkpoints already fingerprinted this context in Input,
+			// but did not serialize it. Accept only a digest-verified legacy checkpoint
+			// and persist the explicit context on its next rotation.
+			if !saved.Workflow.empty() || workflow.empty() {
+				return ErrIncompatibleSearch
+			}
+			saved.Workflow = workflow
 		}
 		state = *saved
 		if cfg != nil {

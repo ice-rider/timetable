@@ -1,6 +1,9 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -10,8 +13,10 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/httpx"
 	"github.com/istu-pro-dev/timetable/backend/internal/ingest/employment"
+	"github.com/istu-pro-dev/timetable/backend/internal/ingest/externalwindows"
 	roomingest "github.com/istu-pro-dev/timetable/backend/internal/ingest/rooms"
 	"github.com/istu-pro-dev/timetable/backend/internal/ingest/sheet"
+	"github.com/istu-pro-dev/timetable/backend/internal/ingest/vucdays"
 	"github.com/istu-pro-dev/timetable/backend/internal/seed"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -29,12 +34,28 @@ type employmentWorkbookPreviewInput struct {
 	Base     seed.PortableDataset `json:"base"`
 }
 
+type vucWorkbookPreviewInput struct {
+	Corrections []vucdays.Correction `json:"corrections,omitempty"`
+	Workbook    []byte               `json:"workbook"`
+	Base        seed.PortableDataset `json:"base"`
+}
+
+type externalWindowsPreviewInput struct {
+	Base                seed.PortableDataset     `json:"base"`
+	Source              string                   `json:"source"`
+	SourceVersion       string                   `json:"source_version"`
+	ExternalTeacherKeys []string                 `json:"external_teacher_keys"`
+	Windows             []externalwindows.Window `json:"windows"`
+}
+
 type sourceImportFinding struct {
-	Sheet   string `json:"sheet,omitempty"`
-	Row     int    `json:"row"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Status  string `json:"status"`
+	SourceGroup string `json:"source_group,omitempty"`
+	SourceDay   string `json:"source_day,omitempty"`
+	Sheet       string `json:"sheet,omitempty"`
+	Row         int    `json:"row"`
+	Code        string `json:"code"`
+	Message     string `json:"message"`
+	Status      string `json:"status"`
 }
 
 type replacementImpact struct {
@@ -49,7 +70,245 @@ func (s *server) registerSourceImports() {
 	}
 	admin("POST /api/dataset/rooms/preview", s.previewRoomWorkbook)
 	admin("POST /api/dataset/employment/preview", s.previewEmploymentWorkbook)
+	admin("POST /api/dataset/external-windows/preview", s.previewExternalWindows)
+	admin("POST /api/dataset/vuc-days/preview", s.previewVUCWorkbook)
 	admin("GET /api/dataset/replacement-impact", s.getReplacementImpact)
+}
+
+func (s *server) previewExternalWindows(w http.ResponseWriter, r *http.Request) {
+	var in externalWindowsPreviewInput
+	if err := httpx.DecodeJSON(w, r, &in, maxDatasetBody); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid_request", "Invalid external teacher windows request.")
+		return
+	}
+	if strings.TrimSpace(in.Source) == "" || strings.TrimSpace(in.SourceVersion) == "" || len(in.Source) > 120 || len(in.SourceVersion) > 80 {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "Укажите источник и версию подтверждённых пожеланий.")
+		return
+	}
+	dataset, err := in.Base.ToDataset()
+	if err != nil {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+		return
+	}
+	if len(in.ExternalTeacherKeys) == 0 || len(in.ExternalTeacherKeys) > len(in.Base.Teachers) {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "Нужно указать преподавателей внешнего совместительства.")
+		return
+	}
+	teachersByKey := make(map[string]bool, len(in.Base.Teachers))
+	for _, teacher := range in.Base.Teachers {
+		teachersByKey[teacher.Key] = true
+	}
+	for _, key := range in.ExternalTeacherKeys {
+		if !teachersByKey[key] {
+			httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "Ключ преподавателя отсутствует в базовом наборе.")
+			return
+		}
+	}
+	periods := make([]externalwindows.Period, 0, len(in.Base.Periods))
+	for _, period := range in.Base.Periods {
+		periods = append(periods, externalwindows.Period{Number: period.Number, Start: period.Start, End: period.End})
+	}
+	blocks, issues, err := externalwindows.Resolve(in.ExternalTeacherKeys, in.Windows, periods, dataset.Days, dataset.PeriodsPerDay)
+	if err != nil {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+		return
+	}
+	findings := make([]sourceImportFinding, 0, len(issues))
+	for _, issue := range issues {
+		code, message := issue.Code, "Окно частично пересекает пару; требуется сверка времени."
+		switch issue.Code {
+		case "teacher_or_day_unmatched":
+			message = "Окно связано с неизвестным преподавателем или днём."
+		case "time_unclear":
+			message = "Не удалось однозначно прочитать время окна."
+		case "windows_missing":
+			code, message = "external_windows_missing", "Для указанного внешнего преподавателя нет подтверждённых окон; замена набора заблокирована."
+		}
+		findings = append(findings, sourceImportFinding{Row: issue.Index + 1, Code: code, Message: message, Status: "unresolved"})
+	}
+	impact, err := s.currentReplacementImpact(r)
+	if err != nil {
+		s.writeError(w, err, opRead)
+		return
+	}
+	canReplace := !hasUnresolvedImportFindings(findings)
+	if canReplace {
+		in.Base.ExternalTeacherBlocks = make([]seed.PortableExternalTeacherBlock, 0, len(blocks))
+		for _, block := range blocks {
+			in.Base.ExternalTeacherBlocks = append(in.Base.ExternalTeacherBlocks, seed.PortableExternalTeacherBlock{Teacher: block.Teacher, Day: block.Day, Period: block.Period})
+		}
+		fingerprintInput := struct {
+			Source, Version string
+			Teachers        []string
+			Windows         []externalwindows.Window
+		}{in.Source, in.SourceVersion, in.ExternalTeacherKeys, in.Windows}
+		fingerprintBytes, _ := json.Marshal(fingerprintInput)
+		digest := sha256.Sum256(fingerprintBytes)
+		const sourcePrefix = "Подтверждённые окна внешних совместителей: "
+		in.Base.SourceNotes = slices.DeleteFunc(in.Base.SourceNotes, func(note string) bool { return strings.HasPrefix(note, sourcePrefix) })
+		in.Base.SourceNotes = append(in.Base.SourceNotes, fmt.Sprintf("%sисточник %s, версия %s, SHA-256 %s", sourcePrefix, in.Source, in.SourceVersion, hex.EncodeToString(digest[:])))
+	}
+	var output any
+	if canReplace {
+		output = in.Base
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"dataset": output, "findings": findings, "can_replace": canReplace, "replacement_impact": impact})
+}
+
+func (s *server) previewVUCWorkbook(w http.ResponseWriter, r *http.Request) {
+	var in vucWorkbookPreviewInput
+	if err := httpx.DecodeJSON(w, r, &in, maxDatasetBody); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid_request", "Invalid VUC workbook preview request.")
+		return
+	}
+	if _, err := in.Base.ToDataset(); err != nil {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+		return
+	}
+	book, err := sheet.Read(in.Workbook)
+	if err != nil {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "Could not read the VUC workbook.")
+		return
+	}
+	parsed, err := vucdays.ParseReviewed(book, in.Corrections)
+	if err != nil {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "Could not read group days from the VUC workbook.")
+		return
+	}
+	findings := make([]sourceImportFinding, 0, len(parsed.Issues)+len(parsed.Records))
+	for _, correction := range in.Corrections {
+		if correction.Exclude {
+			findings = append(findings, sourceImportFinding{Sheet: correction.Sheet, Row: correction.Row, Code: "row_excluded", Message: "Строка исключена вручную.", Status: "ready"})
+		}
+	}
+	for _, issue := range parsed.Issues {
+		message := "Строка не содержит идентификатор группы или день; требуется сверка."
+		if issue.Code == "day_unknown" {
+			message = "Не удалось определить день ВУЦ; исходную пометку нужно сверить."
+		} else if issue.Code == "day_missing" {
+			message = "Для строки группы не указан день ВУЦ."
+		}
+		findings = append(findings, sourceImportFinding{Sheet: issue.Sheet, Row: issue.Row, Code: issue.Code, Message: message, Status: "unresolved"})
+	}
+	groupIndex := make(map[string]int, len(in.Base.Groups))
+	sourceGroups := make(map[string]bool, len(parsed.Records))
+	for i, group := range in.Base.Groups {
+		in.Base.Groups[i].VUCDay = ""
+		in.Base.Groups[i].VUCDayNote = ""
+		groupIndex[strings.TrimSpace(group.Key)] = i
+	}
+	daysByGroup := make(map[string]map[string][]vucdays.Record)
+	for _, record := range parsed.Records {
+		sourceGroups[record.GroupKey] = true
+		if _, exists := groupIndex[record.GroupKey]; !exists {
+			findings = append(findings, sourceImportFinding{Sheet: record.Sheet, Row: record.Row, Code: "group_unmatched", Message: "Идентификатор группы не найден в базовом наборе; требуется точное сопоставление.", Status: "unresolved"})
+			continue
+		}
+		byDay := daysByGroup[record.GroupKey]
+		if byDay == nil {
+			byDay = make(map[string][]vucdays.Record)
+			daysByGroup[record.GroupKey] = byDay
+		}
+		byDay[record.Day] = append(byDay[record.Day], record)
+	}
+	for group, byDay := range daysByGroup {
+		if len(byDay) > 1 {
+			for _, records := range byDay {
+				for _, record := range records {
+					findings = append(findings, sourceImportFinding{Sheet: record.Sheet, Row: record.Row, Code: "group_day_conflict", Message: "Для группы указаны разные дни ВУЦ; требуется сверка.", Status: "unresolved"})
+				}
+			}
+			delete(daysByGroup, group)
+		}
+	}
+	vucDisciplines := make(map[string]bool)
+	for _, discipline := range in.Base.Disciplines {
+		if strings.EqualFold(strings.TrimSpace(discipline.Name), "Основы военной подготовки") {
+			vucDisciplines[discipline.Key] = true
+		}
+	}
+	vucGroups := make(map[string]bool)
+	for _, item := range in.Base.CurriculumItems {
+		if vucDisciplines[item.Discipline] {
+			for _, audience := range item.Audience {
+				vucGroups[audience.Group] = true
+			}
+		}
+	}
+	for i := range in.Base.Groups {
+		group := &in.Base.Groups[i]
+		byDay := daysByGroup[strings.TrimSpace(group.Key)]
+		if len(byDay) == 0 {
+			if !sourceGroups[strings.TrimSpace(group.Key)] {
+				status := "warning"
+				if vucGroups[group.Key] {
+					status = "unresolved"
+				}
+				findings = append(findings, sourceImportFinding{Code: "group_day_missing", Message: "Для группы в книге нет строки назначения дня ВУЦ; требуется сверка.", SourceGroup: group.Key, Status: status})
+			}
+			continue
+		}
+		for day, records := range byDay {
+			group.VUCDay = day
+			group.VUCDayNote = records[0].RawDay
+			for _, duplicate := range records[1:] {
+				findings = append(findings, sourceImportFinding{Sheet: duplicate.Sheet, Row: duplicate.Row, Code: "duplicate_group_day", Message: "Повторная строка группы с тем же днём объединена.", Status: "warning"})
+			}
+		}
+	}
+	if len(parsed.Records) == 0 {
+		findings = append(findings, sourceImportFinding{Code: "no_group_days", Message: "В книге не найдено назначений дня ВУЦ для групп.", Status: "unresolved"})
+	}
+	if _, err := in.Base.ToDataset(); err != nil {
+		findings = append(findings, sourceImportFinding{Code: "invalid_imported_dataset", Message: "Набор после применения дней ВУЦ не прошёл проверку.", Status: "unresolved"})
+	}
+	impact, err := s.currentReplacementImpact(r)
+	if err != nil {
+		s.writeError(w, err, opRead)
+		return
+	}
+	for _, correction := range in.Corrections {
+		if !correction.Exclude && !slices.ContainsFunc(findings, func(f sourceImportFinding) bool {
+			return f.Sheet == correction.Sheet && f.Row == correction.Row && f.Status == "unresolved"
+		}) {
+			findings = append(findings, sourceImportFinding{Sheet: correction.Sheet, Row: correction.Row, Code: "row_corrected", Message: "Ручное сопоставление проверено.", Status: "ready"})
+		}
+	}
+	// Supply original row values only in this authorized preview response.
+	for i := range findings {
+		f := &findings[i]
+		if f.Row <= 0 {
+			continue
+		}
+		for _, ws := range book.Sheets {
+			if ws.Name == f.Sheet {
+				f.SourceGroup = ws.At(sheet.Pos{Row: f.Row - 1, Col: 0})
+				f.SourceDay = ws.At(sheet.Pos{Row: f.Row - 1, Col: 1})
+				break
+			}
+		}
+	}
+	canReplace := !hasUnresolvedImportFindings(findings)
+	if canReplace {
+		digest := sha256.Sum256(in.Workbook)
+		const sourcePrefix = "Дни ВУЦ импортированы из локальной книги; SHA-256 источника: "
+		in.Base.SourceNotes = slices.DeleteFunc(in.Base.SourceNotes, func(note string) bool { return strings.HasPrefix(note, sourcePrefix) })
+		in.Base.SourceNotes = append(in.Base.SourceNotes, sourcePrefix+hex.EncodeToString(digest[:]))
+		if len(in.Corrections) > 0 {
+			correctionData, _ := json.Marshal(in.Corrections)
+			correctionDigest := sha256.Sum256(correctionData)
+			in.Base.SourceNotes = append(in.Base.SourceNotes, fmt.Sprintf("%sручная сверка: %d строк; SHA-256 %s", sourcePrefix, len(in.Corrections), hex.EncodeToString(correctionDigest[:])))
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"dataset": func() any {
+			if canReplace {
+				return in.Base
+			}
+			return nil
+		}(),
+		"findings": findings, "can_replace": canReplace, "replacement_impact": impact,
+	})
 }
 
 func (s *server) getReplacementImpact(w http.ResponseWriter, r *http.Request) {

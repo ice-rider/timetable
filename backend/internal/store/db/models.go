@@ -474,6 +474,12 @@ type Discipline struct {
 	Name string
 }
 
+type ExternalTeacherBlock struct {
+	TeacherID int64
+	Day       int16
+	Period    int16
+}
+
 type Faculty struct {
 	Key  string
 	Name string
@@ -490,6 +496,8 @@ type Group struct {
 	Faculty        string
 	DepartmentKey  string
 	CalendarKey    string
+	VucDay         string
+	VucDayNote     string
 }
 
 type GroupCalendar struct {

@@ -356,6 +356,8 @@ type group struct {
 	Faculty            string `json:"faculty,omitempty"`
 	DepartmentKey      string `json:"department_key,omitempty"`
 	CalendarKey        string `json:"calendar_key,omitempty"`
+	VUCDay             string `json:"vuc_day,omitempty"`
+	VUCDayNote         string `json:"vuc_day_note,omitempty"`
 
 	ID     int64  `json:"id"`
 	Name   string `json:"name"`
@@ -434,7 +436,7 @@ func toGroup(g db.Group) group {
 	if g.EducationLevel == "" {
 		hint = domain.EducationLevelHint(g.Name)
 	}
-	return group{EducationLevelHint: hint, StudyForm: g.StudyForm, EducationLevel: g.EducationLevel, Program: g.Program, Faculty: g.Faculty, DepartmentKey: g.DepartmentKey, CalendarKey: g.CalendarKey, ID: g.ID, Name: g.Name, Course: g.Course, Size: g.Size}
+	return group{EducationLevelHint: hint, StudyForm: g.StudyForm, EducationLevel: g.EducationLevel, Program: g.Program, Faculty: g.Faculty, DepartmentKey: g.DepartmentKey, CalendarKey: g.CalendarKey, VUCDay: g.VucDay, VUCDayNote: g.VucDayNote, ID: g.ID, Name: g.Name, Course: g.Course, Size: g.Size}
 }
 
 func (s *server) listGroups(w http.ResponseWriter, r *http.Request) {
@@ -464,7 +466,7 @@ func (s *server) createGroup(w http.ResponseWriter, r *http.Request) {
 	s.mutate(w, r, mutation{entity: "group", op: opWrite, status: http.StatusCreated,
 		run: func(ctx context.Context, q *db.Queries, c *store.Change) (any, error) {
 			attrs := in.applyEducation(db.Group{})
-			g, err := q.CreateGroup(ctx, db.CreateGroupParams{StudyForm: attrs.StudyForm, EducationLevel: attrs.EducationLevel, Program: attrs.Program, Faculty: attrs.Faculty, DepartmentKey: attrs.DepartmentKey, CalendarKey: attrs.CalendarKey, Name: in.Name, Course: *in.Course, Size: in.Size})
+			g, err := q.CreateGroup(ctx, db.CreateGroupParams{StudyForm: attrs.StudyForm, EducationLevel: attrs.EducationLevel, Program: attrs.Program, Faculty: attrs.Faculty, DepartmentKey: attrs.DepartmentKey, CalendarKey: attrs.CalendarKey, VucDay: "", VucDayNote: "", Name: in.Name, Course: *in.Course, Size: in.Size})
 			if err != nil {
 				return nil, err
 			}
@@ -491,7 +493,7 @@ func (s *server) updateGroup(w http.ResponseWriter, r *http.Request) {
 				return nil, orNotFound(err, "group")
 			}
 			attrs := in.applyEducation(before)
-			g, err := q.UpdateGroup(ctx, db.UpdateGroupParams{StudyForm: attrs.StudyForm, EducationLevel: attrs.EducationLevel, Program: attrs.Program, Faculty: attrs.Faculty, DepartmentKey: attrs.DepartmentKey, CalendarKey: attrs.CalendarKey, ID: id, Name: in.Name, Course: *in.Course, Size: in.Size})
+			g, err := q.UpdateGroup(ctx, db.UpdateGroupParams{StudyForm: attrs.StudyForm, EducationLevel: attrs.EducationLevel, Program: attrs.Program, Faculty: attrs.Faculty, DepartmentKey: attrs.DepartmentKey, CalendarKey: attrs.CalendarKey, VucDay: attrs.VucDay, VucDayNote: attrs.VucDayNote, ID: id, Name: in.Name, Course: *in.Course, Size: in.Size})
 			if err != nil {
 				return nil, err
 			}

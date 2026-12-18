@@ -96,7 +96,7 @@ describe('SourceImports', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input)
       requests.push({ path, method: init?.method })
-      if (path === '/api/dataset/workload/preview') return Promise.resolve(Response.json({ dataset, rows: [] }))
+      if (path === '/api/dataset/workload/preview') return Promise.resolve(Response.json({ dataset, rows: [], can_replace: true }))
       if (path === '/api/dataset/replacement-impact') return Promise.resolve(Response.json({ schedules_to_archive: 2, description: 'Предыдущие расписания сохраняются.' }))
       if (path === '/api/dataset') return Promise.resolve(Response.json({ dataset_version_id: 3, periods: 0, buildings: 0, room_types: 0, rooms: 0, groups: 0, teachers: 0, disciplines: 0, curriculum_items: 0, lessons: 0 }))
       return Promise.resolve(Response.json({ error: { message: `Unexpected ${path}` } }, { status: 404 }))
@@ -121,4 +121,73 @@ describe('SourceImports', () => {
     expect(requests.some((request) => request.path === '/api/dataset' && request.method === 'POST')).toBe(true)
     expect(requests.some((request) => /delete|archive/.test(request.path))).toBe(false)
   })
+
+  it('previews VUC weekdays, surfaces exact-match findings, and activates only the reviewed version', async () => {
+    const dataset = blankDataset('Synthetic VUC')
+    dataset.groups = [
+      { key: 'G-01', course: 1, size: 20 },
+      { key: 'G-02', course: 1, size: 18 },
+    ]
+    const requests: string[] = []
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const path = String(input)
+      requests.push(path)
+      if (path === '/api/dataset/vuc-days/preview') return Promise.resolve(Response.json({
+        dataset: { ...dataset, groups: [
+          { ...dataset.groups[0]!, vuc_day: 'MO', vuc_day_note: 'Пн (первая смена)' },
+          { ...dataset.groups[1]!, vuc_day: 'TH', vuc_day_note: 'Четверг (уточнение)' },
+        ] },
+        findings: [{ sheet: 'VUC', row: 2, code: 'group_unmatched', message: 'Точное сопоставление группы.', status: 'warning' }],
+        can_replace: true,
+        replacement_impact: { schedules_to_archive: 1, description: 'Предыдущие расписания сохраняются.' },
+      }))
+      if (path === '/api/dataset/replacement-impact') return Promise.resolve(Response.json({ schedules_to_archive: 1, description: 'Предыдущие расписания сохраняются.' }))
+      if (path === '/api/dataset') return Promise.resolve(Response.json({ dataset_version_id: 8, periods: 0, buildings: 0, room_types: 0, rooms: 0, groups: 2, teachers: 0, disciplines: 0, curriculum_items: 0, lessons: 0 }))
+      return Promise.resolve(Response.json({ error: { message: `Unexpected ${path}` } }, { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    const onImported = vi.fn()
+    const queryClient = new QueryClient()
+    render(<QueryClientProvider client={queryClient}><SourceImports onImported={onImported} canManage /></QueryClientProvider>)
+
+    fireEvent.change(screen.getByLabelText('Индивидуальные дни ВУЦ: базовый JSON набора'), { target: { files: [new File([JSON.stringify(dataset)], 'base.json')] } })
+    expect(await screen.findByText('Базовый набор загружен: Synthetic VUC')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Индивидуальные дни ВУЦ: книга источника'), { target: { files: [new File(['synthetic'], 'vuc.xlsx')] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Предпросмотр дней ВУЦ' }))
+    expect(await screen.findByText(/Предпросмотр дней ВУЦ готов/)).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Сверка дней ВУЦ' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Заменить активную версию' }))
+    await waitFor(() => expect(onImported).toHaveBeenCalledOnce())
+    expect(requests).toContain('/api/dataset/vuc-days/preview')
+    expect(requests).toContain('/api/dataset')
+  })
+
+  it('loads the latest immutable source and protects the preview from concurrent replacement', async () => {
+    const dataset = blankDataset('Synthetic active dataset')
+    const requests: { path: string; body?: Record<string, unknown> }[] = []
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      requests.push({ path, ...(init?.body ? { body: JSON.parse(String(init.body)) as Record<string, unknown> } : {}) })
+      if (path === '/api/dataset/active-source') return Promise.resolve(Response.json({ dataset, dataset_version_id: 17, academic_period: 'Synthetic period' }))
+      if (path === '/api/dataset/employment/preview') return Promise.resolve(Response.json({ dataset, findings: [], can_replace: true, replacement_impact: { schedules_to_archive: 0, description: 'Preserved' } }))
+      if (path === '/api/dataset/replacement-impact') return Promise.resolve(Response.json({ active_dataset_version_id: 18, schedules_to_archive: 0, description: 'Preserved' }))
+      if (path === '/api/dataset') return Promise.resolve(Response.json({ error: { code: 'dataset_changed', message: 'Активный набор изменился.' } }, { status: 409 }))
+      return Promise.resolve(Response.json({}, { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    const onImported = vi.fn()
+    render(<QueryClientProvider client={new QueryClient()}><SourceImports onImported={onImported} canManage /></QueryClientProvider>)
+    const card = screen.getByRole('article', { name: 'Совместители и доступность' })
+    fireEvent.click(within(card).getByRole('button', { name: 'Использовать активную версию' }))
+    await within(card).findByText('Активная версия 17 выбрана как базовый набор.')
+    fireEvent.change(within(card).getByLabelText('Совместители и доступность: книга источника'), { target: { files: [new File(['book'], 'employment.xlsx')] } })
+    fireEvent.click(within(card).getByRole('button', { name: 'Предпросмотр занятости' }))
+    fireEvent.click(await within(card).findByRole('button', { name: 'Заменить активную версию' }))
+    await within(card).findByText('Активный набор изменился.')
+    expect(requests.find((request) => request.path === '/api/dataset')?.body?.expected_dataset_version_id).toBe(17)
+    expect(onImported).not.toHaveBeenCalled()
+  })
+
 })

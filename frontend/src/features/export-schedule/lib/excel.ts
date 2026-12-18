@@ -80,6 +80,10 @@ function checkExportable(schedule: Schedule): void {
 export function createStudentScheduleWorkbook(schedule: Schedule): ExcelJS.Workbook {
   checkExportable(schedule)
   const roundTripData = serializeSchedule(schedule)
+  const roundTripLines = roundTripData.trimEnd().split('\n')
+  if (roundTripLines.some((line) => line.length > 32_767)) {
+    throw new Error('Данные занятия слишком велики для ячейки Excel; экспортируйте расписание в формате TTX.')
+  }
 
   const lessonsByGroup = new Map<string, GroupLesson[]>()
   for (const lesson of schedule.lessons) {
@@ -157,7 +161,7 @@ export function createStudentScheduleWorkbook(schedule: Schedule): ExcelJS.Workb
   if (roundTripSheet) {
     roundTripSheet.getColumn(ROUND_TRIP_COLUMN).hidden = true
     roundTripSheet.getCell(1, ROUND_TRIP_COLUMN).value = ROUND_TRIP_MARKER
-    roundTripData.trimEnd().split('\n').forEach((line, index) => {
+    roundTripLines.forEach((line, index) => {
       roundTripSheet.getCell(index + 2, ROUND_TRIP_COLUMN).value = line
     })
   }

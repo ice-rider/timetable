@@ -29,10 +29,13 @@ export interface PortableDataset {
     faculty?: string
     department_key?: string
     calendar_key?: string
+    vuc_day?: 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU'
+    vuc_day_note?: string
   }[]
   subgroups: { group: string; division: string; part: number; size: number }[]
   teachers: { key: string; full_name: string; short_name?: string }[]
   disciplines: { key: string; name: string }[]
+  external_teacher_blocks?: { teacher: string; day: number; period: number }[]
   teacher_availability?: {
     teacher: string
     day: number
@@ -74,6 +77,8 @@ export interface GroupDTO {
   faculty?: string
   department_key?: string
   calendar_key?: string
+  vuc_day?: 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU'
+  vuc_day_note?: string
 }
 
 export interface GroupInputDTO {

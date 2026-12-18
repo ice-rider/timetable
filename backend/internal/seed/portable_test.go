@@ -29,6 +29,8 @@ func TestPortableGroupMetadataRoundTripAndNormalization(t *testing.T) {
 	portable.Groups[0].Faculty = "  Факультет ИТ  "
 	portable.Groups[0].DepartmentKey = "  dept-7  "
 	portable.Groups[0].CalendarKey = "  spring-2027  "
+	portable.Groups[0].VUCDay = "MO"
+	portable.Groups[0].VUCDayNote = "  Пн (первая смена)  "
 
 	got, err := portable.ToDataset()
 	if err != nil {
@@ -39,14 +41,15 @@ func TestPortableGroupMetadataRoundTripAndNormalization(t *testing.T) {
 		t.Errorf("normalized study metadata = (%q, %q)", group.StudyForm, group.EducationLevel)
 	}
 	if group.Program != "Программная инженерия" || group.Faculty != "Факультет ИТ" ||
-		group.DepartmentKey != "dept-7" || group.CalendarKey != "spring-2027" {
+		group.DepartmentKey != "dept-7" || group.CalendarKey != "spring-2027" || group.VUCDay != "MO" || group.VUCDayNote != "Пн (первая смена)" {
 		t.Errorf("group metadata was not trimmed: %+v", group)
 	}
 
 	encoded := PortableFromDataset(got, "synthetic group metadata round trip")
 	if encoded.Groups[0].StudyForm != group.StudyForm || encoded.Groups[0].EducationLevel != group.EducationLevel ||
 		encoded.Groups[0].Program != group.Program || encoded.Groups[0].Faculty != group.Faculty ||
-		encoded.Groups[0].DepartmentKey != group.DepartmentKey || encoded.Groups[0].CalendarKey != group.CalendarKey {
+		encoded.Groups[0].DepartmentKey != group.DepartmentKey || encoded.Groups[0].CalendarKey != group.CalendarKey ||
+		encoded.Groups[0].VUCDay != group.VUCDay || encoded.Groups[0].VUCDayNote != group.VUCDayNote {
 		t.Errorf("portable group metadata did not round-trip: %+v", encoded.Groups[0])
 	}
 }
@@ -309,5 +312,35 @@ func TestProjectSemesterHoursRejectsUnsupportedLoad(t *testing.T) {
 	}
 	if _, _, err := ProjectSemesterHours(2081, 52); err == nil {
 		t.Fatal("ProjectSemesterHours() accepted more than 2080 semester hours")
+	}
+}
+
+func TestPortableExternalTeacherBlocksRoundTrip(t *testing.T) {
+	original := Build()
+	original.ExternalTeacherBlocks = []ExternalTeacherBlock{{Teacher: 0, Day: 2, Period: 1}}
+	portable := PortableFromDataset(original, "synthetic windows")
+	decoded, err := portable.ToDataset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decoded.ExternalTeacherBlocks, original.ExternalTeacherBlocks) || !reflect.DeepEqual(decoded.TeacherAvail, original.TeacherAvail) {
+		t.Fatal("external and manual blocks did not round-trip independently")
+	}
+	portable.ExternalTeacherBlocks[0].Teacher = "unknown"
+	if _, err := portable.ToDataset(); err == nil {
+		t.Fatal("unknown external teacher accepted")
+	}
+}
+
+func TestPortableTeacherMissingShortNameUsesSourceName(t *testing.T) {
+	portable := PortableFromDataset(Build(), "synthetic teacher display")
+	portable.Teachers[0].FullName = "Example Teacher"
+	portable.Teachers[0].ShortName = ""
+	decoded, err := portable.ToDataset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decoded.Teachers[0].ShortName; got != "Example Teacher" {
+		t.Fatalf("teacher short name = %q", got)
 	}
 }

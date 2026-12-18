@@ -1712,8 +1712,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [dataset, rows]
+                required: [dataset, rows, can_replace]
                 properties:
+                  can_replace: { type: boolean, description: False if a source row requires reconciliation. }
                   dataset: { $ref: "#/components/schemas/PortableDataset" }
                   rows:
                     type: array
@@ -1724,6 +1725,7 @@ paths:
                         sheet: { type: string }
                         row: { type: integer, minimum: 1 }
                         status: { type: string, enum: [imported, excluded] }
+                        blocking: { type: boolean }
                         codes: { type: array, items: { type: string } }
                         teacher_source_row: { type: integer, minimum: 1 }
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -1805,6 +1807,97 @@ paths:
         "422": { description: Invalid base dataset or unreadable workbook. }
         "503": { $ref: "#/components/responses/NoDatabase" }
 
+  /api/dataset/vuc-days/preview:
+    post:
+      tags: [dataset]
+      summary: Preview group-specific VUC weekdays from a workbook
+      description: Matches group identifiers exactly, preserves the original weekday note, and returns unresolved findings for unknown days, missing identifiers, conflicts or unmatched groups. The workbook digest and resolved values are persisted by the normal dataset version import flow.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workbook, base]
+              properties:
+                workbook: { type: string, format: byte, description: Base64-encoded VUC workbook }
+                corrections:
+                  type: array
+                  items:
+                    type: object
+                    required: [sheet, row]
+                    properties:
+                      sheet: { type: string }
+                      row: { type: integer, minimum: 1 }
+                      group: { type: string, description: Confirmed exact group key. }
+                      day: { type: string, enum: [MO, TU, WE, TH, FR, SA, SU] }
+                      exclude: { type: boolean, description: Explicitly exclude this source row. }
+                base: { $ref: "#/components/schemas/PortableDataset" }
+      responses:
+        "200":
+          description: Per-row reconciliation findings, safe-to-replace flag, preview dataset and current schedule archive count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, findings, can_replace, replacement_impact]
+                properties:
+                  dataset: { anyOf: [{ $ref: "#/components/schemas/PortableDataset" }, { type: "null" }] }
+                  findings: { type: array, items: { $ref: "#/components/schemas/SourceImportFinding" } }
+                  can_replace: { type: boolean }
+                  replacement_impact: { $ref: "#/components/schemas/DatasetReplacementImpact" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { description: Invalid base dataset or unreadable workbook. }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/dataset/external-windows/preview:
+    post:
+      tags: [dataset]
+      summary: Preview confirmed individual availability for external part-time teachers
+      description: Requires explicit external teacher keys and confirmed source/version. Periods must fit wholly inside a window; partial overlaps and missing windows block dataset replacement. Resulting unavailable slots are hard constraints shared by generation, validation and schedule edits.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base, source, source_version, external_teacher_keys, windows]
+              properties:
+                base: { $ref: "#/components/schemas/PortableDataset" }
+                source: { type: string, minLength: 1, maxLength: 120 }
+                source_version: { type: string, minLength: 1, maxLength: 80 }
+                external_teacher_keys: { type: array, minItems: 1, uniqueItems: true, items: { type: string } }
+                windows:
+                  type: array
+                  items:
+                    type: object
+                    required: [teacher, day, start, end]
+                    properties:
+                      teacher: { type: string }
+                      day: { type: integer, minimum: 0, maximum: 6, description: Monday is 0 }
+                      start: { type: string, pattern: '^[0-2][0-9]:[0-5][0-9]$' }
+                      end: { type: string, pattern: '^[0-2][0-9]:[0-5][0-9]$' }
+      responses:
+        "200":
+          description: Reconciliation findings and dataset preview. The preview is null when any window needs review.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, findings, can_replace, replacement_impact]
+                properties:
+                  dataset: { anyOf: [{ $ref: "#/components/schemas/PortableDataset" }, { type: "null" }] }
+                  findings: { type: array, items: { $ref: "#/components/schemas/SourceImportFinding" } }
+                  can_replace: { type: boolean }
+                  replacement_impact: { $ref: "#/components/schemas/DatasetReplacementImpact" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { description: Invalid dataset, teacher mapping or source metadata. }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
   /api/dataset/replacement-impact:
     get:
       tags: [dataset]
@@ -1826,6 +1919,26 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/NoDatabase" }
 
+  /api/dataset/active-source:
+    get:
+      tags: [dataset]
+      summary: Read the active immutable portable source for a subsequent import
+      responses:
+        "200":
+          description: The original source data and its activation version.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, dataset_version_id, academic_period]
+                properties:
+                  dataset: { $ref: "#/components/schemas/PortableDataset" }
+                  dataset_version_id: { type: integer, format: int64 }
+                  academic_period: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
   /api/dataset/template:
     get:
       tags: [system]
@@ -1860,6 +1973,7 @@ paths:
               required: [confirm_replace, dataset]
               properties:
                 confirm_replace: { type: boolean, const: true }
+                expected_dataset_version_id: { type: integer, format: int64, minimum: 1 }
                 academic_period:
                   type: string
                   maxLength: 120
@@ -2489,6 +2603,8 @@ components:
       properties:
         sheet: { type: string }
         row: { type: integer, minimum: 0 }
+        source_group: { type: string }
+        source_day: { type: string }
         code: { type: string }
         message: { type: string }
         status: { type: string, enum: [warning, unresolved, ready] }
@@ -2778,6 +2894,8 @@ components:
               faculty: { type: string }
               department_key: { type: string }
               calendar_key: { type: string }
+              vuc_day: { type: string, enum: [MO, TU, WE, TH, FR, SA, SU] }
+              vuc_day_note: { type: string, description: Original source note, including parenthetical detail. }
         subgroups:
           type: array
           items:
@@ -2805,6 +2923,16 @@ components:
             properties:
               key: { type: string, minLength: 1 }
               name: { $ref: "#/components/schemas/Name" }
+        external_teacher_blocks:
+          type: array
+          description: Hard restrictions from the complete confirmed external teacher window list.
+          items:
+            type: object
+            required: [teacher, day, period]
+            properties:
+              teacher: { type: string }
+              day: { type: integer, minimum: 0, maximum: 6 }
+              period: { type: integer, minimum: 1, maximum: 16 }
         teacher_availability:
           type: array
           items:
@@ -3494,6 +3622,8 @@ components:
         faculty: { type: string }
         department_key: { type: string }
         calendar_key: { type: string }
+        vuc_day: { type: string, enum: [MO, TU, WE, TH, FR, SA, SU], description: Normalized weekday imported from the source workbook. }
+        vuc_day_note: { type: string, description: Original source note, including parenthetical detail. }
     GroupInput:
       type: object
       additionalProperties: false
@@ -3575,6 +3705,16 @@ components:
       required: [entries]
       description: Exceptions per slot; a slot without an entry is available with no preference.
       properties:
+        external_blocks:
+          readOnly: true
+          description: Hard weekly restrictions from confirmed external teacher windows.
+          type: array
+          items:
+            type: object
+            required: [day, period]
+            properties:
+              day: { type: integer, minimum: 0, maximum: 6 }
+              period: { type: integer, minimum: 1, maximum: 16 }
         dated:
           description: Teacher-only hard date blocks. PUT may replace manual blocks or omit this property to retain them.
           type: array

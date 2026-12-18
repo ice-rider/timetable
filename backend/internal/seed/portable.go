@@ -2,6 +2,7 @@ package seed
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
@@ -19,24 +20,25 @@ const DefaultSemesterWeeks = 18
 
 // PortableDataset is the editable JSON exchange format for a timetable planning dataset.
 type PortableDataset struct {
-	Format          string                        `json:"format"`
-	Version         int                           `json:"version"`
-	Name            string                        `json:"name,omitempty"`
-	SourceNotes     []string                      `json:"source_notes,omitempty"`
-	ExactWeeks      bool                          `json:"exact_weeks,omitempty"`
-	SemesterWeeks   int                           `json:"semester_weeks"`
-	TimeGrid        PortableTimeGrid              `json:"time_grid"`
-	Periods         []PortablePeriod              `json:"periods"`
-	RoomTypes       []PortableRoomType            `json:"room_types"`
-	Buildings       []PortableBuilding            `json:"buildings"`
-	Rooms           []PortableRoom                `json:"rooms"`
-	Groups          []PortableGroup               `json:"groups"`
-	Subgroups       []PortableSubgroup            `json:"subgroups"`
-	Teachers        []PortableTeacher             `json:"teachers"`
-	Disciplines     []PortableDiscipline          `json:"disciplines"`
-	TeacherAvail    []PortableTeacherAvailability `json:"teacher_availability,omitempty"`
-	RoomAvail       []PortableRoomAvailability    `json:"room_availability,omitempty"`
-	CurriculumItems []PortableCurriculumItem      `json:"curriculum_items"`
+	Format                string                         `json:"format"`
+	Version               int                            `json:"version"`
+	Name                  string                         `json:"name,omitempty"`
+	SourceNotes           []string                       `json:"source_notes,omitempty"`
+	ExactWeeks            bool                           `json:"exact_weeks,omitempty"`
+	SemesterWeeks         int                            `json:"semester_weeks"`
+	TimeGrid              PortableTimeGrid               `json:"time_grid"`
+	Periods               []PortablePeriod               `json:"periods"`
+	RoomTypes             []PortableRoomType             `json:"room_types"`
+	Buildings             []PortableBuilding             `json:"buildings"`
+	Rooms                 []PortableRoom                 `json:"rooms"`
+	Groups                []PortableGroup                `json:"groups"`
+	Subgroups             []PortableSubgroup             `json:"subgroups"`
+	Teachers              []PortableTeacher              `json:"teachers"`
+	Disciplines           []PortableDiscipline           `json:"disciplines"`
+	TeacherAvail          []PortableTeacherAvailability  `json:"teacher_availability,omitempty"`
+	ExternalTeacherBlocks []PortableExternalTeacherBlock `json:"external_teacher_blocks,omitempty"`
+	RoomAvail             []PortableRoomAvailability     `json:"room_availability,omitempty"`
+	CurriculumItems       []PortableCurriculumItem       `json:"curriculum_items"`
 }
 
 // PortableTimeGrid describes the weekly timetable grid.
@@ -89,6 +91,8 @@ type PortableGroup struct {
 	Faculty        string `json:"faculty,omitempty"`
 	DepartmentKey  string `json:"department_key,omitempty"`
 	CalendarKey    string `json:"calendar_key,omitempty"`
+	VUCDay         string `json:"vuc_day,omitempty"`
+	VUCDayNote     string `json:"vuc_day_note,omitempty"`
 }
 
 // PortableSubgroup describes a division and part of a group.
@@ -119,6 +123,13 @@ type PortableTeacherAvailability struct {
 	Period  int             `json:"period"`
 	Parity  db.Parity       `json:"parity"`
 	Status  db.Availability `json:"status"`
+}
+
+// PortableExternalTeacherBlock stores a confirmed restriction separately from manual availability.
+type PortableExternalTeacherBlock struct {
+	Teacher string `json:"teacher"`
+	Day     int    `json:"day"`
+	Period  int    `json:"period"`
 }
 
 // PortableRoomAvailability stores one room availability exception.
@@ -251,11 +262,18 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 		if err != nil {
 			return nil, fmt.Errorf("group %q education_level: %w", v.Key, err)
 		}
+		if v.VUCDay != "" && !slices.Contains([]string{"MO", "TU", "WE", "TH", "FR", "SA", "SU"}, v.VUCDay) {
+			return nil, fmt.Errorf("group %q has an invalid VUC day", v.Key)
+		}
+		if v.VUCDay == "" && strings.TrimSpace(v.VUCDayNote) != "" {
+			return nil, fmt.Errorf("group %q has a VUC source note without a day", v.Key)
+		}
 		d.Groups = append(d.Groups, Group{
 			Name: strings.TrimSpace(v.Key), Course: v.Course, Size: v.Size,
 			StudyForm: studyForm, EducationLevel: educationLevel,
 			Program: strings.TrimSpace(v.Program), Faculty: strings.TrimSpace(v.Faculty),
 			DepartmentKey: strings.TrimSpace(v.DepartmentKey), CalendarKey: strings.TrimSpace(v.CalendarKey),
+			VUCDay: strings.TrimSpace(v.VUCDay), VUCDayNote: strings.TrimSpace(v.VUCDayNote),
 		})
 	}
 	subgroupIndex := map[string]bool{}
@@ -279,7 +297,11 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 		if strings.TrimSpace(v.FullName) == "" {
 			return nil, fmt.Errorf("teacher %q full_name cannot be empty", v.Key)
 		}
-		d.Teachers = append(d.Teachers, Teacher{FullName: v.FullName, ShortName: v.ShortName})
+		shortName := strings.TrimSpace(v.ShortName)
+		if shortName == "" {
+			shortName = strings.TrimSpace(v.FullName)
+		}
+		d.Teachers = append(d.Teachers, Teacher{FullName: v.FullName, ShortName: shortName})
 	}
 	disciplineIndex := map[string]int{}
 	for _, v := range p.Disciplines {
@@ -300,6 +322,16 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 			return nil, err
 		}
 		d.TeacherAvail = append(d.TeacherAvail, TeacherAvailability{Teacher: t, Day: v.Day, Period: v.Period, Parity: v.Parity, Status: v.Status})
+	}
+	for _, v := range p.ExternalTeacherBlocks {
+		teacher, ok := teacherIndex[v.Teacher]
+		if !ok {
+			return nil, fmt.Errorf("external block references unknown teacher %q", v.Teacher)
+		}
+		if err := validatePortableAvailability(v.Day, v.Period, db.ParityEvery, db.AvailabilityUnavailable, d); err != nil {
+			return nil, err
+		}
+		d.ExternalTeacherBlocks = append(d.ExternalTeacherBlocks, ExternalTeacherBlock{Teacher: teacher, Day: v.Day, Period: v.Period})
 	}
 	for _, v := range p.RoomAvail {
 		r, ok := roomIndex[v.Room]
@@ -463,6 +495,7 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 			StudyForm: v.StudyForm, EducationLevel: v.EducationLevel,
 			Program: v.Program, Faculty: v.Faculty,
 			DepartmentKey: v.DepartmentKey, CalendarKey: v.CalendarKey,
+			VUCDay: v.VUCDay, VUCDayNote: v.VUCDayNote,
 		})
 	}
 	for _, v := range d.Subgroups {
@@ -483,6 +516,9 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 			Teacher: fmt.Sprintf("teacher-%d", v.Teacher+1), Day: v.Day, Period: v.Period,
 			Parity: v.Parity, Status: v.Status,
 		})
+	}
+	for _, v := range d.ExternalTeacherBlocks {
+		p.ExternalTeacherBlocks = append(p.ExternalTeacherBlocks, PortableExternalTeacherBlock{Teacher: fmt.Sprintf("teacher-%d", v.Teacher+1), Day: v.Day, Period: v.Period})
 	}
 	for _, v := range d.RoomAvail {
 		p.RoomAvail = append(p.RoomAvail, PortableRoomAvailability{

@@ -90,9 +90,15 @@ func TestGapsAndCompactness(t *testing.T) {
 		RoomCount:             1,
 	})
 
+	if got := New(p).GapLessons(s, true); len(got) != 2 || got[0] != 0 || got[1] != 1 {
+		t.Fatalf("gap targets = %v", got)
+	}
 	// Adjacent lessons: no gaps, not isolated.
 	place(t, s, 1, slot(domain.Tuesday, 3), semA)
 	check(t, s, map[Criterion]int{TeacherCompactness: 2, RoomCount: 1})
+	if got := New(p).GapLessons(s, true); len(got) != 0 {
+		t.Fatalf("adjacent lessons returned gap targets: %v", got)
+	}
 }
 
 func TestSubgroupGapsIncludeSharedScheduleAndOwnLessons(t *testing.T) {
@@ -107,9 +113,26 @@ func TestSubgroupGapsIncludeSharedScheduleAndOwnLessons(t *testing.T) {
 	place(t, s, 1, slot(domain.Tuesday, 2), semA)
 	place(t, s, 2, slot(domain.Tuesday, 4), semA)
 	place(t, s, 3, slot(domain.Tuesday, 5), semA)
-	got := New(p).Full(s)[Gaps]
-	if got != 16 {
-		t.Fatalf("gaps = %d, want 16", got)
+	got := New(p).Full(s)
+	if got[Gaps] != 10 || got[SubgroupGaps] != 8 {
+		t.Fatalf("gaps=%d subgroup gaps=%d", got[Gaps], got[SubgroupGaps])
+	}
+}
+
+func TestSubgroupGapsIncludeWholeGroupLessons(t *testing.T) {
+	p := fixture(t,
+		lesson(1, 1, 1, "seminar"),
+		lesson(2, 2, 1, "seminar", domain.Subgroup(1, "english", 1)),
+		lesson(3, 3, 2, "seminar", domain.Subgroup(1, "english", 2)),
+		lesson(4, 4, 2, "seminar"),
+	)
+	s := engine.NewSchedule(p)
+	for i := range 4 {
+		place(t, s, int32(i), slot(domain.Tuesday, uint8(i+1)), semA)
+	}
+	got := New(p).Full(s)
+	if got[Gaps] != 0 || got[SubgroupGaps] != 4 {
+		t.Fatalf("main gaps %d, subgroup gaps %d", got[Gaps], got[SubgroupGaps])
 	}
 }
 
@@ -349,7 +372,7 @@ func TestBreakdownArithmetic(t *testing.T) {
 		t.Fatalf("Sub = %d", got)
 	}
 	w := DefaultWeights()
-	if got := a.Total(w); got != 3*5+1*2 {
+	if got := a.Total(w); got != 3*10+1*2 {
 		t.Fatalf("Total = %v", got)
 	}
 	weighted := a.Weighted(w)
@@ -372,7 +395,7 @@ func TestCriterionKeys(t *testing.T) {
 	if _, ok := ParseCriterion("nope"); ok {
 		t.Fatal("unknown key parsed")
 	}
-	if NumCriteria.Key() != "criterion_12" {
+	if NumCriteria.Key() != "criterion_13" {
 		t.Fatal("fallback key")
 	}
 }

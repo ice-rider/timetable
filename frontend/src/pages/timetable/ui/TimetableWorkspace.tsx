@@ -37,6 +37,7 @@ export function TimetableWorkspace({
   const weekModel: MergedModel = actualWeek
     ? {
         ...model,
+        sources: model.sources.map((source) => ({ ...source, teaching_weeks: [actualWeek] })),
         lessons: model.lessons
           .filter((lesson) =>
             lesson.weeks

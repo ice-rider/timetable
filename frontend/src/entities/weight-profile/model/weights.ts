@@ -1,5 +1,6 @@
 export const SOFT_CRITERIA = [
   { key: 'gaps', title: 'Окна' },
+  { key: 'subgroup_gaps', title: 'Окна подгрупп' },
   { key: 'corpus_transitions', title: 'Переходы между корпусами' },
   { key: 'teacher_compactness', title: 'Учебные дни преподавателей' },
   { key: 'min_working_days', title: 'Повторы дисциплины в один день' },
@@ -16,7 +17,8 @@ export type CriterionKey = (typeof SOFT_CRITERIA)[number]['key']
 
 // Current backend soft.DefaultWeights().
 export const DEFAULT_WEIGHTS: Record<CriterionKey, number> = {
-  gaps: 5,
+  gaps: 10,
+  subgroup_gaps: 7,
   corpus_transitions: 5,
   teacher_compactness: 1,
   min_working_days: 2,
@@ -33,7 +35,8 @@ export type Weights = Record<CriterionKey, number>
 
 // Plain-language decoding of every soft criterion, shown next to the row "?" marker.
 export const CRITERION_DESCRIPTIONS: Record<CriterionKey, string> = {
-  gaps: 'Окна — пустые периоды между занятиями группы или преподавателя в её дне.',
+  gaps: 'Окна между занятиями группы в целом или преподавателя в пределах одного дня.',
+  subgroup_gaps: 'Окна подгрупп между общими парами группы и занятиями конкретной подгруппы.',
   corpus_transitions:
     'Переходы между корпусами — смена здания между соседними занятиями в один день.',
   teacher_compactness:

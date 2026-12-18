@@ -374,3 +374,38 @@ func TestSemesterSearchRecovery(t *testing.T) {
 		t.Fatalf("changed calendar: %v", err)
 	}
 }
+
+func TestImportedExactDatasetUsesSemesterSolverWithoutEnvironment(t *testing.T) {
+	t.Setenv("TIMETABLE_SEMESTER_CONFIG", "")
+	st := storetest.New(t)
+	ctx := t.Context()
+	data, _ := exactFixture()
+	portable := seed.PortableFromDataset(data, "Synthetic exact source")
+	portable.ExactWeeks = true
+	portable.SemesterWeeks = 16
+	version, err := seed.StageVersion(ctx, st, seed.Actor, "synthetic exact", portable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.ActivateVersion(ctx, st, seed.Actor, version); err != nil {
+		t.Fatal(err)
+	}
+	result, err := generation.New(st).Generate(ctx, seed.Actor, generation.Options{Budget: time.Second, MaxSteps: 5, Parallelism: 1, Seed: 4}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Ready {
+		t.Fatal("unconfirmed imported calendar marked ready")
+	}
+	p, err := st.LoadProblem(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := st.LoadSchedule(ctx, p, result.ScheduleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Semester == nil || len(saved.Semester.Config.Weeks) != 16 {
+		t.Fatal("exact-week imported source ran legacy weekly generation")
+	}
+}

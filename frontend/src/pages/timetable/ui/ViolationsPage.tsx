@@ -15,6 +15,7 @@ type Tab = 'violations' | 'gaps'
 
 const KIND_LABEL: Record<GapKind, string> = {
   group: 'Группы',
+  subgroup: 'Окна подгрупп',
   teacher: 'Преподаватели',
   room: 'Кабинеты',
 }
@@ -64,7 +65,7 @@ export function ViolationsPage({ model, onOpenTeacher, onOpenGroup, onOpenRoom }
       {tab === 'gaps' && (
         <div className="space-y-3">
           <div className="issues-tabs no-print flex flex-wrap gap-1">
-            {(['group', 'teacher', 'room'] as const).map((kind) => (
+            {(['group', 'subgroup', 'teacher', 'room'] as const).map((kind) => (
               <button
                 key={kind}
                 type="button"
@@ -85,7 +86,7 @@ export function ViolationsPage({ model, onOpenTeacher, onOpenGroup, onOpenRoom }
             kind={gapKind}
             onOpen={(name) => {
               if (gapKind === 'teacher') onOpenTeacher(name)
-              else if (gapKind === 'group') onOpenGroup(name)
+              else if (gapKind === 'group' || gapKind === 'subgroup') onOpenGroup(name)
               else onOpenRoom(name)
             }}
           />

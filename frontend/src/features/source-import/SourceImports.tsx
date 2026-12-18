@@ -3,19 +3,26 @@ import { useMutation } from '@tanstack/react-query'
 import { importDataset, readDataset, type PortableDataset, type DatasetImportCounts } from '@/entities/dataset'
 import { ApiError, getJSON, postJSON, putJSON } from '@/shared/api'
 
-type Source = 'workload' | 'rooms' | 'councils' | 'employment' | 'ofp' | 'calendar' | 'history'
+type Source = 'workload' | 'rooms' | 'councils' | 'employment' | 'external-windows' | 'vuc' | 'ofp' | 'calendar' | 'history'
+type PreparedDataset = { dataset: PortableDataset; baseVersion?: number }
+type PreviewInput = { file: File; base: PortableDataset; baseVersion?: number }
+type ActiveSource = { dataset: PortableDataset; dataset_version_id: number; academic_period: string }
 type ImportCounts = Pick<DatasetImportCounts, 'groups' | 'teachers' | 'rooms' | 'lessons'>
 
-type PreviewRow = { sheet?: string; row: number; status?: string; code?: string; codes?: string[] }
+type PreviewRow = { sheet?: string; row: number; status?: string; code?: string; codes?: string[]; blocking?: boolean }
 type CouncilFinding = { sheet?: string; row: number; status: string; slots: number }
 type GroupCalendarInput = { key: string; [field: string]: unknown }
-type SourceFinding = { sheet?: string; row: number; code: string; message: string; status: string }
+type SourceFinding = { sheet?: string; row: number; code: string; message: string; status: string; source_group?: string; source_day?: string }
 type ReplacementImpact = { active_dataset_version_id?: number; schedules_to_archive: number; description: string }
 type RoomPreview = { dataset: PortableDataset | null; findings: SourceFinding[]; source_buildings: string[]; source_room_types: string[]; can_replace: boolean; rooms_added?: number; rooms_updated?: number; replacement_impact: ReplacementImpact }
 type EmploymentPreview = { dataset: PortableDataset | null; findings: SourceFinding[]; can_replace: boolean; replacement_impact: ReplacementImpact }
+type VUCCorrection = { sheet: string; row: number; group?: string; day?: string; exclude?: boolean }
+type VUCPreview = { dataset: PortableDataset | null; findings: SourceFinding[]; can_replace: boolean; replacement_impact: ReplacementImpact }
+type ExternalWindowsPreview = VUCPreview
+type ExternalWindowsFile = { source: string; source_version: string; external_teacher_keys: string[]; windows: { teacher: string; day: number; start: string; end: string }[] }
 
 function SourceFindingList({ source, title, findings, disabled, onRecheck }: {
-  source: 'rooms' | 'employment'
+  source: 'rooms' | 'employment' | 'external-windows' | 'vuc'
   title: string
   findings: SourceFinding[]
   disabled: boolean
@@ -28,7 +35,9 @@ function SourceFindingList({ source, title, findings, disabled, onRecheck }: {
     <ul aria-label={title}>{rows.map((finding, index) => {
       const id = `source-row-${source}-${finding.row}-${index}`
       return <li id={id} key={`${finding.sheet}-${finding.row}-${finding.code}-${index}`}>
-        <a href={`#${id}`}>{finding.sheet ? `${finding.sheet}, ` : ''}строка {finding.row}</a> · {finding.status} · {finding.message} · <a href="#dataset-editor">открыть редактор набора</a>{' '}
+        {finding.row > 0
+          ? <a href={`#${id}`}>{finding.sheet ? `${finding.sheet}, ` : ''}строка {finding.row}</a>
+          : <span>{finding.source_group || 'Общая проверка'}</span>} · {finding.status} · {finding.message} · <a href="#dataset-editor">открыть редактор набора</a>{' '}
         <button type="button" disabled={disabled} onClick={onRecheck}>Повторить проверку файла</button>
       </li>
     })}</ul>
@@ -40,6 +49,8 @@ const SOURCES: { id: Source; title: string; description: string; mode: 'workbook
   { id: 'rooms', title: 'Аудитории', description: 'Разбор книги аудиторий с явным сопоставлением корпусов и типов с базовым набором.', mode: 'workbook' },
   { id: 'councils', title: 'Советы', description: 'Импорт книги состава совета и применяемых к нему дат и пар.', mode: 'workbook' },
   { id: 'employment', title: 'Совместители и доступность', description: 'Сверка книги занятости и предпросмотр окон, которые можно записать в доступность преподавателя.', mode: 'workbook' },
+  { id: 'external-windows', title: 'Окна внешних совместителей', description: 'Полный список внешних преподавателей и их подтверждённых окон. При повторном импорте прежние окна заменяются. Каждая пара должна целиком попадать в окно.', mode: 'dataset' },
+  { id: 'vuc', title: 'Индивидуальные дни ВУЦ', description: 'Точное сопоставление групп с днями ВУЦ. Исходная пометка сохраняется в новой версии набора.', mode: 'workbook' },
   { id: 'ofp', title: 'ОФП', description: 'Предпросмотр книги и замечаний. Результат применяется только после подтверждения замены набора.', mode: 'workbook' },
   { id: 'calendar', title: 'Календари групп', description: 'Загрузка JSON со списком календарей через API групповых календарей.', mode: 'dataset' },
   { id: 'history', title: 'История расписаний', description: 'Загрузка исторических книг и ручная сверка совпадений.', mode: 'existing', jump: 'history-review' },
@@ -64,11 +75,12 @@ function countsText(counts: ImportCounts) {
 export function SourceImports({ onImported, canManage }: { onImported: (counts: DatasetImportCounts) => void; canManage: boolean }) {
   const [files, setFiles] = useState<Partial<Record<Source, File>>>({})
   const [bases, setBases] = useState<Partial<Record<Source, PortableDataset>>>({})
+  const [baseVersions, setBaseVersions] = useState<Partial<Record<Source, number>>>({})
   const [issues, setIssues] = useState<Partial<Record<Source, PreviewRow[]>>>({})
   const [messages, setMessages] = useState<Partial<Record<Source, string>>>({})
   const [period, setPeriod] = useState('')
   const [disciplines, setDisciplines] = useState<string[]>([])
-  const [prepared, setPrepared] = useState<Partial<Record<Source, PortableDataset>>>({})
+  const [prepared, setPrepared] = useState<Partial<Record<Source, PreparedDataset>>>({})
   const [councilFile, setCouncilFile] = useState<File>()
   const [councilSource, setCouncilSource] = useState('council-import')
   const [councilFrom, setCouncilFrom] = useState('')
@@ -85,14 +97,17 @@ export function SourceImports({ onImported, canManage }: { onImported: (counts: 
   const [roomLabels, setRoomLabels] = useState<{ buildings: string[]; types: string[] }>({ buildings: [], types: [] })
   const [roomFindings, setRoomFindings] = useState<SourceFinding[]>([])
   const [employmentFindings, setEmploymentFindings] = useState<SourceFinding[]>([])
+  const [externalWindowFindings, setExternalWindowFindings] = useState<SourceFinding[]>([])
+  const [vucFindings, setVUCFinding] = useState<SourceFinding[]>([])
+  const [vucCorrections, setVUCCorrections] = useState<Record<string, VUCCorrection>>({})
   const [replacementImpact, setReplacementImpact] = useState<ReplacementImpact>()
   const preview = useMutation({
-    mutationFn: async ({ source, file, base }: { source: Source; file: File; base: PortableDataset }) => {
+    mutationFn: async ({ source, file, base }: PreviewInput & { source: Source }) => {
       const workbook = await workbookBytes(file)
       if (source === 'workload') {
         const types = base.room_types.map((entry) => entry.code)
         const roomTypes = { lecture: types[0], seminar: types[1] ?? types[0], lab: types[2] ?? types[0] }
-        return postJSON<{ dataset: PortableDataset; rows: PreviewRow[] }>('/api/dataset/workload/preview', { workbook, base, room_types: roomTypes })
+        return postJSON<{ dataset: PortableDataset; rows: PreviewRow[]; can_replace: boolean }>('/api/dataset/workload/preview', { workbook, base, room_types: roomTypes })
       }
       return postJSON<{ dataset: PortableDataset; issues: PreviewRow[] }>('/api/dataset/ofp/preview', {
         workbook, dataset: base, disciplines,
@@ -100,30 +115,31 @@ export function SourceImports({ onImported, canManage }: { onImported: (counts: 
     },
     onSuccess: (result, variables) => {
       const rows = 'rows' in result ? result.rows : result.issues
-      setPrepared((current) => ({ ...current, [variables.source]: result.dataset }))
+      const canReplace = 'can_replace' in result ? result.can_replace : true
+      setPrepared((current) => ({ ...current, [variables.source]: canReplace ? { dataset: result.dataset, baseVersion: variables.baseVersion } : undefined }))
       setIssues((current) => ({ ...current, [variables.source]: rows }))
-      setMessages((current) => ({ ...current, [variables.source]: `Предпросмотр готов: ${rows.length} замечаний. Активные расписания останутся сохранёнными при замене.` }))
+      setMessages((current) => ({ ...current, [variables.source]: canReplace ? `Предпросмотр готов: ${rows.length} строк отчёта. Активные расписания останутся сохранёнными при замене.` : `Требуют сверки ${rows.filter((row) => row.blocking).length} строк. Исправьте источник и повторите проверку.` }))
       void getJSON<ReplacementImpact>('/api/dataset/replacement-impact').then(setReplacementImpact).catch(() => undefined)
     },
     onError: (error, variables) => setMessages((current) => ({ ...current, [variables.source]: error instanceof ApiError ? error.message : 'Предпросмотр не выполнен. Другие источники не затронуты.' })),
   })
   const replace = useMutation({
-    mutationFn: async ({ source, dataset }: { source: Source; dataset: PortableDataset }) => {
+    mutationFn: async ({ source, dataset, baseVersion }: PreparedDataset & { source: Source }) => {
       const impact = await getJSON<ReplacementImpact>('/api/dataset/replacement-impact')
       setReplacementImpact(impact)
       if (!window.confirm(`${impact.description}\nК активации подготовлено расписаний: ${impact.schedules_to_archive}. Этапы пересчёта по этим данным не определяются. Продолжить?`)) return null
-      return importDataset(dataset, period || `${source} import`)
+      return importDataset(dataset, period || `${source} import`, baseVersion)
     },
     onSuccess: (counts, variables) => {
       if (!counts) return
       onImported(counts)
-      setPrepared((current) => ({ ...current, [variables.source]: undefined }))
+      setPrepared({})
       setMessages((current) => ({ ...current, [variables.source]: `Новая версия активирована: ${countsText(counts)}. Предыдущие расписания сохранены.` }))
     },
     onError: (error, variables) => setMessages((current) => ({ ...current, [variables.source]: error instanceof ApiError ? error.message : 'Замена не выполнена; активные данные не изменены.' })),
   })
   const previewRooms = useMutation({
-    mutationFn: async ({ file, base }: { file: File; base: PortableDataset }) => postJSON<RoomPreview>('/api/dataset/rooms/preview', {
+    mutationFn: async ({ file, base }: PreviewInput) => postJSON<RoomPreview>('/api/dataset/rooms/preview', {
       workbook: await workbookBytes(file), base,
       building_keys: roomMappings.buildings, room_type_codes: roomMappings.types,
     }),
@@ -135,7 +151,7 @@ export function SourceImports({ onImported, canManage }: { onImported: (counts: 
       }))
       setRoomFindings(result.findings)
       setReplacementImpact(result.replacement_impact)
-      setPrepared((current) => ({ ...current, rooms: result.can_replace ? result.dataset ?? undefined : undefined }))
+      setPrepared((current) => ({ ...current, rooms: result.can_replace && result.dataset ? { dataset: result.dataset, baseVersion: variables.baseVersion } : undefined }))
       setMessages((current) => ({ ...current, rooms: result.can_replace
         ? `Предпросмотр: добавлено ${result.rooms_added ?? 0}, обновлено ${result.rooms_updated ?? 0}; текущих расписаний к архивированию — ${result.replacement_impact.schedules_to_archive}.`
         : 'Предпросмотр требует сопоставления или ручной сверки строк; замена пока закрыта.' }))
@@ -143,18 +159,49 @@ export function SourceImports({ onImported, canManage }: { onImported: (counts: 
     onError: (error) => setMessages((current) => ({ ...current, rooms: error instanceof Error ? error.message : 'Предпросмотр аудиторий не выполнен.' })),
   })
   const previewEmployment = useMutation({
-    mutationFn: async ({ file, base }: { file: File; base: PortableDataset }) => postJSON<EmploymentPreview>('/api/dataset/employment/preview', {
+    mutationFn: async ({ file, base }: PreviewInput) => postJSON<EmploymentPreview>('/api/dataset/employment/preview', {
       workbook: await workbookBytes(file), base,
     }),
-    onSuccess: (result) => {
+    onSuccess: (result, variables) => {
       setEmploymentFindings(result.findings)
       setReplacementImpact(result.replacement_impact)
-      setPrepared((current) => ({ ...current, employment: result.can_replace ? result.dataset ?? undefined : undefined }))
+      setPrepared((current) => ({ ...current, employment: result.can_replace && result.dataset ? { dataset: result.dataset, baseVersion: variables.baseVersion } : undefined }))
       setMessages((current) => ({ ...current, employment: result.can_replace
         ? `Предпросмотр готов; к архивированию ${result.replacement_impact.schedules_to_archive} текущих расписаний.`
         : 'Есть строки, которые нельзя безопасно представить в наборе; замена закрыта до ручной сверки.' }))
     },
     onError: (error) => setMessages((current) => ({ ...current, employment: error instanceof Error ? error.message : 'Предпросмотр занятости не выполнен.' })),
+  })
+  const previewExternalWindows = useMutation({
+    mutationFn: async ({ file, base }: PreviewInput) => {
+      const input = JSON.parse(await file.text()) as ExternalWindowsFile
+      if (!Array.isArray(input.external_teacher_keys) || !Array.isArray(input.windows)) throw new Error('JSON должен содержать external_teacher_keys и windows.')
+      return postJSON<ExternalWindowsPreview>('/api/dataset/external-windows/preview', { ...input, base })
+    },
+    onSuccess: (result, variables) => {
+      setExternalWindowFindings(result.findings)
+      setReplacementImpact(result.replacement_impact)
+      setPrepared((current) => ({ ...current, 'external-windows': result.can_replace && result.dataset ? { dataset: result.dataset, baseVersion: variables.baseVersion } : undefined }))
+      setMessages((current) => ({ ...current, 'external-windows': result.can_replace
+        ? `Окна сверены; к архивированию ${result.replacement_impact.schedules_to_archive} текущих расписаний.`
+        : 'Есть окна без точного соответствия парам или преподавателям; замена набора заблокирована.' }))
+    },
+    onError: (error) => setMessages((current) => ({ ...current, 'external-windows': error instanceof Error ? error.message : 'Предпросмотр окон не выполнен.' })),
+  })
+  const previewVUC = useMutation({
+    mutationFn: async ({ file, base }: PreviewInput) => postJSON<VUCPreview>('/api/dataset/vuc-days/preview', {
+      workbook: await workbookBytes(file), base,
+      corrections: Object.values(vucCorrections).filter((entry) => entry.exclude || entry.group || entry.day),
+    }),
+    onSuccess: (result, variables) => {
+      setVUCFinding(result.findings)
+      setReplacementImpact(result.replacement_impact)
+      setPrepared((current) => ({ ...current, vuc: result.can_replace && result.dataset ? { dataset: result.dataset, baseVersion: variables.baseVersion } : undefined }))
+      setMessages((current) => ({ ...current, vuc: result.can_replace
+        ? `Предпросмотр дней ВУЦ готов; к архивированию ${result.replacement_impact.schedules_to_archive} текущих расписаний.`
+        : 'Есть неразрешённые сопоставления или дни; активная версия не изменена.' }))
+    },
+    onError: (error) => setMessages((current) => ({ ...current, vuc: error instanceof Error ? error.message : 'Предпросмотр дней ВУЦ не выполнен.' })),
   })
   const importCouncils = useMutation({
     mutationFn: async () => {
@@ -210,14 +257,14 @@ export function SourceImports({ onImported, canManage }: { onImported: (counts: 
     setIssues((current) => ({ ...current, [source]: [] }))
     if (source === 'rooms') setRoomFindings([])
     if (source === 'employment') setEmploymentFindings([])
+    if (source === 'external-windows') setExternalWindowFindings([])
+    if (source === 'vuc') { setVUCFinding([]); setVUCCorrections({}) }
     setMessages((current) => ({ ...current, [source]: `Файл выбран: ${file.name}` }))
   }
 
-  async function chooseBase(source: Source, event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0]
-    event.currentTarget.value = ''
-    if (!file) return
+  function resetBase(source: Source) {
     setBases((current) => ({ ...current, [source]: undefined }))
+    setBaseVersions((current) => ({ ...current, [source]: undefined }))
     setPrepared((current) => ({ ...current, [source]: undefined }))
     setIssues((current) => ({ ...current, [source]: [] }))
     if (source === 'rooms') {
@@ -226,16 +273,47 @@ export function SourceImports({ onImported, canManage }: { onImported: (counts: 
       setRoomFindings([])
     }
     if (source === 'employment') setEmploymentFindings([])
+    if (source === 'external-windows') setExternalWindowFindings([])
+    if (source === 'vuc') { setVUCFinding([]); setVUCCorrections({}) }
+  }
+
+  function selectBase(source: Source, base: PortableDataset, version?: number) {
+    setBases((current) => ({ ...current, [source]: base }))
+    setBaseVersions((current) => ({ ...current, [source]: version }))
+    if (source === 'ofp') setDisciplines(base.disciplines.map((item) => item.key))
+    setMessages((current) => ({ ...current, [source]: version === undefined
+      ? `Базовый набор загружен: ${base.name}`
+      : `Активная версия ${version} выбрана как базовый набор.` }))
+  }
+
+  async function chooseBase(source: Source, event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+    resetBase(source)
     setMessages((current) => ({ ...current, [source]: 'Читаем базовый набор…' }))
     try {
-      const base = readDataset(JSON.parse(await file.text()))
-      setBases((current) => ({ ...current, [source]: base }))
-      if (source === 'ofp') setDisciplines(base.disciplines.map((item) => item.key))
-      setMessages((current) => ({ ...current, [source]: `Базовый набор загружен: ${base.name}` }))
+      selectBase(source, readDataset(JSON.parse(await file.text())))
     } catch (error) {
       setMessages((current) => ({ ...current, [source]: error instanceof Error ? error.message : 'Не удалось прочитать JSON набора.' }))
     }
   }
+
+  function changeVUCCorrection(finding: SourceFinding, change: Partial<VUCCorrection>) {
+    const key = `${finding.sheet}:${finding.row}`
+    setVUCCorrections((current) => ({ ...current, [key]: { sheet: finding.sheet!, row: finding.row, ...current[key], ...change } }))
+    setPrepared((current) => ({ ...current, vuc: undefined }))
+  }
+
+  const loadActiveBase = useMutation({
+    mutationFn: async (_source: Source) => getJSON<ActiveSource>('/api/dataset/active-source'),
+    onMutate: (source) => resetBase(source),
+    onSuccess: (result, source) => {
+      selectBase(source, result.dataset, result.dataset_version_id)
+      setPeriod(result.academic_period)
+    },
+    onError: (error, source) => setMessages((current) => ({ ...current, [source]: error.message })),
+  })
 
   return <section className="panel source-imports" aria-labelledby="source-imports-title">
     <span className="eyebrow">ИМПОРТ И СВЕРКА</span>
@@ -247,16 +325,20 @@ export function SourceImports({ onImported, canManage }: { onImported: (counts: 
       {SOURCES.map((source) => {
         const file = files[source.id]
         const base = bases[source.id]
+        const baseVersion = baseVersions[source.id]
         const rows = issues[source.id] ?? []
         const previewing = preview.isPending && preview.variables?.source === source.id
         const replacing = replace.isPending && replace.variables?.source === source.id
-        const busy = previewing || replacing
+        const busy = previewing || replacing || replace.isPending || loadActiveBase.isPending
         return <article className="source-import-card" key={source.id} aria-labelledby={`source-${source.id}`}>
           <h3 id={`source-${source.id}`}>{source.title}</h3>
           <p>{source.description}</p>
-          {['workload', 'ofp', 'rooms', 'employment'].includes(source.id) && <>
+          {['workload', 'ofp', 'rooms', 'employment', 'external-windows', 'vuc'].includes(source.id) && <>
+            <button type="button" disabled={busy} onClick={() => loadActiveBase.mutate(source.id)}>Использовать активную версию</button>
             <label>Базовый JSON набора <input type="file" accept=".json,application/json" aria-label={`${source.title}: базовый JSON набора`} onChange={(event) => void chooseBase(source.id, event)} /></label>
-            <label>Книга источника <input type="file" accept=".xlsx,.xlsm" aria-label={`${source.title}: книга источника`} onChange={(event) => void chooseFile(source.id, event)} /></label>
+            {source.id === 'external-windows'
+              ? <label>JSON подтверждённых окон <input type="file" accept=".json,application/json" aria-label="JSON подтверждённых окон внешних совместителей" onChange={(event) => void chooseFile(source.id, event)} /></label>
+              : <label>Книга источника <input type="file" accept=".xlsx,.xlsm" aria-label={`${source.title}: книга источника`} onChange={(event) => void chooseFile(source.id, event)} /></label>}
             {source.id === 'ofp' && base && <fieldset><legend>Дисциплины ОФП</legend>{base.disciplines.map((item) => <label key={item.key}><input type="checkbox" checked={disciplines.includes(item.key)} onChange={(event) => {
               setDisciplines((current) => event.target.checked ? [...current, item.key] : current.filter((key) => key !== item.key))
               setPrepared((current) => ({ ...current, ofp: undefined }))
@@ -264,22 +346,51 @@ export function SourceImports({ onImported, canManage }: { onImported: (counts: 
               setMessages((current) => ({ ...current, ofp: 'Выбор дисциплин изменён. Выполните предпросмотр повторно.' }))
             }} /> {item.name}</label>)}</fieldset>}
             {['workload', 'ofp'].includes(source.id) && <>
-              <button type="button" disabled={!file || !base || busy || (source.id === 'ofp' && disciplines.length === 0)} onClick={() => preview.mutate({ source: source.id, file: file!, base: base! })}>
+              <button type="button" disabled={!file || !base || busy || (source.id === 'ofp' && disciplines.length === 0)} onClick={() => preview.mutate({ source: source.id, file: file!, base: base!, baseVersion })}>
                 {previewing ? 'Проверяем…' : 'Предпросмотр'}
               </button>
-              {prepared[source.id] && <button type="button" disabled={busy} onClick={() => replace.mutate({ source: source.id, dataset: prepared[source.id]! })}>Заменить активную версию</button>}
+              {prepared[source.id] && <button type="button" disabled={busy} onClick={() => replace.mutate({ source: source.id, ...prepared[source.id]! })}>Заменить активную версию</button>}
             </>}
             {source.id === 'rooms' && <>
               {roomLabels.buildings.map((label) => <label key={`building-${label}`}>Корпус «{label}» <select value={roomMappings.buildings[label] ?? ''} onChange={(event) => { setRoomMappings((current) => ({ ...current, buildings: { ...current.buildings, [label]: event.target.value } })); setPrepared((current) => ({ ...current, rooms: undefined })) }}><option value="">Сопоставить…</option>{base?.buildings.map((building) => <option value={building.key} key={building.key}>{building.name} ({building.key})</option>)}</select></label>)}
               {roomLabels.types.map((label) => <label key={`type-${label}`}>Тип «{label}» <select value={roomMappings.types[label] ?? ''} onChange={(event) => { setRoomMappings((current) => ({ ...current, types: { ...current.types, [label]: event.target.value } })); setPrepared((current) => ({ ...current, rooms: undefined })) }}><option value="">Сопоставить…</option>{base?.room_types.map((type) => <option value={type.code} key={type.code}>{type.name} ({type.code})</option>)}</select></label>)}
-              <button type="button" disabled={!file || !base || previewRooms.isPending} onClick={() => previewRooms.mutate({ file: file!, base: base! })}>{previewRooms.isPending ? 'Проверяем…' : 'Предпросмотр аудиторий'}</button>
-              {roomFindings.length > 0 && <SourceFindingList source="rooms" title="Замечания по книге аудиторий" findings={roomFindings} disabled={!file || !base || previewRooms.isPending} onRecheck={() => previewRooms.mutate({ file: file!, base: base! })} />}
-              {prepared.rooms && <button type="button" onClick={() => replace.mutate({ source: 'rooms', dataset: prepared.rooms! })}>Заменить активную версию</button>}
+              <button type="button" disabled={!file || !base || previewRooms.isPending} onClick={() => previewRooms.mutate({ file: file!, base: base!, baseVersion })}>{previewRooms.isPending ? 'Проверяем…' : 'Предпросмотр аудиторий'}</button>
+              {roomFindings.length > 0 && <SourceFindingList source="rooms" title="Замечания по книге аудиторий" findings={roomFindings} disabled={!file || !base || previewRooms.isPending} onRecheck={() => previewRooms.mutate({ file: file!, base: base!, baseVersion })} />}
+              {prepared.rooms && <button type="button" disabled={busy} onClick={() => replace.mutate({ source: 'rooms', ...prepared.rooms! })}>Заменить активную версию</button>}
             </>}
             {source.id === 'employment' && <>
-              <button type="button" disabled={!file || !base || previewEmployment.isPending} onClick={() => previewEmployment.mutate({ file: file!, base: base! })}>{previewEmployment.isPending ? 'Проверяем…' : 'Предпросмотр занятости'}</button>
-              {employmentFindings.length > 0 && <SourceFindingList source="employment" title="Сверка записей занятости" findings={employmentFindings} disabled={!file || !base || previewEmployment.isPending} onRecheck={() => previewEmployment.mutate({ file: file!, base: base! })} />}
-              {prepared.employment && <button type="button" onClick={() => replace.mutate({ source: 'employment', dataset: prepared.employment! })}>Заменить активную версию</button>}
+              <button type="button" disabled={!file || !base || previewEmployment.isPending} onClick={() => previewEmployment.mutate({ file: file!, base: base!, baseVersion })}>{previewEmployment.isPending ? 'Проверяем…' : 'Предпросмотр занятости'}</button>
+              {employmentFindings.length > 0 && <SourceFindingList source="employment" title="Сверка записей занятости" findings={employmentFindings} disabled={!file || !base || previewEmployment.isPending} onRecheck={() => previewEmployment.mutate({ file: file!, base: base!, baseVersion })} />}
+              {prepared.employment && <button type="button" disabled={busy} onClick={() => replace.mutate({ source: 'employment', ...prepared.employment! })}>Заменить активную версию</button>}
+            </>}
+            {source.id === 'external-windows' && <>
+              <button type="button" disabled={!file || !base || previewExternalWindows.isPending} onClick={() => previewExternalWindows.mutate({ file: file!, base: base!, baseVersion })}>{previewExternalWindows.isPending ? 'Проверяем…' : 'Предпросмотр индивидуальных окон'}</button>
+              {externalWindowFindings.length > 0 && <SourceFindingList source="external-windows" title="Сверка индивидуальных окон" findings={externalWindowFindings} disabled={!file || !base || previewExternalWindows.isPending} onRecheck={() => previewExternalWindows.mutate({ file: file!, base: base!, baseVersion })} />}
+              {prepared['external-windows'] && <button type="button" disabled={busy} onClick={() => replace.mutate({ source: 'external-windows', ...prepared['external-windows']! })}>Заменить активную версию</button>}
+            </>}
+            {source.id === 'vuc' && <>
+              <button type="button" disabled={!file || !base || previewVUC.isPending} onClick={() => previewVUC.mutate({ file: file!, base: base!, baseVersion })}>{previewVUC.isPending ? 'Проверяем…' : 'Предпросмотр дней ВУЦ'}</button>
+              {base && vucFindings.some((finding) => finding.row > 0 && (finding.status === 'unresolved' || finding.code === 'row_corrected' || finding.code === 'row_excluded')) && <div>
+                <h4>Ручное сопоставление строк</h4>
+                <datalist id="vuc-group-options">{base.groups.map((group) => <option key={group.key} value={group.key} />)}</datalist>
+                {vucFindings.filter((finding) => finding.row > 0 && finding.sheet && (finding.status === 'unresolved' || finding.code === 'row_corrected' || finding.code === 'row_excluded')).map((finding) => {
+                  const key = `${finding.sheet}:${finding.row}`
+                  const correction = vucCorrections[key]
+                  return <fieldset key={`${key}-${finding.code}`}>
+                    <legend>{finding.sheet}, строка {finding.row}</legend>
+                    <p>{finding.source_group || 'Группа отсутствует'} · {finding.source_day || 'День отсутствует'}</p>
+                    <label>Группа из нагрузки <input list="vuc-group-options" value={correction?.group ?? ''} disabled={correction?.exclude} onChange={(event) => changeVUCCorrection(finding, { group: event.target.value })} /></label>
+                    <label>Подтверждённый день <select value={correction?.day ?? ''} disabled={correction?.exclude} onChange={(event) => changeVUCCorrection(finding, { day: event.target.value })}>
+                      <option value="">Оставить день источника</option>
+                      {['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'].map((day, index) => <option key={day} value={day}>{['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'][index]}</option>)}
+                    </select></label>
+                    <label><input type="checkbox" checked={!!correction?.exclude} onChange={(event) => changeVUCCorrection(finding, { exclude: event.target.checked, group: '', day: '' })} /> Исключить строку из импорта</label>
+                  </fieldset>
+                })}
+                <button type="button" disabled={!file || previewVUC.isPending} onClick={() => previewVUC.mutate({ file: file!, base, baseVersion })}>Проверить ручные сопоставления</button>
+              </div>}
+              {vucFindings.length > 0 && <SourceFindingList source="vuc" title="Сверка дней ВУЦ" findings={vucFindings} disabled={!file || !base || previewVUC.isPending} onRecheck={() => previewVUC.mutate({ file: file!, base: base!, baseVersion })} />}
+              {prepared.vuc && <button type="button" disabled={busy} onClick={() => replace.mutate({ source: 'vuc', ...prepared.vuc! })}>Заменить активную версию</button>}
             </>}
             {file && <span>Выбран: {file.name}</span>}
           </>}
@@ -309,8 +420,9 @@ export function SourceImports({ onImported, canManage }: { onImported: (counts: 
             <label>Фильтр замечаний <select aria-label={`${source.title}: фильтр замечаний`} onChange={(event) => setMessages((current) => ({ ...current, [`${source.id}-filter` as Source]: event.target.value }))}><option value="all">Все</option><option value="warning">Требуют внимания</option><option value="error">Ошибки</option></select></label>
             <ul>{rows.filter((row) => {
               const filter = (messages as Record<string, string | undefined>)[`${source.id}-filter`] ?? 'all'
-              return filter === 'all' || (filter === 'error' ? /error|invalid|missing|unknown/i.test(`${row.status} ${row.code} ${row.codes}`) : !/error|invalid/i.test(`${row.status} ${row.code} ${row.codes}`))
-            }).map((row, index) => <li id={`source-row-${source.id}-${row.row}-${index}`} key={`${row.sheet}-${row.row}-${index}`}><a href={`#source-row-${source.id}-${row.row}-${index}`}>{row.sheet ? `${row.sheet}, ` : ''}строка {row.row}</a> · {row.status ?? row.code ?? row.codes?.join(', ') ?? 'Замечание'} · <a href="#dataset-editor">открыть редактор набора</a> <button type="button" disabled={!file || !base || busy} onClick={() => preview.mutate({ source: source.id, file: file!, base: base! })}>Повторить проверку файла</button></li>)}</ul>
+              const blocking = row.blocking ?? /error|invalid|missing|unknown/i.test(`${row.status} ${row.code} ${row.codes}`)
+              return filter === 'all' || (filter === 'error' ? blocking : !blocking)
+            }).map((row, index) => <li id={`source-row-${source.id}-${row.row}-${index}`} key={`${row.sheet}-${row.row}-${index}`}><a href={`#source-row-${source.id}-${row.row}-${index}`}>{row.sheet ? `${row.sheet}, ` : ''}строка {row.row}</a> · {row.blocking && 'Требует сверки · '}{[row.status, row.code, ...(row.codes ?? [])].filter(Boolean).join(' · ') || 'Замечание'} · <a href="#dataset-editor">открыть редактор набора</a> <button type="button" disabled={!file || !base || busy} onClick={() => preview.mutate({ source: source.id, file: file!, base: base!, baseVersion })}>Повторить проверку файла</button></li>)}</ul>
           </div>}
         </article>
       })}

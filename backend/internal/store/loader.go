@@ -157,9 +157,24 @@ func (s *Store) loadTeachers(ctx context.Context, in *engine.Input) error {
 		}
 		byTeacher[a.TeacherID] = append(byTeacher[a.TeacherID], sa)
 	}
+	externalBlocks, err := s.ListExternalTeacherBlocks(ctx)
+	if err != nil {
+		return fmt.Errorf("load external teacher blocks: %w", err)
+	}
+	for _, block := range externalBlocks {
+		sa, err := slotAvailability(block.Day, block.Period, db.ParityEvery, db.AvailabilityUnavailable)
+		if err != nil {
+			return err
+		}
+		byTeacher[block.TeacherID] = append(byTeacher[block.TeacherID], sa)
+	}
 	for _, t := range rows {
+		name := strings.TrimSpace(t.ShortName)
+		if name == "" {
+			name = strings.TrimSpace(t.FullName)
+		}
 		in.Teachers = append(in.Teachers, engine.TeacherInput{
-			ID: domain.TeacherID(t.ID), Name: t.ShortName, Avail: byTeacher[t.ID], DatedBlocks: byTeacherDate[t.ID], DepartmentKeys: departmentsByTeacher[t.ID],
+			ID: domain.TeacherID(t.ID), Name: name, Avail: byTeacher[t.ID], DatedBlocks: byTeacherDate[t.ID], DepartmentKeys: departmentsByTeacher[t.ID],
 		})
 	}
 	return nil
@@ -171,7 +186,7 @@ func (s *Store) loadGroups(ctx context.Context, in *engine.Input) error {
 		return fmt.Errorf("load groups: %w", err)
 	}
 	for _, g := range rows {
-		in.Groups = append(in.Groups, engine.Group{Course: int(g.Course), StudyForm: g.StudyForm, EducationLevel: g.EducationLevel, Program: g.Program, Faculty: g.Faculty, DepartmentKey: g.DepartmentKey, CalendarKey: g.CalendarKey, ID: domain.GroupID(g.ID), Name: g.Name, Size: int(g.Size)})
+		in.Groups = append(in.Groups, engine.Group{Course: int(g.Course), StudyForm: g.StudyForm, EducationLevel: g.EducationLevel, Program: g.Program, Faculty: g.Faculty, DepartmentKey: g.DepartmentKey, CalendarKey: g.CalendarKey, VUCDay: g.VucDay, VUCDayNote: g.VucDayNote, ID: domain.GroupID(g.ID), Name: g.Name, Size: int(g.Size)})
 	}
 	subs, err := s.ListSubgroups(ctx)
 	if err != nil {

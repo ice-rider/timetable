@@ -12,13 +12,20 @@ import (
 )
 
 var (
-	ErrRunningSearch  = errors.New("generation in progress")
-	ErrLinkedAccounts = errors.New("account links require reconciliation")
+	ErrRunningSearch      = errors.New("generation in progress")
+	ErrLinkedAccounts     = errors.New("account links require reconciliation")
+	ErrTeacherConstraints = errors.New("teacher constraints require reconciliation")
 )
 
 // ActivateVersion switches only the working projection. The immutable source,
 // saved schedules, historical jobs and their checkpoints remain addressable.
 func ActivateVersion(ctx context.Context, s *store.Store, actor store.Actor, id int64) (Counts, error) {
+	return ActivateVersionExpected(ctx, s, actor, id, nil)
+}
+
+// ActivateVersionExpected checks the current version under the activation lock
+// when a source preview was based on a specific version.
+func ActivateVersionExpected(ctx context.Context, s *store.Store, actor store.Actor, id int64, expected *int64) (Counts, error) {
 	data, err := ReadVersion(ctx, s, id)
 	if err != nil {
 		return Counts{}, err
@@ -28,6 +35,9 @@ func ActivateVersion(ctx context.Context, s *store.Store, actor store.Actor, id 
 		active, err := q.LockActiveDataset(ctx)
 		if err != nil {
 			return err
+		}
+		if expected != nil && (!active.Valid || active.Int64 != *expected) {
+			return store.ErrDatasetChanged
 		}
 		if active.Valid && active.Int64 == id {
 			return nil
@@ -47,6 +57,13 @@ func ActivateVersion(ctx context.Context, s *store.Store, actor store.Actor, id 
 		} else if linked {
 			return ErrLinkedAccounts
 		}
+		var teacherConstraints preservedTeacherConstraints
+		if expected != nil {
+			teacherConstraints, err = captureTeacherConstraints(ctx, q, data)
+			if err != nil {
+				return err
+			}
+		}
 		if err = store.ArchiveWorkingSet(ctx, q, active); err != nil {
 			return err
 		}
@@ -60,6 +77,11 @@ func ActivateVersion(ctx context.Context, s *store.Store, actor store.Actor, id 
 		}
 		if err = insert(ctx, q, data); err != nil {
 			return err
+		}
+		if expected != nil {
+			if err := teacherConstraints.restore(ctx, q); err != nil {
+				return err
+			}
 		}
 		if err = store.SnapshotActiveInput(ctx, q, id); err != nil {
 			return err

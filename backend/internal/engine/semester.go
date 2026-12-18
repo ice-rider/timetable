@@ -15,19 +15,20 @@ import (
 // SemesterConfig is the reviewed local input for exact-week generation.
 // Rules can describe a teacher, a group, a curriculum item, or an intersection of them.
 type SemesterConfig struct {
-	RuleVersion       int                               `json:"rule_version,omitempty"`
-	Weeks             []int                             `json:"weeks"`
-	FirstCycle        string                            `json:"first_cycle"`
-	VUCDay            string                            `json:"vuc_day,omitempty"`
-	SecondHalf        bool                              `json:"second_half,omitempty"`
-	GroupCalendars    map[string]calendar.GroupCalendar `json:"group_calendars,omitempty"`
-	Rules             []SlotRule                        `json:"rules,omitempty"`
-	Fixed             []FixedLesson                     `json:"fixed,omitempty"`
-	RoomEquipment     map[domain.RoomID][]string        `json:"room_equipment,omitempty"`
-	RequiredEquipment map[int64][]string                `json:"required_equipment,omitempty"`
-	PartTime          []domain.TeacherID                `json:"part_time,omitempty"`
-	Alternating       [][2]int64                        `json:"alternating,omitempty"`
-	StandaloneLabs    []int64                           `json:"standalone_labs,omitempty"`
+	RuleVersion         int                               `json:"rule_version,omitempty"`
+	Weeks               []int                             `json:"weeks"`
+	FirstCycle          string                            `json:"first_cycle"`
+	VUCDay              string                            `json:"vuc_day,omitempty"`
+	SecondHalf          bool                              `json:"second_half,omitempty"`
+	GroupCalendars      map[string]calendar.GroupCalendar `json:"group_calendars,omitempty"`
+	CalendarWeekSubsets bool                              `json:"calendar_week_subsets,omitempty"`
+	Rules               []SlotRule                        `json:"rules,omitempty"`
+	Fixed               []FixedLesson                     `json:"fixed,omitempty"`
+	RoomEquipment       map[domain.RoomID][]string        `json:"room_equipment,omitempty"`
+	RequiredEquipment   map[int64][]string                `json:"required_equipment,omitempty"`
+	PartTime            []domain.TeacherID                `json:"part_time,omitempty"`
+	Alternating         [][2]int64                        `json:"alternating,omitempty"`
+	StandaloneLabs      []int64                           `json:"standalone_labs,omitempty"`
 }
 
 type SlotRule struct {
@@ -128,23 +129,28 @@ func (s *Semester) pattern(first, step int) Recurrence {
 
 // spreadWeeks chooses an exact number of teaching weeks across the semester.
 // The week mask, rather than a weekly/biweekly approximation, is authoritative.
-func (s *Semester) spreadWeeks(count, offset int) Recurrence {
+func spreadWeeks(weeks []int, count, offset int) Recurrence {
 	var r Recurrence
-	if count <= 0 || count > len(s.Config.Weeks) {
+	if count <= 0 || count > len(weeks) {
 		return r
 	}
 	for k := range count {
-		index := (k*len(s.Config.Weeks) + offset) / count
-		if index >= len(s.Config.Weeks) {
-			index = len(s.Config.Weeks) - 1
+		index := (k*len(weeks) + offset) / count
+		if index >= len(weeks) {
+			index = len(weeks) - 1
 		}
-		r.Weeks |= 1 << (s.Config.Weeks[index] - 1)
+		r.Weeks |= 1 << (weeks[index] - 1)
 	}
 	r.Parity = domain.EveryWeek
 	return r
 }
 
 func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
+	groupVUCDays := hasGroupVUCDays(p)
+	if groupVUCDays {
+		// New dataset versions replace the former semester-wide VUC choice.
+		cfg.VUCDay = ""
+	}
 	if cfg.RuleVersion < 0 || cfg.RuleVersion > constraints.Current {
 		return nil, fmt.Errorf("unsupported semester rule version %d", cfg.RuleVersion)
 	}
@@ -226,19 +232,47 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 	for _, item := range itemOrder {
 		list := byItem[item]
 		first := &p.Lessons[list[0]]
+		if groupVUCDays && isVUCDiscipline(p.Disciplines[first.Discipline].Name) {
+			for _, unit := range first.Units {
+				group := p.Groups[p.Units[unit].Group]
+				if group.VUCDay == "" {
+					s.ReviewRequired = true
+					s.Warnings = append(s.Warnings, fmt.Sprintf("VUC day missing for group %d in curriculum item %d", group.ID, item))
+				}
+			}
+			for _, index := range list {
+				s.Plans[index].Duration = 0
+				s.Plans[index].EventKind = "external_vuc"
+			}
+			continue
+		}
 		if first.SemesterHours <= 0 {
 			return nil, fmt.Errorf("curriculum item %d has no exact semester hours", item)
+		}
+		itemWeeks := cfg.Weeks
+		if cfg.CalendarWeekSubsets {
+			itemWeeks = commonTeachingWeeks(p, cfg, *first)
+		}
+		if len(itemWeeks) == 0 {
+			return nil, fmt.Errorf("curriculum item %d has no common teaching weeks", item)
 		}
 		lab := first.Kind == "lab"
 		residualPair := lab && first.SemesterHours%4 == 2 && first.SemesterHours > 2
 		if lab && first.SemesterHours <= 72 && !residualPair {
 			slices.SortFunc(list, func(a, b int32) int { return p.Lessons[a].Sequence - p.Lessons[b].Sequence })
-			for _, l := range list[1:] {
+			keep := 1
+			if cfg.CalendarWeekSubsets && first.SemesterHours%4 == 0 {
+				keep = (first.SemesterHours + 4*len(itemWeeks) - 1) / (4 * len(itemWeeks))
+				if keep > len(list) {
+					return nil, fmt.Errorf("curriculum item %d needs more occurrence records for its teaching weeks", item)
+				}
+			}
+			for _, l := range list[keep:] {
 				if s.Plans[l].Fixed != nil {
 					return nil, fmt.Errorf("fixed event refers to an unused legacy projection of item %d", item)
 				}
 			}
-			list = list[:1]
+			list = list[:keep]
 		}
 		residual := residualPair
 		if lab && first.SemesterHours%2 != 0 {
@@ -258,7 +292,7 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 		if requiredOccurrences > len(list) {
 			return nil, fmt.Errorf("curriculum item %d needs %d occurrence records for its double blocks and residual pair; found %d", item, requiredOccurrences, len(list))
 		}
-		if doubleBlocks > len(cfg.Weeks) {
+		if !cfg.CalendarWeekSubsets && doubleBlocks > len(cfg.Weeks) {
 			return nil, fmt.Errorf("curriculum item %d needs more blocks than the calendar has", item)
 		}
 		var scheduled int
@@ -296,7 +330,27 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 				plan.Hours = 2 * int(plan.Duration) * bits.OnesCount64(plan.Fixed.Weeks)
 			} else {
 				plan.Hours = 2 * duration * blocks
-				if lab && first.SemesterHours == 16 && len(cfg.Weeks) >= 16 {
+				if cfg.CalendarWeekSubsets && lab && first.SemesterHours == 16 {
+					var phaseWeeks [2][]int
+					for _, week := range itemWeeks {
+						phase := slices.Index(cfg.Weeks, week) % 2
+						if cfg.FirstCycle == "B" {
+							phase = 1 - phase
+						}
+						phaseWeeks[phase] = append(phaseWeeks[phase], week)
+					}
+					if len(phaseWeeks[0]) >= blocks && len(phaseWeeks[1]) >= blocks {
+						for phase, parity := range []domain.Parity{domain.OddWeek, domain.EvenWeek} {
+							recurrence := spreadWeeks(phaseWeeks[phase], blocks, 0)
+							recurrence.Parity = parity
+							plan.Recurrence = append(plan.Recurrence, recurrence)
+						}
+					} else if blocks <= len(itemWeeks) {
+						plan.Recurrence = []Recurrence{spreadWeeks(itemWeeks, blocks, 0)}
+					} else {
+						return nil, fmt.Errorf("curriculum item %d needs more occurrence records for its teaching weeks", item)
+					}
+				} else if lab && first.SemesterHours == 16 && len(itemWeeks) >= 16 && slices.Equal(itemWeeks, cfg.Weeks) {
 					for phase, parity := range []domain.Parity{domain.OddWeek, domain.EvenWeek} {
 						var r Recurrence
 						for k := range blocks {
@@ -306,7 +360,10 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 						plan.Recurrence = append(plan.Recurrence, r)
 					}
 				} else {
-					plan.Recurrence = []Recurrence{s.spreadWeeks(blocks, position)}
+					if blocks > len(itemWeeks) {
+						return nil, fmt.Errorf("curriculum item %d needs more occurrence records for its teaching weeks", item)
+					}
+					plan.Recurrence = []Recurrence{spreadWeeks(itemWeeks, blocks, position)}
 				}
 			}
 			if slices.ContainsFunc(l.Teachers, func(t int32) bool { return len(p.Teachers[t].DatedBlocks) > 0 }) {
@@ -326,6 +383,9 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 					}
 					plan.Rules = append(plan.Rules, rule)
 				}
+			}
+			if groupVUCDays {
+				plan.Rules = append(plan.Rules, groupVUCDayRules(p, cfg, l)...)
 			}
 			if cfg.VUCDay != "" && isVUCDiscipline(p.Disciplines[l.Discipline].Name) &&
 				!slices.ContainsFunc(plan.Rules, func(rule SlotRule) bool {
@@ -412,6 +472,11 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 			}
 		}
 		if len(one)*len(two) > 1 {
+			if cfg.CalendarWeekSubsets {
+				s.ReviewRequired = true
+				s.Warnings = append(s.Warnings, "Ambiguous alternating lab subgroup mapping requires review")
+				continue
+			}
 			ids := make([]int64, 0, len(one)+len(two))
 			for _, l := range slices.Concat(one, two) {
 				ids = append(ids, p.Lessons[l].Item)
@@ -419,6 +484,11 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 			return nil, fmt.Errorf("ambiguous alternating labs, review curriculum items %v", ids)
 		}
 		if len(one) == 1 && len(two) == 1 {
+			if cfg.CalendarWeekSubsets && (!slices.ContainsFunc(s.Plans[one[0]].Recurrence, func(r Recurrence) bool { return r.Parity == domain.OddWeek }) || !slices.ContainsFunc(s.Plans[two[0]].Recurrence, func(r Recurrence) bool { return r.Parity == domain.EvenWeek })) {
+				s.ReviewRequired = true
+				s.Warnings = append(s.Warnings, "Alternating labs need confirmed compatible weeks")
+				continue
+			}
 			if err := link(one[0], two[0]); err != nil {
 				return nil, err
 			}
@@ -431,6 +501,28 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+func hasGroupVUCDays(p *Problem) bool {
+	return p != nil && slices.ContainsFunc(p.Groups, func(group Group) bool { return group.VUCDay != "" })
+}
+
+func groupVUCDayRules(p *Problem, cfg SemesterConfig, lesson Lesson) []SlotRule {
+	rules := make([]SlotRule, 0, len(lesson.Units))
+	seen := make(map[domain.GroupID]bool, len(lesson.Units))
+	for _, unit := range lesson.Units {
+		group := p.Groups[p.Units[unit].Group]
+		if group.VUCDay == "" || seen[group.ID] {
+			continue
+		}
+		seen[group.ID] = true
+		weeks := cfg.Weeks
+		if calendar, ok := cfg.GroupCalendars[group.CalendarKey]; ok {
+			weeks = calendar.Weeks
+		}
+		rules = append(rules, SlotRule{Group: group.ID, Days: []string{group.VUCDay}, Weeks: slices.Clone(weeks), Policy: "group-vuc-day"})
+	}
+	return rules
 }
 
 func isTargetStudyGroup(g Group, course int) bool {
@@ -513,11 +605,84 @@ func applySpecialCoursePlans(p *Problem, s *Semester) error {
 	return nil
 }
 
+// commonTeachingWeeks uses only weeks with at least one teaching day shared by
+// every group in the stream. Individual day exceptions are checked on placement.
+func commonTeachingWeeks(p *Problem, cfg SemesterConfig, lesson Lesson) []int {
+	available := make([]int, 0, len(cfg.Weeks))
+	for _, week := range cfg.Weeks {
+		for day := 0; day < int(p.Grid.Days); day++ {
+			if !slices.ContainsFunc(lesson.Units, func(unit int32) bool {
+				group := p.Groups[p.Units[unit].Group]
+				cal, ok := cfg.GroupCalendars[group.CalendarKey]
+				return ok && !cal.HasTeachingDay(week, day)
+			}) {
+				available = append(available, week)
+				break
+			}
+		}
+	}
+	return available
+}
+
+// calendarsShareWeekAxis verifies that one mask bit always denotes the same
+// actual Monday and A/B phase, even when calendars are subsets.
+func (s *Semester) calendarsShareWeekAxis(p *Problem) bool {
+	datesByWeek := make(map[int]string)
+	weeksByDate := make(map[string]int)
+	for _, group := range p.Groups {
+		c, ok := s.Config.GroupCalendars[group.CalendarKey]
+		if !ok || !c.CanApprove() {
+			return false
+		}
+		for _, week := range c.Weeks {
+			index := slices.Index(s.Config.Weeks, week)
+			if index < 0 {
+				return false
+			}
+			date := c.WeekStarts[week]
+			if existing, ok := datesByWeek[week]; ok && existing != date {
+				return false
+			}
+			if existing, ok := weeksByDate[date]; ok && existing != week {
+				return false
+			}
+			datesByWeek[week], weeksByDate[date] = date, week
+			phase := s.Config.FirstCycle
+			if index%2 == 1 {
+				if phase == "A" {
+					phase = "B"
+				} else {
+					phase = "A"
+				}
+			}
+			actual, err := c.Cycle(week)
+			if err != nil || actual != phase {
+				return false
+			}
+		}
+	}
+	previous := ""
+	for _, week := range s.Config.Weeks {
+		date, ok := datesByWeek[week]
+		if !ok {
+			continue
+		}
+		if previous != "" && date <= previous {
+			return false
+		}
+		previous = date
+	}
+	return true
+}
+
 // CalendarsConfirmed reports whether every group has an approved explicit
 // calendar. Legacy semester configurations without group calendars remain drafts.
 func (s *Semester) CalendarsConfirmed(p *Problem) bool {
 	if s == nil || len(s.Config.GroupCalendars) == 0 {
 		return false
+	}
+	if s.Config.CalendarWeekSubsets {
+		return s.calendarsShareWeekAxis(p)
 	}
 	var reference calendar.GroupCalendar
 	var referenceDates []string

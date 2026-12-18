@@ -89,28 +89,6 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, orNotFound(err, "schedule")
 		}
-		p := sch.P
-		grid := p.Grid
-		assignments := sch.Assignments()
-		lessons := make([]generation.PreviewLesson, 0, len(p.Lessons))
-		placed := 0
-		for i := range p.Lessons {
-			if sch.Semester != nil && sch.Semester.Plans[i].Duration == 0 {
-				continue
-			}
-			a := assignments[i]
-			if a.Placed {
-				placed++
-			}
-			lessons = append(lessons, generation.DescribeScheduleLesson(sch, int32(i)))
-		}
-		hardViolations, _ := hard.Split(hard.Check(sch, nil))
-		weights := weightsForSchedule(row)
-		var weightProfileID *int64
-		if row.WeightProfileID.Valid {
-			id := row.WeightProfileID.Int64
-			weightProfileID = &id
-		}
 		var teachingWeeks []int
 		var missingHours int
 		var warnings []string
@@ -163,6 +141,34 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
+		if len(includedForms) > 0 {
+			sch, err = engine.FilterScheduleStudyForms(sch, includedForms...)
+			if err != nil {
+				return nil, err
+			}
+		}
+		p := sch.P
+		grid := p.Grid
+		assignments := sch.Assignments()
+		lessons := make([]generation.PreviewLesson, 0, len(p.Lessons))
+		placed := 0
+		for i := range p.Lessons {
+			if sch.Semester != nil && sch.Semester.Plans[i].Duration == 0 {
+				continue
+			}
+			a := assignments[i]
+			if a.Placed {
+				placed++
+			}
+			lessons = append(lessons, generation.DescribeScheduleLesson(sch, int32(i)))
+		}
+		hardViolations, _ := hard.Split(hard.Check(sch, nil))
+		weights := weightsForSchedule(row)
+		var weightProfileID *int64
+		if row.WeightProfileID.Valid {
+			id := row.WeightProfileID.Int64
+			weightProfileID = &id
+		}
 		calendarsConfirmed := true
 		hardCount := len(hardViolations)
 		if sch.Semester != nil {
@@ -173,7 +179,6 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 			warnings = append(warnings, sch.Semester.Warnings...)
 		}
 		if layerComplete != nil {
-			hardViolations = layerViolationsForForms(hardViolations, p, includedForms)
 			hardCount = hard.ConflictCount(hardViolations)
 		}
 		ready := calendarsConfirmed && placed == len(lessons) && len(hardViolations) == 0 && (sch.Semester == nil || !sch.Semester.ReviewRequired)
@@ -239,6 +244,10 @@ func weightsForSchedule(row db.Schedule) soft.Weights {
 	var m map[string]float64
 	if json.Unmarshal(row.WeightsSnapshot, &m) != nil {
 		return w
+	}
+	// Older saved profiles did not optimize the newly separated subgroup gaps.
+	if _, exists := m[soft.SubgroupGaps.Key()]; !exists {
+		w[soft.SubgroupGaps] = 0
 	}
 	for k, v := range m {
 		if c, ok := soft.ParseCriterion(k); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {

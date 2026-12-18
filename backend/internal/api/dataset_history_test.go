@@ -262,3 +262,44 @@ func nestedNumber(m map[string]any, key string, index int, field string) any {
 	row, _ := rows[index].(map[string]any)
 	return row[field]
 }
+
+func TestActiveSourceAndGuardedReplacement(t *testing.T) {
+	a := newTestAPI(t)
+	source := seed.PortableFromDataset(seed.Build(), "Synthetic source")
+	first := importPortable(t, a, source, "synthetic-source-chain")
+	var result struct {
+		Dataset          seed.PortableDataset `json:"dataset"`
+		DatasetVersionID int64                `json:"dataset_version_id"`
+		Period           string               `json:"academic_period"`
+	}
+	a.must(200, "GET", "/api/dataset/active-source", nil).decode(t, &result)
+	if result.DatasetVersionID != first.DatasetVersionID || result.Dataset.Name != source.Name || result.Period != "synthetic-source-chain" {
+		t.Fatalf("unexpected active source metadata")
+	}
+	if r := a.call(a.student, "GET", "/api/dataset/active-source", nil); r.code != 403 {
+		t.Fatalf("student access to active source = %d", r.code)
+	}
+	teachers, err := a.st.ListTeachers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.AddDatedTeacherBlock(t.Context(), db.AddDatedTeacherBlockParams{TeacherID: teachers[0].ID, Source: "council:synthetic", Date: "2027-01-15", Period: 1}); err != nil {
+		t.Fatal(err)
+	}
+	result.Dataset.Name = "updated source"
+	var next datasetImportResult
+	a.must(200, "POST", "/api/dataset", map[string]any{"confirm_replace": true, "academic_period": result.Period, "dataset": result.Dataset, "expected_dataset_version_id": first.DatasetVersionID}).decode(t, &next)
+	blocks, err := a.st.ListDatedTeacherBlocks(t.Context())
+	if err != nil || len(blocks) != 1 || blocks[0].Date != "2027-01-15" {
+		t.Fatalf("dated teacher constraint lost: %v", err)
+	}
+	teacher, err := a.st.GetTeacher(t.Context(), blocks[0].TeacherID)
+	if err != nil || teacher.FullName != teachers[0].FullName {
+		t.Fatal("dated constraint moved to another teacher")
+	}
+
+	r := a.must(409, "POST", "/api/dataset", map[string]any{"confirm_replace": true, "academic_period": result.Period, "dataset": source, "expected_dataset_version_id": first.DatasetVersionID})
+	if r.errCode() != "dataset_changed" || currentDatasetVersion(t, a) != next.DatasetVersionID {
+		t.Fatal("stale source preview overwrote newer dataset")
+	}
+}

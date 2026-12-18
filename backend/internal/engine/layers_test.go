@@ -64,3 +64,34 @@ func TestStudyFormLayerComposition(t *testing.T) {
 		}
 	}
 }
+
+func TestFilterSavedSemesterScheduleKeepsOnlyLayerAudience(t *testing.T) {
+	in := Input{Grid: domain.Grid{Days: 6, PeriodsPerDay: 7}, Teachers: []TeacherInput{{ID: 1, Name: "Teacher"}}, Groups: []Group{{ID: 1, Name: "FT", Size: 10, StudyForm: "full_time"}, {ID: 2, Name: "PT", Size: 10, StudyForm: "part_time"}}, Disciplines: []Discipline{{ID: 1, Name: "D"}}, Lessons: []LessonInput{
+		{ID: 1, Item: 1, Discipline: 1, Kind: "lecture", Teacher: 1, SemesterHours: 2, LocationKind: domain.Online, Audience: domain.Audience{domain.WholeGroup(1)}},
+		{ID: 2, Item: 2, Discipline: 1, Kind: "lecture", Teacher: 1, SemesterHours: 2, LocationKind: domain.Online, Audience: domain.Audience{domain.WholeGroup(2)}},
+	}}
+	p, err := NewProblem(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := SemesterConfig{Weeks: []int{1}, FirstCycle: "A", Rules: []SlotRule{{Group: 2, Days: []string{"MO"}, Allow: true}}}
+	s := NewSchedule(p)
+	s.Semester, err = BuildSemester(p, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := s.Semester.Plans[0].Assignment(domain.Slot{Day: domain.Monday, Period: 1}, None, s.Semester.Plans[0].Recurrence[0])
+	if err := s.Set(0, a); err != nil {
+		t.Fatal(err)
+	}
+	projected, err := FilterScheduleStudyForms(s, "full_time")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projected.P.Lessons) != 1 || len(projected.P.Groups) != 1 || projected.Assignment(0) != a || len(projected.Semester.Config.Rules) != 0 {
+		t.Fatal("layer projection lost assignment or retained another form")
+	}
+	if len(s.Semester.Config.Rules) != 1 {
+		t.Fatal("source snapshot mutated")
+	}
+}

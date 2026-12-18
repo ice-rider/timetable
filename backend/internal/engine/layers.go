@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
@@ -139,4 +140,65 @@ func availabilityInput(grid domain.Grid, availability []Availability) []SlotAvai
 		}
 	}
 	return out
+}
+
+// FilterSemesterConfig keeps only rules and fixed events belonging to a given
+// layer without mutating the source calendar snapshot.
+func FilterSemesterConfig(cfg SemesterConfig, p *Problem) SemesterConfig {
+	lessonIDs := make(map[domain.LessonID]bool, len(p.Lessons))
+	items := make(map[int64]bool)
+	groups := make(map[domain.GroupID]bool, len(p.Groups))
+	for _, lesson := range p.Lessons {
+		lessonIDs[lesson.ID] = true
+		items[lesson.Item] = true
+	}
+	for _, group := range p.Groups {
+		groups[group.ID] = true
+	}
+	cfg.Fixed = slices.DeleteFunc(slices.Clone(cfg.Fixed), func(f FixedLesson) bool { return !lessonIDs[f.Lesson] })
+	cfg.Alternating = slices.DeleteFunc(slices.Clone(cfg.Alternating), func(pair [2]int64) bool {
+		return !lessonIDs[domain.LessonID(pair[0])] || !lessonIDs[domain.LessonID(pair[1])]
+	})
+	cfg.StandaloneLabs = slices.DeleteFunc(slices.Clone(cfg.StandaloneLabs), func(id int64) bool { return !lessonIDs[domain.LessonID(id)] })
+	cfg.Rules = slices.DeleteFunc(slices.Clone(cfg.Rules), func(rule SlotRule) bool {
+		return rule.Item != 0 && !items[rule.Item] || rule.Group != 0 && !groups[rule.Group]
+	})
+	return cfg
+}
+
+// FilterScheduleStudyForms projects a saved cumulative schedule to its layer,
+// preserving stable lesson and room identifiers and the original calendar.
+func FilterScheduleStudyForms(source *Schedule, forms ...string) (*Schedule, error) {
+	p, err := FilterStudyForms(source.P, forms...)
+	if err != nil {
+		return nil, err
+	}
+	result := NewSchedule(p)
+	result.TeachingWeeks = slices.Clone(source.TeachingWeeks)
+	result.MissingReasons = maps.Clone(source.MissingReasons)
+	if source.Semester != nil {
+		result.Semester, err = BuildSemester(p, FilterSemesterConfig(source.Semester.Config, p))
+		if err != nil {
+			return nil, err
+		}
+		result.Semester.MoreDays = maps.Clone(source.Semester.MoreDays)
+	}
+	for i, lesson := range p.Lessons {
+		before, ok := source.P.LessonIndex(lesson.ID)
+		if !ok {
+			return nil, fmt.Errorf("missing lesson %d in source schedule", lesson.ID)
+		}
+		assignment := source.Assignment(before)
+		if assignment.Room != None {
+			r, ok := p.RoomIndex(source.P.Rooms[assignment.Room].ID)
+			if !ok {
+				return nil, fmt.Errorf("missing room in source schedule")
+			}
+			assignment.Room = r
+		}
+		if err := result.Set(int32(i), assignment); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }

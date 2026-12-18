@@ -13,6 +13,7 @@ import (
 type Querier interface {
 	AddCurriculumAudience(ctx context.Context, arg AddCurriculumAudienceParams) error
 	AddDatedTeacherBlock(ctx context.Context, arg AddDatedTeacherBlockParams) error
+	AddExternalTeacherBlock(ctx context.Context, arg AddExternalTeacherBlockParams) error
 	AddRoomDepartmentMember(ctx context.Context, arg AddRoomDepartmentMemberParams) error
 	AddTeacher(ctx context.Context, arg AddTeacherParams) error
 	AddTeacherDepartment(ctx context.Context, arg AddTeacherDepartmentParams) error
@@ -124,6 +125,8 @@ type Querier interface {
 	ListDepartments(ctx context.Context) ([]Department, error)
 	ListDepartmentsOfTeacher(ctx context.Context, teacherID int64) ([]string, error)
 	ListDisciplines(ctx context.Context) ([]Discipline, error)
+	ListExternalTeacherBlocks(ctx context.Context) ([]ExternalTeacherBlock, error)
+	ListExternalTeacherBlocksOf(ctx context.Context, teacherID int64) ([]ExternalTeacherBlock, error)
 	ListFaculties(ctx context.Context) ([]Faculty, error)
 	ListGroupCalendars(ctx context.Context) ([]GroupCalendar, error)
 	ListGroups(ctx context.Context) ([]Group, error)

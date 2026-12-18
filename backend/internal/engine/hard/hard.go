@@ -177,6 +177,9 @@ func relatedHardScope(s *engine.Schedule, a, b int32) bool {
 			return true
 		}
 	}
+	if s.Semester != nil && la.Discipline == lb.Discipline && lessonsShareStudents(s.P, la, lb) {
+		return true // order constraints span days within the teaching cycle
+	}
 	if pa.Slot.Day != pb.Slot.Day || pa.WeekMask()&pb.WeekMask() == 0 {
 		return false
 	}
@@ -226,7 +229,7 @@ func PlacementIssue(s *engine.Schedule, lesson int32, assignment engine.Assignme
 	if err := candidate.Set(lesson, assignment); err != nil {
 		return &Violation{Rule: H4Availability, Lessons: []int32{lesson}, Message: err.Error()}
 	}
-	violations := Involving(Check(candidate, Policy{H7Completeness: Off}), lesson)
+	violations := CheckInvolving(candidate, Policy{H7Completeness: Off}, lesson)
 	violations = slices.DeleteFunc(violations, func(v Violation) bool {
 		// Room type, capacity and equipment are candidate-domain filters in generation;
 		// placement validation is for dynamic resource conflicts and availability.
@@ -372,11 +375,12 @@ func (c *checker) conflicts() {
 }
 
 func sharedOnlinePEEvent(s *engine.Schedule, a, b int32) bool {
-	if s.Semester == nil || s.Semester.Plans[a].EventKind != "pe_online" || s.Semester.Plans[b].EventKind != "pe_online" {
-		return false
-	}
-	x, y := s.Assignment(a), s.Assignment(b)
-	return x.Slot.Day == y.Slot.Day && x.Slot.Period == y.Slot.Period && x.Slot.Parity == y.Slot.Parity && x.Weeks == y.Weeks && x.Length() == y.Length()
+	return sharedOnlinePEAssignments(s, a, s.Assignment(a), b, s.Assignment(b))
+}
+
+func sharedOnlinePEAssignments(s *engine.Schedule, a int32, x engine.Assignment, b int32, y engine.Assignment) bool {
+	return s.Semester != nil && s.Semester.Plans[a].EventKind == "pe_online" && s.Semester.Plans[b].EventKind == "pe_online" &&
+		x.Slot == y.Slot && x.Weeks == y.Weeks && x.Length() == y.Length()
 }
 
 func (c *checker) conflictViolation(k bucketKey, lessons []int32) Violation {

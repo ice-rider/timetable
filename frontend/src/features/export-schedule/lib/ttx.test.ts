@@ -87,6 +87,29 @@ describe('serializeSchedule', () => {
     )
   })
 
+  it('removes duplicate team members and audience entries before export', () => {
+    const base = schedule.lessons[0]!
+    const records = serializeSchedule({
+      ...schedule,
+      lessons: [{
+        ...base,
+        teacher_names: [' А. Примеров ', 'А. Примеров'],
+        audience: ['ГР-1', 'ГР-1'],
+        audience_members: [
+          { group: 'ГР-1', division: 'lab', part: 1 },
+          { group: 'ГР-1', division: 'lab', part: 1 },
+        ],
+      }],
+    }).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+
+    expect(records.filter(({ kind }) => kind === 'teacher')).toHaveLength(1)
+    expect(records.filter(({ kind }) => kind === 'group')).toHaveLength(1)
+    expect(records.at(-1)).toMatchObject({
+      teachers: ['А. Примеров'],
+      audience: [{ group: 'ГР-1', subgroup: 1, division: 'lab' }],
+    })
+  })
+
   it('refuses to export unplaced lessons as a complete timetable', () => {
     expect(() =>
       serializeSchedule({
@@ -110,6 +133,11 @@ it('exports both alternating blocks with their exact teaching weeks', () => {
   const base = schedule.lessons[0]!
   const batch = serializeSchedule({
     ...schedule,
+    periods_per_day: 2,
+    periods: [
+      ...schedule.periods,
+      { number: 2, starts_at: '10:10', ends_at: '11:40' },
+    ],
     teaching_weeks: [1, 2, 5, 6, 9, 10, 13, 14],
     lessons: [
       { ...base, id: 1, duration: 2, weeks: [1, 5, 9, 13], alternating_with: 2 },
@@ -125,3 +153,37 @@ it('exports both alternating blocks with their exact teaching weeks', () => {
     { id: 2, duration: 2, weeks: [2, 6, 10, 14], alternating_with: 1 },
   ])
 })
+
+it.each(['full_time', 'full_time_part_time', 'all_forms'] as const)(
+  'preserves normalized lesson data for the %s layer', (layer) => {
+    const base = schedule.lessons[0]!
+    const exported = serializeSchedule({
+      ...schedule,
+      layer,
+      teaching_weeks: [1, 2, 3, 4],
+      lessons: [{
+        ...base,
+        weeks: [1, 3],
+        duration: 1,
+        teacher_names: ['А. Примеров', 'Б. Примерова'],
+        teacher_mode: 'joint',
+        location_kind: 'shared_facility',
+        place: 'Учебный центр',
+        audience_members: [{ group: 'ГР-1', division: 'lab', part: 2 }],
+      }],
+    })
+    const lesson = exported.trim().split('\n')
+      .map((line) => JSON.parse(line) as { kind: string; id?: number; discipline?: string; teachers?: string[]; weeks?: number[]; duration?: number; audience?: { group: string; subgroup: number | null }[]; place?: string })
+      .find((record) => record.kind === 'lesson')
+
+    expect(lesson).toMatchObject({
+      id: base.id,
+      discipline: base.discipline,
+      teachers: ['А. Примеров', 'Б. Примерова'],
+      weeks: [1, 3],
+      duration: 1,
+      audience: [{ group: 'ГР-1', subgroup: 2 }],
+      place: 'shared_facility:Учебный центр',
+    })
+  },
+)

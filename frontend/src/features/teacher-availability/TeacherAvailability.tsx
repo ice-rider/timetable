@@ -6,7 +6,7 @@ type Status = 'available' | 'preferred' | 'undesired' | 'unavailable'
 type Parity = 'every' | 'odd' | 'even'
 type Entry = { day: number; period: number; parity: Parity; status: Exclude<Status, 'available'> }
 type Dated = { date: string; period: number; source?: string }
-type Availability = { entries: Entry[]; dated?: Dated[] }
+type Availability = { entries: Entry[]; dated?: Dated[]; external_blocks?: { day: number; period: number }[] }
 
 const statuses: Record<Status, string> = {
   available: 'Доступен',
@@ -87,6 +87,7 @@ function AvailabilityEditor({ path, initial, periods, onSave }: {
   }
   return <fieldset disabled={mutation.isPending}>
     <legend>Сетка доступности</legend>
+    {!!initial.external_blocks?.length && <p>Запреты из подтверждённых окон внешнего совместителя изменяются в разделе источников.</p>}
     <label>Недели <select value={parity} onChange={(event) => setParity(event.target.value as Parity)}>
       <option value="every">Все</option><option value="odd">A</option><option value="even">B</option>
     </select></label>
@@ -94,11 +95,13 @@ function AvailabilityEditor({ path, initial, periods, onSave }: {
       <thead><tr><th scope="col">Пара</th>{days.map((day) => <th scope="col" key={day}>{day}</th>)}</tr></thead>
       <tbody>{periods.map((number) => (
         <tr key={number}><th scope="row">{number}</th>{days.map((day, index) => (
-          <td key={day}><select aria-label={`${day}, пара ${number}`}
+          <td key={day}>{initial.external_blocks?.some((entry) => entry.day === index && entry.period === number)
+            ? <span title="Подтверждённое индивидуальное окно">Недоступен</span>
+            : <select aria-label={`${day}, пара ${number}`}
             value={entries.find((entry) => entry.day === index && entry.period === number && entry.parity === parity)?.status ?? 'available'}
             onChange={(event) => setSlot(index, number, event.target.value as Status)}>
             {(Object.keys(statuses) as Status[]).map((status) => <option key={status} value={status}>{statuses[status]}</option>)}
-          </select></td>
+          </select>}</td>
         ))}</tr>
       ))}</tbody>
     </table>

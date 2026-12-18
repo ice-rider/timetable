@@ -19,11 +19,13 @@ type RowReport struct {
 	Status           string   `json:"status"`
 	Codes            []string `json:"codes,omitempty"`
 	TeacherSourceRow int      `json:"teacher_source_row,omitempty"`
+	Blocking         bool     `json:"blocking,omitempty"`
 }
 
 type Result struct {
-	Dataset seed.PortableDataset `json:"dataset"`
-	Rows    []RowReport          `json:"rows"`
+	Dataset    seed.PortableDataset `json:"dataset"`
+	Rows       []RowReport          `json:"rows"`
+	CanReplace bool                 `json:"can_replace"`
 }
 
 type Options struct {
@@ -53,11 +55,12 @@ func Convert(wb *sheet.Workbook, base seed.PortableDataset, options Options) (Re
 	base.Subgroups = nil
 	base.Teachers = nil
 	base.TeacherAvail = nil
+	base.ExternalTeacherBlocks = nil
 	base.Disciplines = nil
 	base.CurriculumItems = nil
 	base.ExactWeeks = true
 	c := converter{
-		result:      Result{Dataset: base, Rows: make([]RowReport, 0, len(rows))},
+		result:      Result{Dataset: base, Rows: make([]RowReport, 0, len(rows)), CanReplace: true},
 		options:     options,
 		groups:      make(map[string]int),
 		teachers:    make(map[string]bool),
@@ -89,8 +92,15 @@ func Convert(wb *sheet.Workbook, base seed.PortableDataset, options Options) (Re
 		previousSubject = subject
 		if code := c.add(r, subject, event, effectiveTeachers, &report); code != "" {
 			report.Codes = append(report.Codes, code)
+			report.Blocking = code != "outside_curriculum" && code != "duplicate"
 		} else {
 			report.Status = "imported"
+		}
+		if slices.Contains(report.Codes, "partially_unparsed_teacher") {
+			report.Blocking = true
+		}
+		if report.Blocking {
+			c.result.CanReplace = false
 		}
 		c.result.Rows = append(c.result.Rows, report)
 	}
@@ -102,6 +112,9 @@ func Convert(wb *sheet.Workbook, base seed.PortableDataset, options Options) (Re
 	for key, total := range totals {
 		group := &c.result.Dataset.Groups[c.groups[key[0]]]
 		group.Size = max(group.Size, total)
+	}
+	if len(c.result.Dataset.CurriculumItems) == 0 {
+		c.result.CanReplace = false
 	}
 	return c.result, nil
 }
@@ -162,7 +175,7 @@ func (c *converter) add(r sourceRow, subject string, event []int, teacherText st
 		name := strings.Join(strings.Fields(strings.Trim(t[1], " ,;/")), " ")
 		if name != "" && !slices.Contains(ids, name) {
 			ids = append(ids, name)
-			teachers = append(teachers, seed.PortableTeacher{Key: name, FullName: name})
+			teachers = append(teachers, seed.PortableTeacher{Key: name, FullName: name, ShortName: name})
 		}
 	}
 	if len(ids) == 0 {
@@ -175,17 +188,28 @@ func (c *converter) add(r sourceRow, subject string, event []int, teacherText st
 		report.Codes = append(report.Codes, "unmapped_department")
 	}
 	division, element := r.division, r.element
+	assumedBySize := false
 	if division != "" && element == "" {
 		return "missing_division_element"
 	}
 	if division == "" && r.streamType == "ПГ" {
 		division = "Неназванное деление"
 		if element == "" {
-			element = strconv.Itoa(r.number)
-			report.Codes = append(report.Codes, "unnamed_subgroup")
+			assumedBySize = true
+			report.Codes = append(report.Codes, "unnamed_subgroup_assumed_by_size")
 		}
 	}
-	fingerprint, _ := json.Marshal([]any{r.stream, r.event, kind, ids, department, hours, division, element})
+	fingerprintElement := element
+	if assumedBySize {
+		// Keep distinct source workload rows even when their subgroup identity
+		// is the same. Equal subgroup sizes do not prove duplicate workload.
+		fingerprintElement = r.sheet + ":" + strconv.Itoa(r.number)
+		const assumption = "Временное допущение: неназванные подгруппы одной группы сопоставлены по одинаковой численности; требуется подтверждение заказчика."
+		if !slices.Contains(c.result.Dataset.SourceNotes, assumption) {
+			c.result.Dataset.SourceNotes = append(c.result.Dataset.SourceNotes, assumption)
+		}
+	}
+	fingerprint, _ := json.Marshal([]any{r.stream, r.event, kind, ids, department, hours, division, fingerprintElement})
 	if c.seen[string(fingerprint)] {
 		return "duplicate"
 	}
@@ -194,7 +218,11 @@ func (c *converter) add(r sourceRow, subject string, event []int, teacherText st
 	for _, e := range groups {
 		audience := seed.PortableAudience{Group: e.group, Division: division}
 		if division != "" {
-			groupDivision := [3]string{e.group, division, element}
+			groupElement := element
+			if assumedBySize {
+				groupElement = strconv.Itoa(e.size)
+			}
+			groupDivision := [3]string{e.group, division, groupElement}
 			part := c.divisions[groupDivision]
 			if part == 0 {
 				for existing, value := range c.divisions {

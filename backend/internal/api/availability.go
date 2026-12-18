@@ -28,13 +28,22 @@ type datedAvailability struct {
 	Source string `json:"source,omitempty"`
 }
 
+type externalAvailability struct {
+	Day    int16 `json:"day"`
+	Period int16 `json:"period"`
+}
+
 type availability struct {
-	Dated   []datedAvailability `json:"dated,omitempty"`
-	Entries []availabilityEntry `json:"entries"`
+	ExternalBlocks []externalAvailability `json:"external_blocks,omitempty"`
+	Dated          []datedAvailability    `json:"dated,omitempty"`
+	Entries        []availabilityEntry    `json:"entries"`
 }
 
 func (in *availability) validate() error {
 	var v validator
+	if in.ExternalBlocks != nil {
+		v.addf("external_blocks", "edit confirmed windows through the source import")
+	}
 	if in.Entries == nil {
 		v.addf("entries", "is required (use [] to clear)")
 	}
@@ -99,7 +108,13 @@ func teacherAvailability(ctx context.Context, q *db.Queries, id int64) (availabi
 		return availability{}, err
 	}
 	dated, err := q.ListDatedTeacherBlocksOf(ctx, id)
-	return availability{Dated: mapSlice(dated, func(a db.ListDatedTeacherBlocksOfRow) datedAvailability {
+	if err != nil {
+		return availability{}, err
+	}
+	external, err := q.ListExternalTeacherBlocksOf(ctx, id)
+	return availability{ExternalBlocks: mapSlice(external, func(a db.ExternalTeacherBlock) externalAvailability {
+		return externalAvailability{Day: a.Day, Period: a.Period}
+	}), Dated: mapSlice(dated, func(a db.ListDatedTeacherBlocksOfRow) datedAvailability {
 		return datedAvailability{Date: a.Date, Period: a.Period, Source: a.Source}
 	}), Entries: mapSlice(rows, func(a db.TeacherAvailability) availabilityEntry {
 		return availabilityEntry{Day: a.Day, Period: a.Period, Parity: a.Parity, Status: a.Status}

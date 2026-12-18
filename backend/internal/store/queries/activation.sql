@@ -51,7 +51,7 @@ DELETE FROM periods;
 
 -- name: LockWorkingProjection :exec
 LOCK TABLE additional_teachers, time_grid, periods, buildings, room_types, rooms, groups, subgroups, teachers,
-    disciplines, teacher_availability, room_availability, curriculum_items, curriculum_audience,
+    disciplines, teacher_availability, dated_teacher_blocks, teacher_departments, external_teacher_blocks, room_availability, curriculum_items, curriculum_audience,
     lessons, users IN SHARE ROW EXCLUSIVE MODE;
 
 -- name: GetVersionPeriod :one

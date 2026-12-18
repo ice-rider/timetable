@@ -164,3 +164,25 @@ func TestFirstYearFullTimeCuratorHourUsesMondayPeriodFive(t *testing.T) {
 		t.Fatalf("curator hour was not fixed to Monday period 5: %+v", plan)
 	}
 }
+
+func TestShortSemesterRetainsRequiredDoubleBlockOccurrences(t *testing.T) {
+	in := Input{
+		Grid: domain.Grid{Days: 5, PeriodsPerDay: 7}, Buildings: []Building{{ID: 1, Name: "B"}}, Rooms: []RoomInput{{ID: 1, Name: "R", Building: 1, Type: "lab", Capacity: 30}},
+		Teachers: []TeacherInput{{ID: 1, Name: "T"}}, Groups: []Group{{ID: 1, Name: "G", Size: 20}}, Disciplines: []Discipline{{ID: 1, Name: "D"}},
+	}
+	for i := 1; i <= 2; i++ {
+		in.Lessons = append(in.Lessons, LessonInput{ID: domain.LessonID(i), Item: 1, Discipline: 1, Kind: "lab", Teacher: 1, RoomType: "lab", SemesterHours: 64, Sequence: i, Audience: domain.Audience{domain.WholeGroup(1)}})
+	}
+	p, err := NewProblem(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	weeks := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+	s, err := BuildSemester(p, SemesterConfig{Weeks: weeks, FirstCycle: "A", CalendarWeekSubsets: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Plans[0].Hours+s.Plans[1].Hours != 64 || s.Plans[1].Duration != 2 {
+		t.Fatal("short semester discarded a required lab occurrence")
+	}
+}

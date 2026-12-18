@@ -90,6 +90,7 @@ var ruleTitles = map[hard.Rule]string{
 
 var criterionTitles = map[soft.Criterion]string{
 	soft.Gaps:                  "Окна",
+	soft.SubgroupGaps:          "Окна подгрупп",
 	soft.BuildingTransitions:   "Переходы между корпусами",
 	soft.TeacherCompactness:    "Учебные дни преподавателей",
 	soft.MinWorkingDays:        "Повторы дисциплины в один день",
@@ -390,7 +391,7 @@ func (r *Report) softCriteria(m *model, p *engine.Problem, s *engine.Schedule, c
 		w = *custom
 	}
 	unavailable := map[soft.Criterion]bool{soft.Preferences: true, soft.CapacityWaste: !m.capacityOK, soft.RoomCount: true}
-	for c := soft.Criterion(0); c < soft.NumCriteria; c++ {
+	for _, c := range soft.OrderedCriteria() {
 		cr := Criterion{Key: c.Key(), Title: criterionTitles[c], Value: total[c], Weight: w[c], Available: !unavailable[c]}
 		if cr.Available {
 			cr.Weighted = w[c] * float64(total[c])

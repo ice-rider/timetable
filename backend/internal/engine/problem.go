@@ -109,6 +109,8 @@ type Group struct {
 	Faculty        string
 	DepartmentKey  string
 	CalendarKey    string
+	VUCDay         string
+	VUCDayNote     string
 
 	ID   domain.GroupID
 	Name string

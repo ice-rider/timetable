@@ -26,6 +26,9 @@ func init() {
 
 func SemesterPlacementIssue(s *engine.Schedule, l int32, a engine.Assignment) string {
 	plan := s.Semester.Plans[l]
+	if err := s.CanSet(l, a); err != nil {
+		return err.Error()
+	}
 	if plan.Duration == 0 || a.Duration != plan.Duration || a.AlternatingWith != plan.Partner ||
 		!slices.Contains(plan.Recurrence, engine.Recurrence{Weeks: a.Weeks, Parity: a.Slot.Parity}) {
 		return "Длительность, учебные недели или связь подгрупп не соответствуют учебному плану"
@@ -42,9 +45,81 @@ func SemesterPlacementIssue(s *engine.Schedule, l int32, a engine.Assignment) st
 	return ""
 }
 
+// SemesterCandidateIssue checks the dynamic teacher and audience constraints of
+// a compiler-validated candidate against indexed placed lessons. Room occupancy
+// is checked separately by the generation attempt; the full checker remains the
+// independent validator of the resulting schedule.
+func SemesterCandidateIssue(s *engine.Schedule, l int32, a engine.Assignment, teachers, groups [][]int32) string {
+	if err := s.CanSet(l, a); err != nil {
+		return err.Error()
+	}
+	p := s.P
+	lesson := p.Lessons[l]
+	for _, t := range lesson.Teachers {
+		for _, cell := range a.AvailabilityCells(p.Grid) {
+			if p.TeacherAvail(t, cell) == engine.Unavailable {
+				return "Недоступен преподаватель"
+			}
+		}
+		days := uint8(1 << a.Slot.Day)
+		for _, other := range teachers[t] {
+			if other == l {
+				continue
+			}
+			b := s.Assignment(other)
+			if !b.Placed {
+				continue
+			}
+			if a.Overlaps(b) && !sharedOnlinePEAssignments(s, l, a, other, b) {
+				return "Занят преподаватель"
+			}
+			days |= 1 << b.Slot.Day
+		}
+		id := p.Teachers[t].ID
+		if bits.OnesCount8(days) > 4 && slices.Contains(s.Semester.Config.PartTime, id) && !s.Semester.MoreDays[id] {
+			return "более четырёх рабочих дней у совместителя"
+		}
+	}
+	c := checker{s: s, p: p}
+	for _, group := range c.lessonGroups(l) {
+		var sameDay []int32
+		for _, other := range groups[group] {
+			if other == l || !c.audiencesOverlapIn(l, other, group) {
+				continue
+			}
+			b := s.Assignment(other)
+			if !b.Placed {
+				continue
+			}
+			if a.Overlaps(b) {
+				return "Занята группа или подгруппа"
+			}
+			if a.Slot.Day == b.Slot.Day && a.Weeks&b.Weeks != 0 {
+				sameDay = append(sameDay, other)
+			}
+			if s.Semester.Config.RuleVersion < constraints.Current && BadOrder(s, l, a, other, b) {
+				return "Нарушен порядок занятий"
+			}
+		}
+		if len(DailyLimit(s, l, a, group, sameDay)) > 0 {
+			return "Превышено ограничение дневной нагрузки студента"
+		}
+	}
+	return ""
+}
+
 func (c *checker) semesterRules() {
 	s := c.s
 	reported := map[string]bool{}
+	byGroup := make([][]int32, len(s.P.Groups))
+	for i := range s.P.Lessons {
+		if !s.Assignment(int32(i)).Placed {
+			continue
+		}
+		for _, group := range c.lessonGroups(int32(i)) {
+			byGroup[group] = append(byGroup[group], int32(i))
+		}
+	}
 	for li := range s.P.Lessons {
 		l := int32(li)
 		if !c.include(l) {
@@ -70,8 +145,7 @@ func (c *checker) semesterRules() {
 		}
 		for _, g := range c.lessonGroups(l) {
 			var sameDay []int32
-			for oi := range s.P.Lessons {
-				o := int32(oi)
+			for _, o := range byGroup[g] {
 				b := s.Assignment(o)
 				if o == l || !b.Placed || !c.audiencesOverlapIn(l, o, g) {
 					continue

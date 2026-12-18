@@ -97,17 +97,18 @@ type Stats struct {
 // Optimizer runs stage B on one schedule. Run must not be called concurrently; Best may be
 // called from any goroutine.
 type Optimizer struct {
-	s     *engine.Schedule
-	p     *engine.Problem
-	g     *solver.Graph
-	opt   Options
-	w     soft.Weights
-	ev    *soft.Evaluator
-	chk   *checker
-	rng   *rand.Rand
-	pcg   *rand.PCG
-	base  []engine.Assignment
-	moves []int32 // lessons that may move (not pinned)
+	s        *engine.Schedule
+	p        *engine.Problem
+	g        *solver.Graph
+	opt      Options
+	w        soft.Weights
+	ev       *soft.Evaluator
+	chk      *checker
+	rng      *rand.Rand
+	pcg      *rand.PCG
+	base     []engine.Assignment
+	moves    []int32 // lessons that may move (not pinned)
+	gapMoves []int32
 
 	cur        float64 // current cost
 	curSoft    soft.Breakdown
@@ -322,6 +323,9 @@ func (o *Optimizer) Run(ctx context.Context) Stats {
 				break
 			}
 		}
+		if o.gapTargetCount() > 0 && o.gapTargetCount() <= 200 && (step == firstStep || step%2048 == 0) {
+			o.gapMoves = o.ev.GapLessons(o.s, o.w[soft.SubgroupGaps] > 0)
+		}
 		step++
 		m, ok := o.propose()
 		if !ok {
@@ -422,8 +426,22 @@ func (o *Optimizer) calibrate() float64 {
 // propose draws a random move: relocate (50%), swap (35%) or room change (15%). With a change
 // penalty, one move in ten instead puts a changed lesson back where the baseline has it:
 // random relocations almost never hit that exact slot and room.
+func (o *Optimizer) gapTargetCount() int {
+	count := 0
+	if o.w[soft.Gaps] > 0 {
+		count += o.curSoft[soft.Gaps]
+	}
+	if o.w[soft.SubgroupGaps] > 0 {
+		count += o.curSoft[soft.SubgroupGaps]
+	}
+	return count
+}
+
 func (o *Optimizer) propose() (move.Move, bool) {
 	l := o.moves[o.rng.IntN(len(o.moves))]
+	if len(o.gapMoves) > 0 && o.gapTargetCount() > 0 && o.gapTargetCount() <= 200 && o.rng.IntN(2) == 0 {
+		l = o.gapMoves[o.rng.IntN(len(o.gapMoves))]
+	}
 	a := o.s.Assignment(l)
 	if (o.opt.ChangePenalty > 0 || o.opt.LayeredChangeCost) && o.rng.IntN(10) == 0 {
 		if b := o.base[l]; differs(a, b) && b.Placed {

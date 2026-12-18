@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addExternalTeacherBlock = `-- name: AddExternalTeacherBlock :exec
+INSERT INTO external_teacher_blocks (teacher_id, day, period) VALUES ($1, $2, $3)
+ON CONFLICT DO NOTHING
+`
+
+type AddExternalTeacherBlockParams struct {
+	TeacherID int64
+	Day       int16
+	Period    int16
+}
+
+func (q *Queries) AddExternalTeacherBlock(ctx context.Context, arg AddExternalTeacherBlockParams) error {
+	_, err := q.db.Exec(ctx, addExternalTeacherBlock, arg.TeacherID, arg.Day, arg.Period)
+	return err
+}
+
 const clearRoomAvailability = `-- name: ClearRoomAvailability :exec
 DELETE FROM room_availability WHERE room_id = $1
 `
@@ -57,7 +73,7 @@ func (q *Queries) CreateDiscipline(ctx context.Context, name string) (Discipline
 }
 
 const createGroup = `-- name: CreateGroup :one
-INSERT INTO groups (name, course, size, study_form, education_level, program, faculty, department_key, calendar_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key
+INSERT INTO groups (name, course, size, study_form, education_level, program, faculty, department_key, calendar_key, vuc_day, vuc_day_note) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key, vuc_day, vuc_day_note
 `
 
 type CreateGroupParams struct {
@@ -70,6 +86,8 @@ type CreateGroupParams struct {
 	Faculty        string
 	DepartmentKey  string
 	CalendarKey    string
+	VucDay         string
+	VucDayNote     string
 }
 
 func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) (Group, error) {
@@ -83,6 +101,8 @@ func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) (Group
 		arg.Faculty,
 		arg.DepartmentKey,
 		arg.CalendarKey,
+		arg.VucDay,
+		arg.VucDayNote,
 	)
 	var i Group
 	err := row.Scan(
@@ -96,6 +116,8 @@ func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) (Group
 		&i.Faculty,
 		&i.DepartmentKey,
 		&i.CalendarKey,
+		&i.VucDay,
+		&i.VucDayNote,
 	)
 	return i, err
 }
@@ -273,7 +295,7 @@ func (q *Queries) GetDiscipline(ctx context.Context, id int64) (Discipline, erro
 }
 
 const getGroup = `-- name: GetGroup :one
-SELECT id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key FROM groups WHERE id = $1
+SELECT id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key, vuc_day, vuc_day_note FROM groups WHERE id = $1
 `
 
 func (q *Queries) GetGroup(ctx context.Context, id int64) (Group, error) {
@@ -290,6 +312,8 @@ func (q *Queries) GetGroup(ctx context.Context, id int64) (Group, error) {
 		&i.Faculty,
 		&i.DepartmentKey,
 		&i.CalendarKey,
+		&i.VucDay,
+		&i.VucDayNote,
 	)
 	return i, err
 }
@@ -385,8 +409,56 @@ func (q *Queries) ListDisciplines(ctx context.Context) ([]Discipline, error) {
 	return items, nil
 }
 
+const listExternalTeacherBlocks = `-- name: ListExternalTeacherBlocks :many
+SELECT teacher_id, day, period FROM external_teacher_blocks ORDER BY teacher_id, day, period
+`
+
+func (q *Queries) ListExternalTeacherBlocks(ctx context.Context) ([]ExternalTeacherBlock, error) {
+	rows, err := q.db.Query(ctx, listExternalTeacherBlocks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExternalTeacherBlock{}
+	for rows.Next() {
+		var i ExternalTeacherBlock
+		if err := rows.Scan(&i.TeacherID, &i.Day, &i.Period); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExternalTeacherBlocksOf = `-- name: ListExternalTeacherBlocksOf :many
+SELECT teacher_id, day, period FROM external_teacher_blocks WHERE teacher_id = $1 ORDER BY day, period
+`
+
+func (q *Queries) ListExternalTeacherBlocksOf(ctx context.Context, teacherID int64) ([]ExternalTeacherBlock, error) {
+	rows, err := q.db.Query(ctx, listExternalTeacherBlocksOf, teacherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExternalTeacherBlock{}
+	for rows.Next() {
+		var i ExternalTeacherBlock
+		if err := rows.Scan(&i.TeacherID, &i.Day, &i.Period); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGroups = `-- name: ListGroups :many
-SELECT id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key FROM groups ORDER BY name
+SELECT id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key, vuc_day, vuc_day_note FROM groups ORDER BY name
 `
 
 func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
@@ -409,6 +481,8 @@ func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
 			&i.Faculty,
 			&i.DepartmentKey,
 			&i.CalendarKey,
+			&i.VucDay,
+			&i.VucDayNote,
 		); err != nil {
 			return nil, err
 		}
@@ -698,7 +772,7 @@ func (q *Queries) UpdateDiscipline(ctx context.Context, arg UpdateDisciplinePara
 }
 
 const updateGroup = `-- name: UpdateGroup :one
-UPDATE groups SET name = $2, course = $3, size = $4, study_form = $5, education_level = $6, program = $7, faculty = $8, department_key = $9, calendar_key = $10 WHERE id = $1 RETURNING id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key
+UPDATE groups SET name = $2, course = $3, size = $4, study_form = $5, education_level = $6, program = $7, faculty = $8, department_key = $9, calendar_key = $10, vuc_day = $11, vuc_day_note = $12 WHERE id = $1 RETURNING id, name, course, size, study_form, education_level, program, faculty, department_key, calendar_key, vuc_day, vuc_day_note
 `
 
 type UpdateGroupParams struct {
@@ -712,6 +786,8 @@ type UpdateGroupParams struct {
 	Faculty        string
 	DepartmentKey  string
 	CalendarKey    string
+	VucDay         string
+	VucDayNote     string
 }
 
 func (q *Queries) UpdateGroup(ctx context.Context, arg UpdateGroupParams) (Group, error) {
@@ -726,6 +802,8 @@ func (q *Queries) UpdateGroup(ctx context.Context, arg UpdateGroupParams) (Group
 		arg.Faculty,
 		arg.DepartmentKey,
 		arg.CalendarKey,
+		arg.VucDay,
+		arg.VucDayNote,
 	)
 	var i Group
 	err := row.Scan(
@@ -739,6 +817,8 @@ func (q *Queries) UpdateGroup(ctx context.Context, arg UpdateGroupParams) (Group
 		&i.Faculty,
 		&i.DepartmentKey,
 		&i.CalendarKey,
+		&i.VucDay,
+		&i.VucDayNote,
 	)
 	return i, err
 }

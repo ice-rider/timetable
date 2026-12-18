@@ -166,5 +166,11 @@ func verify(ctx context.Context, args []string) error {
 		"hard_violations": result.HardViolations, "missing_reason_counts": result.MissingReasonCounts, "saturday_pairs": result.SaturdayPairs, "optional_saturday_pairs": result.OptionalSaturdayPairs,
 		"duration": result.Duration, "peak_rss_kib": peakRSS(), "soft_penalty": result.SoftPenalty,
 	}
-	return saveLocal(*input, fmt.Sprintf("result-%d.json", *workers), metrics)
+	if err := saveLocal(*input, fmt.Sprintf("result-%d.json", *workers), metrics); err != nil {
+		return err
+	}
+	if !result.Ready {
+		return errors.New("semester verification did not produce an approvable schedule; see the local result report")
+	}
+	return nil
 }

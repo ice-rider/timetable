@@ -112,6 +112,40 @@ describe('scheduleExcelExport', () => {
     expect(reopened.getWorksheet('ГР-2')?.getCell('F6').value).toBe('Физика')
   })
 
+  it('stores canonical escaped TTX in the hidden round-trip column, including reserved-all teams and places', async () => {
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(await serializeScheduleExcel({
+      ...schedule,
+      name: 'План "весна" & лето',
+      lessons: [{
+        ...schedule.lessons[2]!,
+        teacher: 'Руководитель',
+        teacher_names: ['Руководитель', 'Ассистент'],
+        teacher_mode: 'reserved_all',
+        location_kind: 'shared_facility',
+        place: 'Центр "Наука" & практика',
+      }],
+    }))
+
+    const sheet = workbook.getWorksheet('ГР-2')!
+    expect(sheet.getColumn(27).hidden).toBe(true)
+    expect(sheet.getCell('AA1').value).toBe('TIMETABLE_TTX_ROUNDTRIP_V1')
+    const records = [2, 3, 4, 5, 6, 7, 8, 9].map((row) => JSON.parse(String(sheet.getCell(`AA${row}`).value)))
+    expect(records[0]).toMatchObject({ title: 'План "весна" & лето' })
+    expect(records.at(-1)).toMatchObject({
+      teachers: ['Руководитель', 'Ассистент'],
+      place: 'shared_facility:Центр "Наука" & практика',
+    })
+    expect(String(sheet.getCell('H6').value)).toContain('все резервируют пару')
+  })
+
+  it('rejects round-trip rows that exceed Excel cell capacity', () => {
+    expect(() => createStudentScheduleWorkbook({
+      ...schedule,
+      lessons: [{ ...schedule.lessons[0]!, discipline: 'x'.repeat(32_768) }],
+    })).toThrow('слишком велики для ячейки Excel')
+  })
+
   it('refuses to export unplaced lessons as a complete student timetable', () => {
     expect(() =>
       createStudentScheduleWorkbook({

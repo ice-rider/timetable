@@ -103,40 +103,60 @@ func needsMoreDays(ctx context.Context, tasks []compiler.Task) bool {
 }
 
 type semesterAttempt struct {
-	s        *engine.Schedule
-	teachers [][]int32
+	s         *engine.Schedule
+	teachers  [][]int32
+	groups    [][]int32
+	roomWeeks [][]uint64
 }
 
 func newSemesterAttempt(p *engine.Problem, sem *engine.Semester) *semesterAttempt {
 	s := engine.NewSchedule(p)
 	s.Semester = sem
-	return &semesterAttempt{s: s, teachers: make([][]int32, len(p.Teachers))}
+	roomWeeks := make([][]uint64, len(p.Rooms))
+	for i := range roomWeeks {
+		roomWeeks[i] = make([]uint64, p.Grid.TimeCount())
+	}
+	return &semesterAttempt{s: s, teachers: make([][]int32, len(p.Teachers)), groups: make([][]int32, len(p.Groups)), roomWeeks: roomWeeks}
 }
 
 func (a *semesterAttempt) place(l int32, v engine.Assignment) {
-	_ = a.s.Set(l, v)
+	if err := a.s.Set(l, v); err != nil {
+		return
+	}
+	if v.Room != engine.None {
+		for offset := range v.Length() {
+			slot := v.Slot
+			slot.Period += uint8(offset)
+			a.roomWeeks[v.Room][a.s.P.Grid.TimeIndex(slot)] |= v.WeekMask()
+		}
+	}
 	for _, t := range a.s.P.Lessons[l].Teachers {
 		a.teachers[t] = append(a.teachers[t], l)
 	}
+	for _, unit := range a.s.P.Lessons[l].Units {
+		group := a.s.P.Units[unit].Group
+		entries := a.groups[group]
+		if len(entries) == 0 || entries[len(entries)-1] != l {
+			a.groups[group] = append(entries, l)
+		}
+	}
+}
+
+// roomFree checks exact-week occupancy after compiler.Compile has validated
+// static room suitability and availability for this candidate.
+func (a *semesterAttempt) roomFree(room int32, v engine.Assignment) bool {
+	for offset := range v.Length() {
+		slot := v.Slot
+		slot.Period += uint8(offset)
+		if a.roomWeeks[room][a.s.P.Grid.TimeIndex(slot)]&v.WeekMask() != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *semesterAttempt) placementIssue(l int32, v engine.Assignment) string {
-	s, p := a.s, a.s.P
-	if issue := hard.PlacementIssue(s, l, v); issue != nil {
-		return issue.Rule.String() + ": " + issue.Message
-	}
-	for _, teacher := range p.Lessons[l].Teachers {
-		days := uint8(1 << v.Slot.Day)
-		for _, o := range a.teachers[teacher] {
-			b := s.Assignment(o)
-			days |= 1 << b.Slot.Day
-		}
-		t := p.Teachers[teacher].ID
-		if bits.OnesCount8(days) > 4 && slices.Contains(s.Semester.Config.PartTime, t) && !s.Semester.MoreDays[t] {
-			return "более четырёх рабочих дней у совместителя"
-		}
-	}
-	return ""
+	return hard.SemesterCandidateIssue(a.s, l, v, a.teachers, a.groups)
 }
 
 func (a *semesterAttempt) selectRooms(task compiler.Task, slot compiler.Candidate, rng *rand.Rand) ([2]engine.Assignment, string) {
@@ -163,7 +183,7 @@ func (a *semesterAttempt) selectRooms(task compiler.Task, slot compiler.Candidat
 		for j := range rooms {
 			r := rooms[(start+j)%len(rooms)]
 			chosen[i].Room = r
-			if hard.PlacementIssue(a.s, l, chosen[i]) == nil {
+			if a.roomFree(r, chosen[i]) {
 				break
 			}
 			chosen[i].Room = engine.None
@@ -230,7 +250,7 @@ func (a *semesterAttempt) choose(task compiler.Task, slot compiler.Candidate, rn
 // chooseWithLayerRepair tries a bounded local displacement set when a new task
 // conflicts with previously placed, movable lessons. It accepts the move only if
 // every displaced parent task can be reinserted and no prior load is lost.
-func chooseWithLayerRepair(a *semesterAttempt, task compiler.Task, slot compiler.Candidate, all []compiler.Task, baseline []engine.Assignment, saturday bool, rng *rand.Rand) (*semesterAttempt, bool) {
+func chooseWithLayerRepair(ctx context.Context, a *semesterAttempt, task compiler.Task, slot compiler.Candidate, all []compiler.Task, baseline []engine.Assignment, saturday bool, rng *rand.Rand) (*semesterAttempt, bool) {
 	taskByLesson := make([]int, len(a.s.P.Lessons))
 	for i := range taskByLesson {
 		taskByLesson[i] = -1
@@ -248,6 +268,9 @@ func chooseWithLayerRepair(a *semesterAttempt, task compiler.Task, slot compiler
 	removed := make(map[int]bool)
 	var displaced []int
 	for range len(all) {
+		if ctx.Err() != nil {
+			return nil, false
+		}
 		probe := cloneSemesterAttempt(a, taskByLesson, removed)
 		candidate := slot
 		valid := true
@@ -272,7 +295,7 @@ func chooseWithLayerRepair(a *semesterAttempt, task compiler.Task, slot compiler
 		}
 		incoming := task.Lessons[:task.Count]
 		blockers := map[int]bool{}
-		for _, violation := range hard.Involving(hard.Check(probe.s, hard.Policy{hard.H7Completeness: hard.Off}), incoming...) {
+		for _, violation := range hard.CheckInvolving(probe.s, hard.Policy{hard.H7Completeness: hard.Off}, incoming...) {
 			if violation.Strictness != hard.Hard {
 				continue
 			}
@@ -325,6 +348,9 @@ func chooseWithLayerRepair(a *semesterAttempt, task compiler.Task, slot compiler
 		return x - y
 	})
 	for _, index := range displaced {
+		if ctx.Err() != nil {
+			return nil, false
+		}
 		displacedTask := all[index]
 		options := slices.Clone(displacedTask.Options)
 		slices.SortStableFunc(options, func(x, y compiler.Candidate) int {
@@ -332,13 +358,15 @@ func chooseWithLayerRepair(a *semesterAttempt, task compiler.Task, slot compiler
 		})
 		inserted := false
 		for _, option := range options {
+			if ctx.Err() != nil {
+				return nil, false
+			}
 			if !saturday && displacedTask.Weekday && option.Assignments[0].Slot.Day == domain.Saturday {
 				continue
 			}
 			option = preferBaselineRooms(displacedTask, baseline, option)
-			candidateAttempt := cloneSemesterAttempt(trial, taskByLesson, nil)
-			if candidateAttempt.choose(displacedTask, option, nil) {
-				trial, inserted = candidateAttempt, true
+			if trial.choose(displacedTask, option, nil) {
+				inserted = true
 				break
 			}
 		}
@@ -461,13 +489,7 @@ func evaluateSemester(a *semesterAttempt, tasks []compiler.Task, evaluator *soft
 			}
 		}
 	}
-	for group := range a.s.P.Groups {
-		var lessons []int32
-		for li, lesson := range a.s.P.Lessons {
-			if slices.ContainsFunc(lesson.Units, func(unit int32) bool { return a.s.P.Units[unit].Group == int32(group) }) {
-				lessons = append(lessons, int32(li))
-			}
-		}
+	for _, lessons := range a.groups {
 		var periods [52][5]int
 		for _, l := range lessons {
 			v := a.s.Assignment(l)
@@ -487,7 +509,7 @@ func evaluateSemester(a *semesterAttempt, tasks []compiler.Task, evaluator *soft
 	return b
 }
 
-func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester, tasks []compiler.Task, opt Options, seed uint64, saturday bool) semesterBest {
+func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester, tasks []compiler.Task, opt Options, seed uint64, saturday bool, warm []engine.Assignment) semesterBest {
 	rng := rand.New(rand.NewPCG(seed, seed^0x9E3779B97F4A7C15))
 	order := slices.Clone(tasks)
 	weights := soft.DefaultWeights()
@@ -497,10 +519,21 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 	var best semesterBest
 	var attempts int64
 	evaluator := soft.NewWithHistory(p, opt.HistoricalPreferences)
+	hasParent := slices.ContainsFunc(opt.InitialAssignments, func(a engine.Assignment) bool { return a.Placed })
 	for best.s == nil || ctx.Err() == nil && (opt.MaxSteps <= 0 || attempts < opt.MaxSteps) {
 		a := newSemesterAttempt(p, sem)
+		if attempts == 0 {
+			for l, assignment := range warm {
+				if assignment.Placed {
+					a.place(int32(l), assignment)
+				}
+			}
+		}
 		for l, assignment := range opt.InitialAssignments {
-			if l >= len(p.Lessons) || !assignment.Placed || hard.SemesterPlacementIssue(a.s, int32(l), assignment) != "" || hard.PlacementIssue(a.s, int32(l), assignment) != nil {
+			if l >= len(p.Lessons) || !assignment.Placed || a.s.Assignment(int32(l)).Placed || hard.SemesterPlacementIssue(a.s, int32(l), assignment) != "" || a.placementIssue(int32(l), assignment) != "" {
+				continue
+			}
+			if assignment.Room != engine.None && (!a.roomFree(assignment.Room, assignment) || slices.ContainsFunc(assignment.AvailabilityCells(p.Grid), func(cell int) bool { return p.RoomAvail(assignment.Room, cell) == engine.Unavailable })) {
 				continue
 			}
 			a.place(int32(l), assignment)
@@ -554,15 +587,32 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 				if a.choose(task, option, rng) {
 					break
 				}
-				newLayerTask := true
-				for _, lesson := range task.Lessons[:task.Count] {
-					if int(lesson) < len(opt.InitialAssignments) && opt.InitialAssignments[lesson].Placed {
-						newLayerTask = false
+
+			}
+		}
+		// Fill every directly available slot before spending time moving parent
+		// placements. Expensive repair of a single task must not starve later ones.
+		if hasParent && ctx.Err() == nil {
+			for _, task := range order {
+				if ctx.Err() != nil {
+					break
+				}
+				if len(task.Options) == 0 || task.Fixed || a.s.Assignment(task.Lessons[0]).Placed {
+					continue
+				}
+				if slices.ContainsFunc(task.Lessons[:task.Count], func(l int32) bool { return int(l) < len(opt.InitialAssignments) && opt.InitialAssignments[l].Placed }) {
+					continue
+				}
+				start := rng.IntN(len(task.Options))
+				for i := range min(4, len(task.Options)) {
+					if ctx.Err() != nil {
 						break
 					}
-				}
-				if newLayerTask {
-					if repaired, ok := chooseWithLayerRepair(a, task, option, tasks, opt.InitialAssignments, saturday, rng); ok {
+					option := task.Options[(start+i)%len(task.Options)]
+					if !saturday && task.Weekday && option.Assignments[0].Slot.Day == domain.Saturday {
+						continue
+					}
+					if repaired, ok := chooseWithLayerRepair(ctx, a, task, option, tasks, opt.InitialAssignments, saturday, rng); ok {
 						a = repaired
 						break
 					}
@@ -582,7 +632,7 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 	return best
 }
 
-func diagnoseUnplaced(s *engine.Schedule, tasks []compiler.Task) map[domain.LessonID]string {
+func diagnoseUnplaced(ctx context.Context, s *engine.Schedule, tasks []compiler.Task) map[domain.LessonID]string {
 	attempt := newSemesterAttempt(s.P, s.Semester)
 	for l, a := range s.Assignments() {
 		if a.Placed && (a.Room != engine.None || !s.LessonRequiresRoom(int32(l))) {
@@ -609,6 +659,10 @@ func diagnoseUnplaced(s *engine.Schedule, tasks []compiler.Task) map[domain.Less
 		} else {
 			var causes []string
 			for _, option := range task.Options {
+				if ctx.Err() != nil {
+					reason = "Поиск завершился до размещения блока; подробная диагностика занятости ограничена по времени"
+					break
+				}
 				_, why := attempt.selectRooms(task, option, nil)
 				if why == "" {
 					reason = "Поиск завершился до размещения блока. В текущем варианте есть допустимый слот"
@@ -674,11 +728,13 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 	}
 	workers := resolveParallelism(opt.Parallelism)
 	var totalSteps int64
-	run := func(phase context.Context, saturday bool) semesterBest {
+	run := func(phase context.Context, saturday bool, warm []engine.Assignment) semesterBest {
 		result := make([]chan semesterBest, workers)
 		for i := range result {
 			result[i] = make(chan semesterBest, 1)
-			go func(i int) { result[i] <- semesterWorker(phase, p, sem, tasks, opt, opt.Seed+uint64(i), saturday) }(i)
+			go func(i int) {
+				result[i] <- semesterWorker(phase, p, sem, tasks, opt, opt.Seed+uint64(i), saturday, warm)
+			}(i)
 		}
 		var best semesterBest
 		for _, ch := range result {
@@ -719,7 +775,7 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 		opt.Seed = saved.NextSeed - uint64(workers)
 	} else {
 		weekday, cancel := context.WithDeadline(ctx, batchEnd(weekdaysEnd))
-		best = run(weekday, false)
+		best = run(weekday, false, nil)
 		cancel()
 	}
 	for {
@@ -760,7 +816,7 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 			limit = weekdaysEnd
 		}
 		next, stop := context.WithDeadline(ctx, batchEnd(limit))
-		b := run(next, !weekdaysOnly && best.missing > 0)
+		b := run(next, !weekdaysOnly && best.missing > 0, best.s.Assignments())
 		stop()
 		if b.better(best) {
 			best = b
@@ -770,7 +826,11 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 		}
 	}
 	sch := best.s
-	sch.MissingReasons = diagnoseUnplaced(sch, tasks)
+	// Saving the best schedule must not wait for an unbounded secondary search over
+	// every remaining candidate after the primary generation budget expires.
+	diagnosisCtx, cancelDiagnosis := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	sch.MissingReasons = diagnoseUnplaced(diagnosisCtx, sch, tasks)
+	cancelDiagnosis()
 	reasonCounts := map[string]int{}
 	for _, reason := range sch.MissingReasons {
 		reasonCounts[reason]++

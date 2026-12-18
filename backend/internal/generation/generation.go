@@ -27,6 +27,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
 	"github.com/istu-pro-dev/timetable/backend/internal/history/preferences"
+	"github.com/istu-pro-dev/timetable/backend/internal/seed"
 	"github.com/istu-pro-dev/timetable/backend/internal/solver"
 	"github.com/istu-pro-dev/timetable/backend/internal/solver/layered"
 	"github.com/istu-pro-dev/timetable/backend/internal/solver/stageb"
@@ -320,6 +321,23 @@ func (s *Service) Generate(
 		}
 	}
 	opt.Weights = &weights
+	// Exact-week imports must select the semester solver in production even
+	// when the server was started without a private configuration file.
+	importedCalendar := false
+	if opt.Semester == nil && os.Getenv("TIMETABLE_SEMESTER_CONFIG") == "" && version.Valid {
+		source, err := seed.ReadPortableVersion(loadCtx, s.st, version.Int64)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Result{}, fmt.Errorf("load semester source metadata: %w", err)
+		}
+		if err == nil && source.ExactWeeks {
+			opt.Semester = &engine.SemesterConfig{Weeks: make([]int, source.SemesterWeeks), FirstCycle: "A"}
+			for i := range opt.Semester.Weeks {
+				opt.Semester.Weeks[i] = i + 1
+			}
+			opt.Semester.CalendarWeekSubsets = true
+			importedCalendar = true
+		}
+	}
 	var solved *Solved
 	if opt.VUCVersionID > 0 && opt.Semester == nil && os.Getenv("TIMETABLE_SEMESTER_CONFIG") == "" {
 		return Result{}, errors.New("a pinned VUC day requires exact-week generation")
@@ -364,6 +382,9 @@ func (s *Service) Generate(
 				cfg.GroupCalendars[row.Key] = c
 			}
 		}
+		if importedCalendar {
+			applyImportedCalendars(&cfg, p)
+		}
 		if cfg.RuleVersion == 0 {
 			cfg.RuleVersion = constraints.Current
 			if opt.Restore != nil {
@@ -375,7 +396,7 @@ func (s *Service) Generate(
 			}
 		}
 		if opt.Layer != "" {
-			cfg = filterSemesterConfig(cfg, p)
+			cfg = engine.FilterSemesterConfig(cfg, p)
 		}
 		if err := s.prepareSearch(ctx, actor, p, &cfg, &opt); err != nil {
 			return Result{}, err
@@ -402,6 +423,9 @@ func (s *Service) Generate(
 			solved.Result.ChangesFromFirstLayer = layered.Compare(p, opt.ReferenceAssignments, solved.Schedule.Assignments())
 		}
 		for i, assignment := range solved.Schedule.Assignments() {
+			if solved.Schedule.Semester != nil && solved.Schedule.Semester.Plans[i].Duration == 0 {
+				continue
+			}
 			if !assignment.Placed {
 				solved.Result.RemainingLessonIDs = append(solved.Result.RemainingLessonIDs, int64(p.Lessons[i].ID))
 			}
@@ -434,20 +458,30 @@ func (s *Service) Generate(
 	return solved.Result, nil
 }
 
-func filterSemesterConfig(cfg engine.SemesterConfig, p *engine.Problem) engine.SemesterConfig {
-	lessonIDs := make(map[domain.LessonID]bool, len(p.Lessons))
-	items := map[int64]bool{}
-	for _, lesson := range p.Lessons {
-		lessonIDs[lesson.ID] = true
-		items[lesson.Item] = true
+// applyImportedCalendars builds the common numbered week axis from the calendars
+// of groups participating in this run. Different date axes remain a draft.
+func applyImportedCalendars(cfg *engine.SemesterConfig, p *engine.Problem) {
+	weeks := make(map[int]bool)
+	firstCycle := ""
+	firstWeek := 53
+	for _, group := range p.Groups {
+		c, ok := cfg.GroupCalendars[group.CalendarKey]
+		if !ok {
+			continue
+		}
+		if len(c.Weeks) > 0 && c.Weeks[0] < firstWeek {
+			firstWeek = c.Weeks[0]
+			firstCycle = c.FirstCycle
+		}
+		for _, week := range c.Weeks {
+			weeks[week] = true
+		}
 	}
-	cfg.Fixed = slices.DeleteFunc(cfg.Fixed, func(f engine.FixedLesson) bool { return !lessonIDs[f.Lesson] })
-	cfg.Alternating = slices.DeleteFunc(cfg.Alternating, func(pair [2]int64) bool {
-		return !lessonIDs[domain.LessonID(pair[0])] || !lessonIDs[domain.LessonID(pair[1])]
-	})
-	cfg.StandaloneLabs = slices.DeleteFunc(cfg.StandaloneLabs, func(id int64) bool { return !lessonIDs[domain.LessonID(id)] })
-	cfg.Rules = slices.DeleteFunc(cfg.Rules, func(rule engine.SlotRule) bool { return rule.Item != 0 && !items[rule.Item] })
-	return cfg
+	if len(weeks) == 0 {
+		return
+	}
+	cfg.Weeks = slices.Sorted(maps.Keys(weeks))
+	cfg.FirstCycle = firstCycle
 }
 
 // Solve runs feasibility and optimization stages in memory, reporting the best-so-far result.
@@ -811,7 +845,7 @@ func SoftCriterias(p *engine.Problem, sch *engine.Schedule, w soft.Weights, hist
 	}
 	breakdown := soft.NewWithHistory(p, historyPreferences).Full(sch)
 	out := make([]SoftCriterion, 0, soft.NumCriteria)
-	for c := soft.Criterion(0); c < soft.NumCriteria; c++ {
+	for _, c := range soft.OrderedCriteria() {
 		value := float64(breakdown[c])
 		weight := float64(w[c])
 		out = append(out, SoftCriterion{
@@ -826,6 +860,8 @@ func criterionTitle(c soft.Criterion) string {
 	switch c {
 	case soft.Gaps:
 		return "Окна"
+	case soft.SubgroupGaps:
+		return "Окна подгрупп"
 	case soft.BuildingTransitions:
 		return "Переходы между корпусами"
 	case soft.TeacherCompactness:

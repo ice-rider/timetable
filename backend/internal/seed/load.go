@@ -165,7 +165,7 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 	}
 	groups := make([]int64, len(d.Groups))
 	for i, g := range d.Groups {
-		row, err := q.CreateGroup(ctx, db.CreateGroupParams{StudyForm: g.StudyForm, EducationLevel: g.EducationLevel, Program: g.Program, Faculty: g.Faculty, DepartmentKey: g.DepartmentKey, CalendarKey: g.CalendarKey, Name: g.Name, Course: int16(g.Course), Size: int32(g.Size)})
+		row, err := q.CreateGroup(ctx, db.CreateGroupParams{StudyForm: g.StudyForm, EducationLevel: g.EducationLevel, Program: g.Program, Faculty: g.Faculty, DepartmentKey: g.DepartmentKey, CalendarKey: g.CalendarKey, VucDay: g.VUCDay, VucDayNote: g.VUCDayNote, Name: g.Name, Course: int16(g.Course), Size: int32(g.Size)})
 		if err != nil {
 			return fmt.Errorf("group %s: %w", g.Name, err)
 		}
@@ -199,6 +199,11 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 			TeacherID: teachers[a.Teacher], Day: int16(a.Day), Period: int16(a.Period), Parity: a.Parity, Status: a.Status,
 		}); err != nil {
 			return fmt.Errorf("teacher availability: %w", err)
+		}
+	}
+	for _, block := range d.ExternalTeacherBlocks {
+		if err := q.AddExternalTeacherBlock(ctx, db.AddExternalTeacherBlockParams{TeacherID: teachers[block.Teacher], Day: int16(block.Day), Period: int16(block.Period)}); err != nil {
+			return fmt.Errorf("external teacher availability: %w", err)
 		}
 	}
 	for _, a := range d.RoomAvail {

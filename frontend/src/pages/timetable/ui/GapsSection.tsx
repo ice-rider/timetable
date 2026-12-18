@@ -31,7 +31,7 @@ export function GapsSection({ model, kind, onOpen }: GapsSectionProps) {
           <div className="flex flex-wrap items-baseline gap-2 border-b border-slate-100 px-3 py-2">
             <button
               type="button"
-              onClick={() => onOpen(entity.name)}
+              onClick={() => onOpen(entity.openName)}
               className="text-sm font-medium text-blue-600 hover:underline"
             >
               {entity.name}
@@ -53,7 +53,7 @@ export function GapsSection({ model, kind, onOpen }: GapsSectionProps) {
                 <b>
                   {gap.length} {pluralPairs(gap.length)}
                 </b>{' '}
-                · {parityLabel(gap.parity)}
+                · {gap.teachingWeek !== undefined ? `учебная неделя ${gap.teachingWeek}` : parityLabel(gap.parity)}
               </li>
             ))}
           </ul>

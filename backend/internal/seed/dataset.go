@@ -29,19 +29,20 @@ const (
 // Dataset is the whole demo dataset. Entities refer to each other by slice index; the loader maps
 // indices to database IDs.
 type Dataset struct {
-	Days          int
-	PeriodsPerDay int
-	Periods       []Period
-	RoomTypes     []RoomType
-	Buildings     []Building
-	Rooms         []Room
-	Groups        []Group
-	Subgroups     []Subgroup
-	Teachers      []Teacher
-	Disciplines   []string
-	TeacherAvail  []TeacherAvailability
-	RoomAvail     []RoomAvailability
-	Items         []Item
+	Days                  int
+	PeriodsPerDay         int
+	Periods               []Period
+	RoomTypes             []RoomType
+	Buildings             []Building
+	Rooms                 []Room
+	Groups                []Group
+	Subgroups             []Subgroup
+	Teachers              []Teacher
+	Disciplines           []string
+	TeacherAvail          []TeacherAvailability
+	ExternalTeacherBlocks []ExternalTeacherBlock
+	RoomAvail             []RoomAvailability
+	Items                 []Item
 }
 
 // Period is one pair: start and end as minutes since midnight.
@@ -77,6 +78,8 @@ type Group struct {
 	Faculty        string
 	DepartmentKey  string
 	CalendarKey    string
+	VUCDay         string
+	VUCDayNote     string
 }
 
 // Subgroup is part Part of division Division of Groups[Group].
@@ -103,6 +106,11 @@ type TeacherAvailability struct {
 	Period  int
 	Parity  db.Parity
 	Status  db.Availability
+}
+
+// ExternalTeacherBlock is a hard restriction derived from confirmed external windows.
+type ExternalTeacherBlock struct {
+	Teacher, Day, Period int
 }
 
 // RoomAvailability is an exception for Rooms[Room] at (Day, Period, Parity).

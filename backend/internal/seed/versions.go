@@ -67,14 +67,21 @@ func StageVersion(ctx context.Context, st *store.Store, actor store.Actor, perio
 	return version, nil
 }
 
-// ReadVersion resolves local identifiers inside the requested version only.
-func ReadVersion(ctx context.Context, st *store.Store, version int64) (*Dataset, error) {
+// ReadPortableVersion returns the immutable source document with its original keys and metadata.
+func ReadPortableVersion(ctx context.Context, st *store.Store, version int64) (PortableDataset, error) {
+	var source PortableDataset
 	raw, err := st.GetDatasetDocument(ctx, db.GetDatasetDocumentParams{DatasetVersionID: version, Kind: portableSource})
 	if err != nil {
-		return nil, err
+		return source, err
 	}
-	var source PortableDataset
-	if err := json.Unmarshal(raw, &source); err != nil {
+	err = json.Unmarshal(raw, &source)
+	return source, err
+}
+
+// ReadVersion resolves local identifiers inside the requested version only.
+func ReadVersion(ctx context.Context, st *store.Store, version int64) (*Dataset, error) {
+	source, err := ReadPortableVersion(ctx, st, version)
+	if err != nil {
 		return nil, err
 	}
 	return source.ToDataset()

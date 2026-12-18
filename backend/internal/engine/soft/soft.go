@@ -36,12 +36,13 @@ const (
 	Preferences                            // lessons in undesired slots of a teacher or room
 	StudyPeriod                            // teaching-period preference by study form, level and course
 	HistoricalPreferences                  // confirmed historical weekday, period, and room preferences
+	SubgroupGaps                           // empty periods between lessons of an individual subgroup, including whole-group lessons
 	NumCriteria
 )
 
 var criterionKeys = [NumCriteria]string{
 	"gaps", "corpus_transitions", "teacher_compactness", "min_working_days", "curriculum_compactness",
-	"room_stability", "room_capacity_waste", "edge_slots", "room_count", "teacher_preferences", "study_period", "historical_preferences",
+	"room_stability", "room_capacity_waste", "edge_slots", "room_count", "teacher_preferences", "study_period", "historical_preferences", "subgroup_gaps",
 }
 
 // Key returns the stable identifier used in JSON configuration (arch §14.2).
@@ -61,11 +62,12 @@ func ParseCriterion(key string) (Criterion, bool) {
 // Weights holds one multiplier per criterion.
 type Weights [NumCriteria]float64
 
-// DefaultWeights is a reasonable starting point: the "important" tier (5) for gaps and building
-// transitions, "desirable" (2) for most others and "not important" (0) for the global room count.
+// DefaultWeights prioritizes ordinary windows (10), subgroup windows (7),
+// and building transitions (5), followed by the remaining preferences.
 func DefaultWeights() Weights {
 	var w Weights
-	w[Gaps] = 5
+	w[Gaps] = 10
+	w[SubgroupGaps] = 7
 	w[BuildingTransitions] = 5
 	w[TeacherCompactness] = 1
 	w[MinWorkingDays] = 2
@@ -120,13 +122,16 @@ func (b Breakdown) Weighted(w Weights) [NumCriteria]float64 {
 // Evaluator measures soft penalties of schedules of one problem. It is immutable and safe for
 // concurrent use; the schedule passed to its methods is only read.
 type Evaluator struct {
-	p         *engine.Problem
-	history   preferences.Set
-	byUnit    [][]int32
-	byTeacher [][]int32
-	byItem    map[int64][]int32
-	items     []int64
-	groupsOf  [][]int32 // distinct groups per lesson
+	p                 *engine.Problem
+	history           preferences.Set
+	byUnit            [][]int32
+	subgroupSchedules [][]int32
+	byGroup           [][]int32
+	unitsByGroup      [][]int32
+	byTeacher         [][]int32
+	byItem            map[int64][]int32
+	items             []int64
+	groupsOf          [][]int32 // distinct groups per lesson
 }
 
 // New precomputes the lesson indexes the evaluator needs.
@@ -138,12 +143,18 @@ func New(p *engine.Problem) *Evaluator {
 // The set is read-only for the lifetime of the evaluator.
 func NewWithHistory(p *engine.Problem, history preferences.Set) *Evaluator {
 	e := &Evaluator{
-		p:         p,
-		history:   history.Clone(),
-		byUnit:    make([][]int32, len(p.Units)),
-		byTeacher: make([][]int32, len(p.Teachers)),
-		byItem:    map[int64][]int32{},
-		groupsOf:  make([][]int32, len(p.Lessons)),
+		p:                 p,
+		history:           history.Clone(),
+		byUnit:            make([][]int32, len(p.Units)),
+		subgroupSchedules: make([][]int32, len(p.Units)),
+		byGroup:           make([][]int32, len(p.Groups)),
+		unitsByGroup:      make([][]int32, len(p.Groups)),
+		byTeacher:         make([][]int32, len(p.Teachers)),
+		byItem:            map[int64][]int32{},
+		groupsOf:          make([][]int32, len(p.Lessons)),
+	}
+	for index, unit := range p.Units {
+		e.unitsByGroup[unit.Group] = append(e.unitsByGroup[unit.Group], int32(index))
 	}
 	for li, l := range p.Lessons {
 		idx := int32(li)
@@ -160,6 +171,20 @@ func NewWithHistory(p *engine.Problem, history preferences.Set) *Evaluator {
 			g := p.Units[u].Group
 			if !slices.Contains(e.groupsOf[li], g) {
 				e.groupsOf[li] = append(e.groupsOf[li], g)
+				e.byGroup[g] = append(e.byGroup[g], idx)
+			}
+		}
+	}
+	for _, units := range e.unitsByGroup {
+		var whole []int32
+		for _, u := range units {
+			if p.Units[u].Division == engine.None {
+				whole = append(whole, e.byUnit[u]...)
+			}
+		}
+		for _, u := range units {
+			if p.Units[u].Division != engine.None {
+				e.subgroupSchedules[u] = slices.Concat(whole, e.byUnit[u])
 			}
 		}
 	}
@@ -281,6 +306,93 @@ func (e *Evaluator) Full(s *engine.Schedule) Breakdown {
 	return b
 }
 
+// GapLessons returns movable placed lessons on resource days that have an
+// internal gap, using the same teacher and student-unit scopes as the score.
+func (e *Evaluator) GapLessons(s *engine.Schedule, includeSubgroups bool) []int32 {
+	marked := make([]bool, len(e.p.Lessons))
+	mark := func(lessons []int32) {
+		for _, week := range scheduleWeeks(s) {
+			var masks [7]uint32
+			for _, lesson := range lessons {
+				a := s.Assignment(lesson)
+				if !a.Placed || !assignmentCovers(a, week) {
+					continue
+				}
+				for offset := range a.Length() {
+					masks[a.Slot.Day] |= 1 << (int(a.Slot.Period) + offset)
+				}
+			}
+			var gapDays uint8
+			for day, mask := range masks {
+				if gapCount(mask) > 0 {
+					gapDays |= 1 << day
+				}
+			}
+			if gapDays == 0 {
+				continue
+			}
+			for _, lesson := range lessons {
+				a := s.Assignment(lesson)
+				if a.Placed && !a.Pinned && gapDays&(1<<a.Slot.Day) != 0 && assignmentCovers(a, week) {
+					marked[lesson] = true
+				}
+			}
+		}
+	}
+	for _, lessons := range e.byGroup {
+		mark(lessons)
+	}
+	if includeSubgroups {
+		for _, lessons := range e.subgroupSchedules {
+			if len(lessons) > 0 {
+				mark(lessons)
+			}
+		}
+	}
+	for _, lessons := range e.byTeacher {
+		mark(lessons)
+	}
+	var result []int32
+	for i, present := range marked {
+		if present {
+			result = append(result, int32(i))
+		}
+	}
+	return result
+}
+
+func (e *Evaluator) dayMask(s *engine.Schedule, lessons []int32, day domain.Day, week uint8) uint32 {
+	var mask uint32
+	for _, lesson := range lessons {
+		a := s.Assignment(lesson)
+		if a.Placed && a.Slot.Day == day && assignmentCovers(a, week) {
+			for offset := range a.Length() {
+				mask |= 1 << (int(a.Slot.Period) + offset)
+			}
+		}
+	}
+	return mask
+}
+
+func gapCount(mask uint32) int {
+	if mask == 0 {
+		return 0
+	}
+	return bits.Len32(mask) - bits.TrailingZeros32(mask) - bits.OnesCount32(mask)
+}
+
+// OrderedCriteria keeps window metrics adjacent in reports without changing
+// the stable numeric order used by saved optimizer checkpoints.
+func OrderedCriteria() []Criterion {
+	order := []Criterion{Gaps, SubgroupGaps}
+	for c := Criterion(0); c < NumCriteria; c++ {
+		if c != Gaps && c != SubgroupGaps {
+			order = append(order, c)
+		}
+	}
+	return order
+}
+
 // ForGroup returns the penalties of group g's days in both weeks: gaps, building transitions
 // and isolated lessons.
 func (e *Evaluator) ForGroup(s *engine.Schedule, g int32) Breakdown {
@@ -310,11 +422,17 @@ func (e *Evaluator) measure(s *engine.Schedule, sc Scope, b *Breakdown) {
 	switch sc.Kind {
 	case GroupDay:
 		group := int32(sc.ID)
-		for u := range e.p.Units {
-			if e.p.Units[u].Group == group {
-				e.measureDay(s, e.byUnit[u], sc.Day, sc.Week, true, b)
+		var groupScore Breakdown
+		for _, u := range e.unitsByGroup[group] {
+			e.measureDay(s, e.byUnit[u], sc.Day, sc.Week, true, &groupScore)
+			if e.p.Units[u].Division != engine.None {
+				groupScore[SubgroupGaps] += gapCount(e.dayMask(s, e.subgroupSchedules[u], sc.Day, sc.Week))
 			}
 		}
+		// The established transition/compactness scopes remain per unit. Count
+		// ordinary windows once on the combined group schedule.
+		groupScore[Gaps] = gapCount(e.dayMask(s, e.byGroup[group], sc.Day, sc.Week))
+		*b = b.Add(groupScore)
 	case TeacherDay:
 		e.measureDay(s, e.byTeacher[sc.ID], sc.Day, sc.Week, false, b)
 	case TeacherWeek:
@@ -341,17 +459,17 @@ func (e *Evaluator) measureGroupRooms(s *engine.Schedule, group int32, b *Breakd
 		rooms []int32
 	}
 	buckets := map[int32]*bucket{}
-	for li, lesson := range e.p.Lessons {
-		if !lessonHasGroup(e, int32(li), group) {
-			continue
-		}
-		a := s.Assignment(int32(li))
+	var bucketIDs []int32
+	for _, li := range e.byGroup[group] {
+		lesson := e.p.Lessons[li]
+		a := s.Assignment(li)
 		if !a.Placed || a.Room == engine.None {
 			continue
 		}
 		// Candidate room overlap captures compatible room type and required equipment.
 		var bucketID int32 = -1
-		for id, existing := range buckets {
+		for _, id := range bucketIDs {
+			existing := buckets[id]
 			if e.p.Lessons[id].Discipline == lesson.Discipline && existing.kind == lesson.Kind &&
 				candidateRoomsOverlap(e.p.Lessons[id].Rooms, lesson.Rooms) {
 				bucketID = id
@@ -359,7 +477,8 @@ func (e *Evaluator) measureGroupRooms(s *engine.Schedule, group int32, b *Breakd
 			}
 		}
 		if bucketID < 0 {
-			bucketID = int32(li)
+			bucketID = li
+			bucketIDs = append(bucketIDs, bucketID)
 			buckets[bucketID] = &bucket{kind: lesson.Kind}
 		}
 		if !slices.Contains(buckets[bucketID].rooms, a.Room) {
@@ -385,10 +504,6 @@ func (e *Evaluator) measureGroupRooms(s *engine.Schedule, group int32, b *Breakd
 			}
 		}
 	}
-}
-
-func lessonHasGroup(e *Evaluator, lesson, group int32) bool {
-	return slices.Contains(e.groupsOf[lesson], group)
 }
 
 func candidateRoomsOverlap(a, b []int32) bool {
@@ -514,7 +629,8 @@ func (e *Evaluator) measureLesson(s *engine.Schedule, l int32, b *Breakdown) {
 		return slot.Day == a.Slot.Day.String() && slot.Period == a.Slot.Period
 	})
 	vucDayPenalty := 0
-	if s.Semester != nil && s.Semester.Config.VUCDay != "" &&
+	hasGroupVUCDays := slices.ContainsFunc(e.p.Groups, func(group engine.Group) bool { return group.VUCDay != "" })
+	if s.Semester != nil && !hasGroupVUCDays && s.Semester.Config.VUCDay != "" &&
 		a.Slot.Day.String() == s.Semester.Config.VUCDay &&
 		!isVUCLesson(e.p, les) {
 		// Keep the selected VUC day clear for other classes; the weight makes this a

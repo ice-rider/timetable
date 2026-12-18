@@ -4,11 +4,13 @@ import type { DatasetImportCounts, DatasetSummary, PortableDataset } from '../mo
 export function importDataset(
   dataset: PortableDataset,
   academicPeriod?: string,
+  expectedVersion?: number,
 ): Promise<DatasetImportCounts> {
   const normalizedPeriod = academicPeriod?.trim()
   return postJSON('/api/dataset', {
     confirm_replace: true,
     ...(normalizedPeriod ? { academic_period: normalizedPeriod } : {}),
+    ...(expectedVersion !== undefined ? { expected_dataset_version_id: expectedVersion } : {}),
     dataset,
   })
 }

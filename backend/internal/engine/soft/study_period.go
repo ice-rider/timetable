@@ -35,6 +35,22 @@ func exactGroupStudyPeriod(group engine.Group, _ domain.Day, period, gridLength 
 // Multiple divisions of one group may overlap: use the largest represented
 // division (or the entire group), not their sum.
 func (e *Evaluator) exactStudyPeriodPenalty(lesson int32, day domain.Day, period int) int {
+	return e.studyPeriodForAudience(lesson, day, period, false)
+}
+
+// ConstructionStudyPeriodPenalties are a local ordering hint, not the final score.
+// The index is the actual 1-based period. Junior cohorts get an explicit
+// additional cost for moving out of periods 1–3 only during construction.
+func (e *Evaluator) ConstructionStudyPeriodPenalties(lesson int32) []int {
+	penalties := make([]int, int(e.p.Grid.PeriodsPerDay)+1)
+	for period := 1; period < len(penalties); period++ {
+		// The exact course preference depends on the period, not the weekday.
+		penalties[period] = e.studyPeriodForAudience(lesson, domain.Monday, period, true)
+	}
+	return penalties
+}
+
+func (e *Evaluator) studyPeriodForAudience(lesson int32, day domain.Day, period int, construction bool) int {
 	weighted, total := 0, 0
 	for _, groupIndex := range e.groupsOf[lesson] {
 		group := e.p.Groups[groupIndex]
@@ -61,7 +77,19 @@ func (e *Evaluator) exactStudyPeriodPenalty(lesson int32, day domain.Day, period
 		}
 		students = min(groupSize, max(1, students))
 		total += students
-		weighted += students * exactGroupStudyPeriod(group, day, period, int(e.p.Grid.PeriodsPerDay))
+		cost := exactGroupStudyPeriod(group, day, period, int(e.p.Grid.PeriodsPerDay))
+		if construction && group.StudyForm == "full_time" &&
+			(group.EducationLevel == "bachelor" || group.EducationLevel == "specialist") {
+			switch {
+			case group.Course >= 1 && group.Course <= 3 && period > 3:
+				cost += 4
+			case group.Course == 4:
+				// Prefer the later half, not a queue at the final bell.
+				// The completed-schedule score still gently favors later periods.
+				cost = max(0, min(4, int(e.p.Grid.PeriodsPerDay))-period)
+			}
+		}
+		weighted += students * cost
 	}
 	if total == 0 {
 		return 0

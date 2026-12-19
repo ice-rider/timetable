@@ -53,3 +53,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 [MIT](LICENSE)
+
+[Локальный эксперимент первого черновика: запуск и сравнение](docs/dev/semester-first-draft-ab.md)

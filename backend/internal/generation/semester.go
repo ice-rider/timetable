@@ -162,6 +162,21 @@ func (a *semesterAttempt) placementIssue(l int32, v engine.Assignment) string {
 	return hard.SemesterCandidateIssue(a.s, l, v, a.teachers, a.groups)
 }
 
+// Inherited placements never jump past a fixed event, a pin already set in
+// this attempt, or newly applicable semester rules.
+func (a *semesterAttempt) inherit(l int32, assignment engine.Assignment) {
+	p := a.s.P
+	if int(l) >= len(p.Lessons) || !assignment.Placed || a.s.Assignment(l).Placed ||
+		hard.SemesterPlacementIssue(a.s, l, assignment) != "" || a.placementIssue(l, assignment) != "" {
+		return
+	}
+	if assignment.Room != engine.None && (!a.roomFree(assignment.Room, assignment) ||
+		slices.ContainsFunc(assignment.AvailabilityCells(p.Grid), func(cell int) bool { return p.RoomAvail(assignment.Room, cell) == engine.Unavailable })) {
+		return
+	}
+	a.place(l, assignment)
+}
+
 func (a *semesterAttempt) selectRooms(task compiler.Task, slot compiler.Candidate, rng *rand.Rand) ([2]engine.Assignment, string) {
 	chosen := slot.Assignments
 	for i, l := range task.Lessons[:task.Count] {
@@ -534,30 +549,50 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 	var best semesterBest
 	var attempts int64
 	evaluator := soft.NewWithHistory(p, opt.HistoricalPreferences)
+	preferStudyPeriod := sem.Config.ExactStudyPeriod && weights[soft.StudyPeriod] > 0
+	var preferencesByTask []semesterSlotPriority
+	if preferStudyPeriod {
+		preferencesByTask = rankSemesterSlots(len(p.Lessons), tasks, evaluator, saturday)
+	}
 	hasParent := slices.ContainsFunc(opt.InitialAssignments, func(a engine.Assignment) bool { return a.Placed })
 	for best.s == nil || ctx.Err() == nil && (opt.MaxSteps <= 0 || attempts < opt.MaxSteps) {
+		// Preserve one exploratory full restart in four, including the old
+		// random traversal of all candidates on that restart.
+		guide := preferStudyPeriod && attempts%4 != 3
 		a := newSemesterAttempt(p, sem)
 		if weights[soft.HistoricalPreferences] > 0 {
 			a.historicalRooms = opt.HistoricalPreferences
 		}
+		if preferStudyPeriod {
+			for _, task := range tasks {
+				if task.Fixed {
+					a.choose(task, task.Options[0], nil)
+				}
+			}
+			for l, assignment := range opt.InitialAssignments {
+				if assignment.Pinned {
+					a.inherit(int32(l), assignment)
+				}
+			}
+		}
 		if attempts == 0 {
 			for l, assignment := range warm {
-				if assignment.Placed {
+				if preferStudyPeriod {
+					a.inherit(int32(l), assignment)
+				} else if assignment.Placed {
 					a.place(int32(l), assignment)
 				}
 			}
 		}
 		for l, assignment := range opt.InitialAssignments {
-			if l >= len(p.Lessons) || !assignment.Placed || a.s.Assignment(int32(l)).Placed || hard.SemesterPlacementIssue(a.s, int32(l), assignment) != "" || a.placementIssue(int32(l), assignment) != "" {
-				continue
-			}
-			if assignment.Room != engine.None && (!a.roomFree(assignment.Room, assignment) || slices.ContainsFunc(assignment.AvailabilityCells(p.Grid), func(cell int) bool { return p.RoomAvail(assignment.Room, cell) == engine.Unavailable })) {
-				continue
-			}
-			a.place(int32(l), assignment)
+			a.inherit(int32(l), assignment)
 		}
 		rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
-		if attempts%4 != 3 {
+		if guide {
+			slices.SortStableFunc(order, func(x, y compiler.Task) int {
+				return preferencesByTask[x.Lessons[0]].domainSize - preferencesByTask[y.Lessons[0]].domainSize
+			})
+		} else if attempts%4 != 3 {
 			slices.SortStableFunc(order, func(x, y compiler.Task) int { return len(x.Options) - len(y.Options) })
 		}
 		slices.SortStableFunc(order, func(x, y compiler.Task) int {
@@ -571,7 +606,7 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 			}
 		})
 		for _, task := range order {
-			if task.Fixed {
+			if task.Fixed && !preferStudyPeriod {
 				if a.s.Assignment(task.Lessons[0]).Placed {
 					continue
 				}
@@ -581,7 +616,8 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 		if best.s != nil && attempts%4 != 3 {
 			// Keep most placements from the best solution and reinsert the rest as a batch.
 			for _, task := range order {
-				if task.Fixed || rng.IntN(5) == 0 || !best.s.Assignment(task.Lessons[0]).Placed {
+				if task.Fixed || rng.IntN(5) == 0 || !best.s.Assignment(task.Lessons[0]).Placed ||
+					preferStudyPeriod && a.s.Assignment(task.Lessons[0]).Placed {
 					continue
 				}
 				for _, l := range task.Lessons[:task.Count] {
@@ -596,16 +632,18 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 			if ctx.Err() != nil && !task.Fixed {
 				break
 			}
-			start := rng.IntN(len(task.Options))
-			for i := range task.Options {
-				option := task.Options[(start+i)%len(task.Options)]
+			var priority semesterSlotPriority
+			if guide {
+				priority = preferencesByTask[task.Lessons[0]]
+			}
+			for i := range priority.traverse(len(task.Options), rng) {
+				option := task.Options[i]
 				if !saturday && !task.Fixed && task.Weekday && option.Assignments[0].Slot.Day == domain.Saturday {
 					continue
 				}
 				if a.choose(task, option, rng) {
 					break
 				}
-
 			}
 		}
 		// Fill every directly available slot before spending time moving parent

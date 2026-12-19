@@ -1,12 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import type { Schedule } from '@/entities/schedule'
-import {
-  downloadSchedule,
-  downloadScheduleExcel,
-  serializeSchedule,
-} from '@/features/export-schedule'
-import { PENDING_TTX_STORAGE_KEY } from '@/shared/lib/timetable-handoff'
+import { downloadSchedule, downloadScheduleExcel } from '@/features/export-schedule'
 import type { useSavedSchedule } from '../model/useSavedSchedule.ts'
 import type { useScheduleFilters } from '../model/useScheduleFilters.ts'
 import { MoveLesson } from './MoveLesson.tsx'
@@ -17,9 +12,19 @@ type Props = ReturnType<typeof useSavedSchedule> & {
   onSelect: (id: number) => void
   scenarioID?: number
   draftEnabled?: boolean
+  canEdit?: boolean
 }
 
-export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSelect, scenarioID, draftEnabled = false }: Props) {
+export function SavedSchedule({
+  schedules,
+  scheduleID,
+  schedule,
+  filters,
+  onSelect,
+  scenarioID,
+  draftEnabled = false,
+  canEdit = true,
+}: Props) {
   const navigate = useNavigate()
   const [exportError, setExportError] = useState('')
   const [excelExporting, setExcelExporting] = useState(false)
@@ -27,9 +32,7 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
   async function exportSchedule(selected: Schedule, format: 'ttx' | 'excel' | 'visualize') {
     try {
       if (format === 'visualize') {
-        const ttx = serializeSchedule(selected, true)
-        sessionStorage.setItem(PENDING_TTX_STORAGE_KEY, ttx)
-        navigate('/vizualize-timetable?generated=1')
+        navigate(`/vizualize-timetable?schedule_id=${selected.id}`)
       } else if (format === 'ttx') {
         downloadSchedule(selected)
       } else {
@@ -45,6 +48,7 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
   }
 
   const selected = schedule.data
+  const isIncomplete = Boolean(selected?.lessons.some((lesson) => !lesson.placed))
   const [move, setMove] = useState<{ scheduleId: number; lesson: Schedule['lessons'][number] }>()
 
   return (
@@ -61,6 +65,9 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
               value={scheduleID ?? ''}
               onChange={(event) => onSelect(Number(event.target.value))}
             >
+              {scheduleID !== null && !schedules.data.some((item) => item.id === scheduleID) && (
+                <option value={scheduleID}>Расписание №{scheduleID} не в списке</option>
+              )}
               {schedules.data.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
@@ -73,13 +80,16 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
                 <button
                   className="quiet-button"
                   onClick={() => void exportSchedule(selected, 'ttx')}
+                  disabled={isIncomplete}
+                  aria-describedby={isIncomplete ? 'draft-export-reason' : undefined}
                 >
                   Скачать JSON ({selected.teaching_weeks ? 'TTX/2' : 'TTX/1'})
                 </button>
                 <button
                   className="quiet-button"
                   onClick={() => void exportSchedule(selected, 'excel')}
-                  disabled={excelExporting}
+                  disabled={excelExporting || isIncomplete}
+                  aria-describedby={isIncomplete ? 'draft-export-reason' : undefined}
                 >
                   {excelExporting ? 'Готовим Excel…' : 'Скачать Excel'}
                 </button>
@@ -94,6 +104,12 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
           </div>
         )}
       </div>
+      {isIncomplete && (
+        <p id="draft-export-reason" className="warning">
+          Экспорт доступен после размещения всех занятий. Размещённые занятия можно открыть в
+          визуализаторе.
+        </p>
+      )}
       {selected?.archived && (
         <p className="muted archived-schedule-notice" role="status">
           Архивное расписание · только просмотр. Его можно скачать или открыть в визуализаторе.
@@ -105,14 +121,45 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
           поддерживает.
         </p>
       )}
+      {Boolean(selected?.surplus_hours) && (
+        <p className="warning">
+          Вариант содержит избыточные занятия: {selected?.surplus_hours} ак. ч. При утверждении
+          нужно подтвердить этот объём.
+        </p>
+      )}
+      {Boolean(selected?.course_terms?.length) && (
+        <details className="panel">
+          <summary>Сроки курсов и рабочие гипотезы ({selected?.course_terms?.length})</summary>
+          <ul>
+            {selected?.course_terms?.map((term) => (
+              <li key={term.item_id}>
+                Нагрузка №{term.item_id} ·{' '}
+                {term.start_week ? `с недели ${term.start_week}` : 'с первой учебной недели'},{' '}
+                {term.teaching_weeks} учеб. нед.
+                {' · '}
+                {term.planned_hours} из {term.required_hours} требуемых ак. ч.
+                {term.assumed ? ' · рабочая гипотеза' : !term.confirmed ? ' · не подтверждено' : ''}
+                {Boolean(term.draft_surplus_hours)
+                  ? ` · запрос чернового избытка: ${term.draft_surplus_hours} ак. ч.`
+                  : ''}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {selected?.teaching_weeks && selected.ready === false && (
         <details className="panel">
           <summary>Диагностика · не размещено {selected.missing_hours ?? 0} ак. ч.</summary>
           {selected.calendars_confirmed === false && (
-            <p>Календари групп не подтверждены. Расписание можно просматривать как черновик, но нельзя утверждать.</p>
+            <p>
+              Календари групп не подтверждены. Расписание можно просматривать как черновик, но
+              нельзя утверждать.
+            </p>
           )}
           {selected.warnings?.map((warning, index) => (
-            <p className="warning" key={`warning-${index}`}>{warning}</p>
+            <p className="warning" key={`warning-${index}`}>
+              {warning}
+            </p>
           ))}
           <p>Визуализатор покажет размещённые занятия. Неразмещённые остаются в диагностике.</p>
           <ul>
@@ -123,7 +170,21 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
         </details>
       )}
       {exportError && <p className="error">{exportError}</p>}
-      {schedules.isError && <p className="error">{schedules.error.message}</p>}
+      {schedules.isError && (
+        <div className="workflow-retry">
+          <p className="error" role="alert">
+            {schedules.error.message}
+          </p>
+          <button
+            type="button"
+            className="quiet-button"
+            disabled={schedules.isFetching}
+            onClick={() => void schedules.refetch()}
+          >
+            Повторить загрузку списка
+          </button>
+        </div>
+      )}
       {schedules.isPending || (scheduleID !== null && schedule.isPending) ? (
         <div className="panel empty-schedule">Загружаем расписание…</div>
       ) : !schedules.data?.length ? (
@@ -136,19 +197,40 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
         </div>
       ) : schedule.isError ? (
         <div className="panel">
-          <p className="error">{schedule.error.message}</p>
+          <p className="error" role="alert">
+            {schedule.error.message}
+          </p>
+          <button
+            type="button"
+            className="quiet-button"
+            disabled={schedule.isFetching}
+            onClick={() => void schedule.refetch()}
+          >
+            Повторить загрузку расписания
+          </button>
         </div>
       ) : selected ? (
         <>
           {(selected.changes_from_previous || selected.changes_from_first_layer) && (
             <section className="panel" aria-label="Изменения между слоями расписания">
               <h3>Изменения относительно предыдущего слоя</h3>
-              {selected.changes_from_previous && <p>
-                Изменено занятий: {selected.changes_from_previous.changed_lessons}; учебных недель: {selected.changes_from_previous.changed_weeks}; комнат: {selected.changes_from_previous.room_changes}; времени: {selected.changes_from_previous.time_changes}.
-              </p>}
-              {selected.changes_from_first_layer && <p>
-                Накопленные изменения относительно первого слоя: занятий {selected.changes_from_first_layer.changed_lessons}; учебных недель {selected.changes_from_first_layer.changed_weeks}; комнат {selected.changes_from_first_layer.room_changes}; времени {selected.changes_from_first_layer.time_changes}.
-              </p>}
+              {selected.changes_from_previous && (
+                <p>
+                  Изменено занятий: {selected.changes_from_previous.changed_lessons}; учебных
+                  недель: {selected.changes_from_previous.changed_weeks}; комнат:{' '}
+                  {selected.changes_from_previous.room_changes}; времени:{' '}
+                  {selected.changes_from_previous.time_changes}.
+                </p>
+              )}
+              {selected.changes_from_first_layer && (
+                <p>
+                  Накопленные изменения относительно первого слоя: занятий{' '}
+                  {selected.changes_from_first_layer.changed_lessons}; учебных недель{' '}
+                  {selected.changes_from_first_layer.changed_weeks}; комнат{' '}
+                  {selected.changes_from_first_layer.room_changes}; времени{' '}
+                  {selected.changes_from_first_layer.time_changes}.
+                </p>
+              )}
             </section>
           )}
           {move?.scheduleId === selected.id && (
@@ -169,7 +251,10 @@ export function SavedSchedule({ schedules, scheduleID, schedule, filters, onSele
             schedule={selected}
             filters={filters}
             onMove={
-              selected.teaching_weeks && !selected.archived && (!scenarioID || draftEnabled)
+              canEdit &&
+              selected.teaching_weeks &&
+              !selected.archived &&
+              (!scenarioID || draftEnabled)
                 ? (lesson) => setMove({ scheduleId: selected.id, lesson })
                 : undefined
             }

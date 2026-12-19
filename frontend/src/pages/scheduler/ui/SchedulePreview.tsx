@@ -5,20 +5,37 @@ import { Timetable } from './Timetable.tsx'
 export function SchedulePreview({
   preview,
   filters,
+  versionID,
+  actions,
 }: {
   preview: GenerationPreview
   filters: ReturnType<typeof useScheduleFilters>
+  versionID?: number
+  actions?: React.ReactNode
 }) {
   return (
     <section className="schedule-section live-schedule-section">
       <div className="section-heading">
         <div>
-          <span className="eyebrow">ЛУЧШИЙ НАЙДЕННЫЙ ВАРИАНТ · ЧЕРНОВИК</span>
-          <h2>Промежуточное расписание</h2>
+          <span className="eyebrow">
+            {versionID
+              ? `СНИМОК #${versionID} · ТОЛЬКО ЧТЕНИЕ`
+              : 'ЛУЧШИЙ НАЙДЕННЫЙ ВАРИАНТ · ЧЕРНОВИК'}
+          </span>
+          <h2>
+            {versionID ? `Закреплённый предпросмотр #${versionID}` : 'Промежуточное расписание'}
+          </h2>
         </div>
+        {actions}
       </div>
 
-      <Timetable schedule={{ ...preview, name: 'Текущий лучший вариант' }} filters={filters} />
+      <Timetable
+        schedule={{
+          ...preview,
+          name: versionID ? 'Закреплённый вариант' : 'Текущий лучший вариант',
+        }}
+        filters={filters}
+      />
     </section>
   )
 }

@@ -46,9 +46,15 @@ function parityLabel(parity: 'every' | 'odd' | 'even' | undefined): string {
 }
 
 function teacherLabel(lesson: Schedule['lessons'][number]): string {
-  const teachers = lesson.teacher_names?.length ? [...new Set(lesson.teacher_names)] : lesson.teacher ? [lesson.teacher] : []
+  const teachers = lesson.teacher_names?.length
+    ? [...new Set(lesson.teacher_names)]
+    : lesson.teacher
+      ? [lesson.teacher]
+      : []
   const names = teachers.join(', ')
-  return lesson.teacher_mode === 'reserved_all' && teachers.length > 1 ? `${names} (все резервируют пару)` : names
+  return lesson.teacher_mode === 'reserved_all' && teachers.length > 1
+    ? `${names} (все резервируют пару)`
+    : names
 }
 
 function locationLabel(lesson: Schedule['lessons'][number]): string {
@@ -82,7 +88,9 @@ export function createStudentScheduleWorkbook(schedule: Schedule): ExcelJS.Workb
   const roundTripData = serializeSchedule(schedule)
   const roundTripLines = roundTripData.trimEnd().split('\n')
   if (roundTripLines.some((line) => line.length > 32_767)) {
-    throw new Error('Данные занятия слишком велики для ячейки Excel; экспортируйте расписание в формате TTX.')
+    throw new Error(
+      'Данные занятия слишком велики для ячейки Excel; экспортируйте расписание в формате TTX.',
+    )
   }
 
   const lessonsByGroup = new Map<string, GroupLesson[]>()

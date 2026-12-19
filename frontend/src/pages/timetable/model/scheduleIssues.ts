@@ -20,7 +20,11 @@ interface EntityGaps {
   maxLength: number
 }
 
-function weekForGaps(model: MergedModel, kind: Exclude<GapKind, 'subgroup'>, name: string): EntityWeek {
+function weekForGaps(
+  model: MergedModel,
+  kind: Exclude<GapKind, 'subgroup'>,
+  name: string,
+): EntityWeek {
   switch (kind) {
     case 'teacher':
       return teacherWeek(model, name, 'combine')
@@ -32,7 +36,9 @@ function weekForGaps(model: MergedModel, kind: Exclude<GapKind, 'subgroup'>, nam
 }
 
 export function collectGaps(model: MergedModel, kind: GapKind): EntityGaps[] {
-  const teachingWeeks = [...new Set(model.sources.flatMap((source) => source.teaching_weeks ?? []))].sort((a, b) => a - b)
+  const teachingWeeks = [
+    ...new Set(model.sources.flatMap((source) => source.teaching_weeks ?? [])),
+  ].sort((a, b) => a - b)
   const entities: { name: string; openName: string; week: EntityWeek }[] = []
   if (kind === 'subgroup') {
     const members = new Map<string, { group: string; division: string; part: number }>()
@@ -49,8 +55,14 @@ export function collectGaps(model: MergedModel, kind: GapKind): EntityGaps[] {
       entities.push({ name, openName: group, week: subgroupWeek(model, group, division, part) })
     }
   } else {
-    const names = kind === 'teacher' ? model.teachers : kind === 'group' ? model.groups : model.rooms.map((room) => room.key)
-    for (const name of names) entities.push({ name, openName: name, week: weekForGaps(model, kind, name) })
+    const names =
+      kind === 'teacher'
+        ? model.teachers
+        : kind === 'group'
+          ? model.groups
+          : model.rooms.map((room) => room.key)
+    for (const name of names)
+      entities.push({ name, openName: name, week: weekForGaps(model, kind, name) })
   }
   const list: EntityGaps[] = []
   for (const { name, openName, week } of entities) {

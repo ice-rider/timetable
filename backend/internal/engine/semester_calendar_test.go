@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"math/bits"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/calendar"
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
@@ -193,5 +196,62 @@ func TestAlignedCalendarSubsetsAndExclusions(t *testing.T) {
 	sem.Config.GroupCalendars["short"] = short
 	if sem.CalendarsConfirmed(p) {
 		t.Fatal("misaligned dates approved")
+	}
+}
+
+func TestCalendarHolidayKeepsLoadWithoutInvalidDates(t *testing.T) {
+	for _, duration := range []int{12, 16} {
+		for _, hours := range []int{8, 12, 24} {
+			in := smallInput()
+			in.Groups = in.Groups[:1]
+			in.Groups[0].CalendarKey = "spring"
+			in.Lessons = []LessonInput{{
+				ID: 1, Item: 1, Discipline: in.Disciplines[0].ID, Kind: "lecture",
+				Teacher: in.Teachers[0].ID, RoomType: "lecture", SemesterHours: hours,
+				Audience: domain.Audience{domain.WholeGroup(in.Groups[0].ID)},
+			}}
+			p := mustProblem(t, in)
+			first := time.Date(2027, time.February, 1, 0, 0, 0, 0, time.UTC)
+			cfg := SemesterConfig{FirstCycle: "A", CalendarWeekSubsets: true}
+			cal := calendar.GroupCalendar{Key: "spring", FirstCycle: "A", Confirmed: true, Mode: duration,
+				StartDate: first.Format(time.DateOnly), EndDate: first.AddDate(0, 0, duration*7-1).Format(time.DateOnly),
+				WeekStarts: map[int]string{}, ExcludedDates: []string{first.Format(time.DateOnly)}}
+			for week := 1; week <= duration; week++ {
+				cfg.Weeks = append(cfg.Weeks, week)
+				cal.WeekStarts[week] = first.AddDate(0, 0, (week-1)*7).Format(time.DateOnly)
+			}
+			cal.Weeks = cfg.Weeks
+			cfg.GroupCalendars = map[string]calendar.GroupCalendar{"spring": cal}
+			sem, err := BuildSemester(p, cfg)
+			if err != nil {
+				t.Fatalf("weeks=%d hours=%d: %v", duration, hours, err)
+			}
+			if !sem.CalendarsConfirmed(p) {
+				t.Fatal("explicit confirmed calendar not recognized")
+			}
+			s := NewSchedule(p)
+			s.Semester = sem
+			plan := sem.Plans[0]
+			monday := domain.Slot{Day: domain.Monday, Period: 1}
+			if s.CanSet(0, plan.Assignment(monday, 0, plan.Recurrence[0])) == nil {
+				t.Fatal("original template placed on an excluded date")
+			}
+			hasFallback := slices.ContainsFunc(plan.Recurrence, func(r Recurrence) bool {
+				return s.CanSet(0, plan.Assignment(monday, 0, r)) == nil
+			})
+			if hasFallback != (hours/2 < duration) {
+				t.Fatalf("weeks=%d hours=%d: feasible fallback=%t", duration, hours, hasFallback)
+			}
+			for _, r := range plan.Recurrence {
+				if bits.OnesCount64(r.Weeks)*2 != hours {
+					t.Fatalf("weeks=%d hours=%d: altered load with %b", duration, hours, r.Weeks)
+				}
+			}
+			cal.Confirmed = false
+			sem.Config.GroupCalendars["spring"] = cal
+			if sem.CalendarsConfirmed(p) {
+				t.Fatal("an assumed calendar must remain a draft")
+			}
+		}
 	}
 }

@@ -19,10 +19,11 @@ type Observation struct {
 
 // Frequency contains independent weekday, period, and room frequencies.
 type Frequency struct {
-	Count   int
-	Days    map[domain.Day]int
-	Periods map[uint8]int
-	Rooms   map[string]int
+	Count        int
+	Days         map[domain.Day]int
+	Periods      map[uint8]int
+	Rooms        map[string]int
+	InferredRoom bool `json:",omitempty"`
 }
 
 // Set is immutable after construction by Aggregate and keyed by activity ID.
@@ -35,7 +36,7 @@ func (set Set) Clone() Set {
 	}
 	copySet := make(Set, len(set))
 	for activityID, frequency := range set {
-		cloned := Frequency{Count: frequency.Count, Days: make(map[domain.Day]int, len(frequency.Days)), Periods: make(map[uint8]int, len(frequency.Periods)), Rooms: make(map[string]int, len(frequency.Rooms))}
+		cloned := Frequency{Count: frequency.Count, Days: make(map[domain.Day]int, len(frequency.Days)), Periods: make(map[uint8]int, len(frequency.Periods)), Rooms: make(map[string]int, len(frequency.Rooms)), InferredRoom: frequency.InferredRoom}
 		for key, count := range frequency.Days {
 			cloned.Days[key] = count
 		}
@@ -99,7 +100,11 @@ func Penalty(f Frequency, day domain.Day, period uint8, room string, roomAvailab
 		for _, count := range f.Rooms {
 			roomTotal += count
 		}
-		mismatch += 1 - float64(roomCount)/float64(roomTotal)
+		roomMismatch := 1 - float64(roomCount)/float64(roomTotal)
+		if f.InferredRoom {
+			roomMismatch /= float64(confidence)
+		}
+		mismatch += roomMismatch
 	}
 	if mismatch <= 0 {
 		return 0
@@ -111,4 +116,23 @@ func Penalty(f Frequency, day domain.Day, period uint8, room string, roomAvailab
 
 func normalize(value string) string {
 	return strings.ToLower(strings.Join(strings.Fields(value), " "))
+}
+
+// RoomFrequency identifies an exact normalized catalogue room in confirmed history.
+func RoomFrequency(f Frequency, room string) int { return f.Rooms[normalize(room)] }
+
+// RetainUniqueRooms discards room-only hints unless the catalogue resolves
+// their exact normalized name to exactly one physical room.
+func (set Set) RetainUniqueRooms(names []string) {
+	counts := make(map[string]int, len(names))
+	for _, name := range names {
+		counts[normalize(name)]++
+	}
+	for _, f := range set {
+		for name := range f.Rooms {
+			if counts[name] != 1 {
+				delete(f.Rooms, name)
+			}
+		}
+	}
 }

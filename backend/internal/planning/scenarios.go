@@ -17,6 +17,7 @@ var ErrRequestConflict = errors.New("request_id already used with different para
 var errReplay = errors.New("scenario already created")
 var errForkReplay = errors.New("scenario branch already created")
 var errApprovalReplay = errors.New("scenario version already approved")
+var ErrSurplusConfirmation = errors.New("review and explicitly confirm the exact academic-hour surplus")
 var ErrIncompleteVersion = errors.New("only a complete saved version can be approved")
 
 type Scenario struct {
@@ -30,24 +31,27 @@ type Scenario struct {
 }
 
 type Version struct {
-	ID                 int64     `json:"id"`
-	ScenarioID         int64     `json:"scenario_id"`
-	Kind               string    `json:"kind"`
-	ParentID           *int64    `json:"parent_id,omitempty"`
-	VUCDay             string    `json:"vuc_day,omitempty"`
-	Layer              string    `json:"layer,omitempty"`
-	ScheduleID         *int64    `json:"schedule_id,omitempty"`
-	VUCVersionID       *int64    `json:"vuc_version_id,omitempty"`
-	RemainingLessonIDs []int64   `json:"remaining_lesson_ids,omitempty"`
-	Warnings           []string  `json:"warnings,omitempty"`
-	Complete           *bool     `json:"complete,omitempty"`
-	ScenarioName       string    `json:"scenario_name,omitempty"`
-	Approved           bool      `json:"approved,omitempty"`
-	CreatedAt          time.Time `json:"created_at"`
-	Author             string    `json:"author"`
-	Placed             *int      `json:"placed,omitempty"`
-	HardViolations     *int      `json:"hard_violations,omitempty"`
-	SoftPenalty        *float64  `json:"soft_penalty,omitempty"`
+	ID                    int64     `json:"id"`
+	ScenarioID            int64     `json:"scenario_id"`
+	Kind                  string    `json:"kind"`
+	RestoredFromVersionID *int64    `json:"restored_from_version_id,omitempty"`
+	ParentID              *int64    `json:"parent_id,omitempty"`
+	VUCDay                string    `json:"vuc_day,omitempty"`
+	Layer                 string    `json:"layer,omitempty"`
+	ScheduleID            *int64    `json:"schedule_id,omitempty"`
+	VUCVersionID          *int64    `json:"vuc_version_id,omitempty"`
+	RemainingLessonIDs    []int64   `json:"remaining_lesson_ids,omitempty"`
+	Warnings              []string  `json:"warnings,omitempty"`
+	Complete              *bool     `json:"complete,omitempty"`
+	ScenarioName          string    `json:"scenario_name,omitempty"`
+	Approved              bool      `json:"approved,omitempty"`
+	CreatedAt             time.Time `json:"created_at"`
+	Author                string    `json:"author"`
+	Placed                *int      `json:"placed,omitempty"`
+	HardViolations        *int      `json:"hard_violations,omitempty"`
+	SoftPenalty           *float64  `json:"soft_penalty,omitempty"`
+	PreviewJobID          string    `json:"preview_job_id,omitempty"`
+	BestRevision          string    `json:"best_revision,omitempty"`
 }
 
 type ForkInput struct {
@@ -74,6 +78,10 @@ func Versions(ctx context.Context, q *db.Queries, owner, id int64) ([]Version, e
 	versions := make([]Version, len(rows))
 	for i, v := range rows {
 		versions[i] = Version{ID: v.ID, ScenarioID: v.ScenarioID, Kind: v.Kind, VUCDay: v.VucDay.String, Layer: v.Layer.String}
+		if v.RestoredFromVersionID.Valid {
+			from := v.RestoredFromVersionID.Int64
+			versions[i].RestoredFromVersionID = &from
+		}
 		if v.ParentID.Valid {
 			parent := v.ParentID.Int64
 			versions[i].ParentID = &parent
@@ -115,10 +123,15 @@ func Tree(ctx context.Context, st *store.Store, owner, id int64) ([]Version, err
 	)
 	SELECT v.id,v.scenario_id,v.kind,v.parent_id,v.vuc_day,v.layer,v.schedule_id,v.vuc_version_id,
 		v.remaining_lesson_ids,v.warnings,v.complete,s.name,(a.version_id IS NOT NULL),v.created_at,
-		coalesce(nullif(u.display_name,''),u.login),j.placed,j.hard_violations,j.soft_penalty
+		coalesce(nullif(u.display_name,''),u.login),
+        COALESCE(j.placed,(pp.preview->>'placed')::integer),
+        COALESCE(j.hard_violations,(pp.preview->>'hard_violations')::integer),
+        COALESCE(j.soft_penalty,(pp.preview->>'soft_penalty')::double precision),
+        COALESCE(pp.job_id,''),COALESCE(pp.best_revision,''),v.restored_from_version_id
 	FROM branches b JOIN planning_versions v ON v.scenario_id=b.id
 	JOIN planning_scenarios s ON s.id=v.scenario_id
 	JOIN users u ON u.id=s.owner_id
+	LEFT JOIN pinned_job_previews pp ON pp.version_id=v.id
 	LEFT JOIN planning_approvals a ON a.scenario_id=v.scenario_id AND a.version_id=v.id
 	LEFT JOIN LATERAL (SELECT placed,hard_violations,soft_penalty FROM schedule_jobs WHERE schedule_id=v.schedule_id ORDER BY created_at DESC,id DESC LIMIT 1) j ON true
 	ORDER BY v.id`, id, owner)
@@ -129,14 +142,14 @@ func Tree(ctx context.Context, st *store.Store, owner, id int64) ([]Version, err
 	versions := make([]Version, 0)
 	for rows.Next() {
 		var v Version
-		var parent, scheduleID, vucID pgtype.Int8
+		var parent, scheduleID, vucID, restoredFrom pgtype.Int8
 		var vucDay, layer pgtype.Text
 		var remaining, warnings []byte
 		var complete pgtype.Bool
 		var placed, hardViolations pgtype.Int4
 		var softPenalty pgtype.Float8
 		if err := rows.Scan(&v.ID, &v.ScenarioID, &v.Kind, &parent, &vucDay, &layer, &scheduleID, &vucID,
-			&remaining, &warnings, &complete, &v.ScenarioName, &v.Approved, &v.CreatedAt, &v.Author, &placed, &hardViolations, &softPenalty); err != nil {
+			&remaining, &warnings, &complete, &v.ScenarioName, &v.Approved, &v.CreatedAt, &v.Author, &placed, &hardViolations, &softPenalty, &v.PreviewJobID, &v.BestRevision, &restoredFrom); err != nil {
 			return nil, err
 		}
 		if parent.Valid {
@@ -149,6 +162,10 @@ func Tree(ctx context.Context, st *store.Store, owner, id int64) ([]Version, err
 			v.VUCVersionID = &vucID.Int64
 		}
 		v.VUCDay, v.Layer = vucDay.String, layer.String
+		if restoredFrom.Valid {
+			from := restoredFrom.Int64
+			v.RestoredFromVersionID = &from
+		}
 		if len(remaining) > 0 {
 			if err := json.Unmarshal(remaining, &v.RemainingLessonIDs); err != nil {
 				return nil, err
@@ -194,7 +211,7 @@ func Fork(ctx context.Context, st *store.Store, actor store.Actor, in ForkInput)
 		var sourceName string
 		if err := tx.QueryRow(ctx, `SELECT s.name
 			FROM planning_scenarios s JOIN planning_versions v ON v.scenario_id=s.id
-			WHERE s.id=$1 AND s.owner_id=$2 AND v.id=$3`, in.ScenarioID, in.OwnerID, in.VersionID).
+			WHERE s.id=$1 AND s.owner_id=$2 AND v.id=$3 AND v.kind<>'preview'`, in.ScenarioID, in.OwnerID, in.VersionID).
 			Scan(&sourceName); err != nil {
 			return err
 		}
@@ -217,6 +234,13 @@ func Fork(ctx context.Context, st *store.Store, actor store.Actor, in ForkInput)
 			return err
 		}
 		if !replay {
+			// A branch always inherits its original scenario settings, never the
+			// draft currently edited for other future scenarios.
+			if _, err := tx.Exec(ctx, `INSERT INTO planning_course_terms(scenario_id,draft_revision,terms)
+				SELECT $1,draft_revision,terms FROM planning_course_terms WHERE scenario_id=$2`,
+				scenarioID, in.ScenarioID); err != nil {
+				return err
+			}
 			var rootID int64
 			var currentLayer string
 			var parentSchedule pgtype.Int8
@@ -282,15 +306,19 @@ func Rename(ctx context.Context, st *store.Store, actor store.Actor, owner, id i
 // Approve appends an immutable approval for a complete saved version. Existing
 // versions and their schedules are already immutable; the marker prevents the
 // approval action itself from being silently replaced or removed.
-func Approve(ctx context.Context, st *store.Store, actor store.Actor, owner, scenarioID, versionID int64) error {
+func Approve(ctx context.Context, st *store.Store, actor store.Actor, owner, scenarioID, versionID int64, confirmedSurplus *int) error {
 	_, err := st.WithAudit(ctx, actor, store.Change{Entity: "planning_approval", Reason: "approve complete scenario version"}, func(_ *db.Queries, tx pgx.Tx, event *store.Change) error {
 		var ownedScenario int64
 		if err := tx.QueryRow(ctx, `SELECT id FROM planning_scenarios WHERE id=$1 AND owner_id=$2 FOR UPDATE`, scenarioID, owner).Scan(&ownedScenario); err != nil {
 			return err
 		}
 		var complete bool
-		if err := tx.QueryRow(ctx, `SELECT v.complete FROM planning_versions v JOIN planning_scenarios s ON s.id=v.scenario_id
-			WHERE s.id=$1 AND v.id=$2 FOR SHARE OF v`, scenarioID, versionID).Scan(&complete); err != nil {
+		var surplus int
+		// Complete versions contain every planned occurrence. The immutable
+		// calendar snapshot carries the approved workload's planned surplus.
+		if err := tx.QueryRow(ctx, `SELECT v.complete,COALESCE((sch.teaching_calendar->>'planned_surplus_hours')::integer,0)
+			FROM planning_versions v JOIN planning_scenarios s ON s.id=v.scenario_id LEFT JOIN schedules sch ON sch.id=v.schedule_id
+			WHERE s.id=$1 AND v.id=$2 FOR SHARE OF v`, scenarioID, versionID).Scan(&complete, &surplus); err != nil {
 			return err
 		}
 		if !complete {
@@ -303,11 +331,15 @@ func Approve(ctx context.Context, st *store.Store, actor store.Actor, owner, sce
 		if exists {
 			return errApprovalReplay
 		}
+		if surplus < 0 || surplus != 0 && (confirmedSurplus == nil || *confirmedSurplus != surplus) ||
+			surplus == 0 && confirmedSurplus != nil && *confirmedSurplus != 0 {
+			return ErrSurplusConfirmation
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO planning_approvals (scenario_id,version_id,approved_by) VALUES ($1,$2,$3)`, scenarioID, versionID, owner); err != nil {
 			return err
 		}
 		event.EntityID = strconv.FormatInt(scenarioID, 10) + ":" + strconv.FormatInt(versionID, 10)
-		event.After = map[string]int64{"scenario_id": scenarioID, "version_id": versionID}
+		event.After = map[string]int64{"scenario_id": scenarioID, "version_id": versionID, "confirmed_surplus_hours": int64(surplus)}
 		return nil
 	})
 	if errors.Is(err, errApprovalReplay) {
@@ -365,6 +397,15 @@ func SelectVUCDay(ctx context.Context, st *store.Store, actor store.Actor, owner
 func Create(ctx context.Context, st *store.Store, actor store.Actor, in db.InsertScenarioParams) (Scenario, bool, error) {
 	var out Scenario
 	_, err := st.WithAudit(ctx, actor, store.Change{Entity: "planning_scenario", Reason: "create scenario and root"}, func(q *db.Queries, tx pgx.Tx, event *store.Change) error {
+		if actor.Type == db.ActorTypeAiAgent {
+			active, err := q.ShareActiveDataset(ctx)
+			if err != nil {
+				return err
+			}
+			if !active.Valid || active.Int64 != in.DatasetVersionID {
+				return store.ErrDatasetChanged
+			}
+		}
 		id, err := q.InsertScenario(ctx, in)
 		replay := errors.Is(err, pgx.ErrNoRows)
 		if replay {
@@ -375,6 +416,12 @@ func Create(ctx context.Context, st *store.Store, actor store.Actor, in db.Inser
 		} else if err != nil {
 			return err
 		} else {
+			if _, err := tx.Exec(ctx, `INSERT INTO planning_course_terms(scenario_id,draft_revision,terms)
+				SELECT s.id,COALESCE(d.revision,0),COALESCE(d.terms,'{}'::jsonb)
+				FROM planning_scenarios s LEFT JOIN dataset_course_term_drafts d USING (dataset_version_id)
+				WHERE s.id=$1`, id); err != nil {
+				return err
+			}
 			if _, err = q.CreateScenarioRoot(ctx, id); err != nil {
 				return err
 			}

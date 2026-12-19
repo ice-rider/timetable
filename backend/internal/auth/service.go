@@ -204,9 +204,11 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, "load user", err)
 		return
+	case user.Role == RoleAIAgent:
+		hash = dummyHash
 	}
 	ok, verr := VerifyPassword(hash, req.Password)
-	if err != nil || verr != nil || !ok {
+	if err != nil || user.Role == RoleAIAgent || verr != nil || !ok {
 		if verr != nil {
 			s.logger.Error("verify password", "login", login, "err", verr)
 		}
@@ -271,7 +273,7 @@ func (s *Service) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if user.Disabled {
+		if user.Disabled || user.Role == RoleAIAgent {
 			return errInvalid
 		}
 		resp, refresh, err = s.startSession(ctx, q, user)
@@ -334,6 +336,9 @@ func (s *Service) handleMe(w http.ResponseWriter, r *http.Request) {
 // the response body and the opaque refresh token; the caller sets the cookies once the session
 // is committed.
 func (s *Service) startSession(ctx context.Context, q *db.Queries, user db.User) (SessionResponse, string, error) {
+	if user.Role == RoleAIAgent {
+		return SessionResponse{}, "", ErrMCPInvalidCredential
+	}
 	refresh, err := s.randToken()
 	if err != nil {
 		return SessionResponse{}, "", err

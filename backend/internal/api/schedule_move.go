@@ -81,7 +81,7 @@ func (s *server) postScenarioDraftReject(w http.ResponseWriter, r *http.Request)
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	if err := edit.New(s.store, nil, soft.DefaultWeights()).RejectScenarioDraft(r.Context(), p.UserID, id, in.Revision); err != nil {
+	if err := edit.New(s.store, nil, soft.DefaultWeights()).RejectScenarioDraft(r.Context(), p.UserID, id, in.Revision, p.Actor()); err != nil {
 		s.writeDraftError(w, err, nil)
 		return
 	}
@@ -125,7 +125,7 @@ func (s *server) postScheduleDraftMove(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, orNotFound(err, "schedule"), opWrite)
 		return
 	}
-	draft, ev, err := edit.New(s.store, nil, weightsForSchedule(row)).MoveDraft(r.Context(), p.UserID, id, in.Revision, in.Changes)
+	draft, ev, err := edit.New(s.store, nil, weightsForSchedule(row)).MoveDraft(r.Context(), p.UserID, id, in.Revision, in.Changes, p.Actor())
 	if err != nil {
 		s.writeDraftError(w, err, &ev)
 		return
@@ -157,9 +157,9 @@ func (s *server) stepScheduleDraft(w http.ResponseWriter, r *http.Request, direc
 	service := edit.New(s.store, nil, soft.DefaultWeights())
 	var draft edit.Draft
 	if direction < 0 {
-		draft, err = service.UndoDraft(r.Context(), p.UserID, id, in.Revision)
+		draft, err = service.UndoDraft(r.Context(), p.UserID, id, in.Revision, p.Actor())
 	} else {
-		draft, err = service.RedoDraft(r.Context(), p.UserID, id, in.Revision)
+		draft, err = service.RedoDraft(r.Context(), p.UserID, id, in.Revision, p.Actor())
 	}
 	if err != nil {
 		s.writeDraftError(w, err, nil)
@@ -183,7 +183,7 @@ func (s *server) postScheduleDraftReject(w http.ResponseWriter, r *http.Request)
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	if err := edit.New(s.store, nil, soft.DefaultWeights()).RejectDraft(r.Context(), p.UserID, id, in.Revision); err != nil {
+	if err := edit.New(s.store, nil, soft.DefaultWeights()).RejectDraft(r.Context(), p.UserID, id, in.Revision, p.Actor()); err != nil {
 		s.writeDraftError(w, err, nil)
 		return
 	}

@@ -447,7 +447,7 @@ func (c *checker) perLesson() {
 		if !c.include(l) {
 			continue
 		}
-		if c.s.Semester != nil && c.s.Semester.Plans[l].Duration == 0 {
+		if c.s.Semester != nil && c.s.Semester.Plans[l].Duration == 0 || c.s.Semester == nil && c.p.Lessons[l].DraftReserve {
 			continue
 		}
 		les := &c.p.Lessons[l]

@@ -41,3 +41,25 @@ func TestWeightProfileInputValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoricalWeightRetainsFractionalDefaultAndZero(t *testing.T) {
+	for _, value := range []float64{0, 0.05, 0.25} {
+		raw := map[string]float64{"historical_preferences": value}
+		input := weightProfileInput{Name: "History", Weights: raw}
+		if err := input.validate(); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateWeights(raw); err != nil {
+			t.Fatal(err)
+		}
+		if got := normalizeWeightSnapshot(raw)["historical_preferences"]; got != value {
+			t.Fatalf("normalize historical_preferences: got %g, want %g", got, value)
+		}
+		if got := toSoftWeights(raw)[soft.HistoricalPreferences]; got != value {
+			t.Fatalf("profile historical_preferences: got %g, want %g", got, value)
+		}
+	}
+	if err := validateWeights(map[string]float64{"gaps": 0.25}); err == nil {
+		t.Fatal("non-historical criteria must still use integers")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
+	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
@@ -152,19 +153,20 @@ type PortableAudience struct {
 type PreferredSlot = domain.PreferredSlot
 
 type PortableCurriculumItem struct {
-	PreferredSlots    []PreferredSlot    `json:"preferred_slots,omitempty"`
-	DisplayRoom       string             `json:"display_room,omitempty"`
-	DepartmentKey     string             `json:"department_key,omitempty"`
-	Discipline        string             `json:"discipline"`
-	Kind              db.LessonKind      `json:"kind"`
-	Teacher           string             `json:"teacher"`
-	TeacherIDs        []string           `json:"teacher_ids,omitempty"`
-	TeacherMode       string             `json:"teacher_mode,omitempty"`
-	RequiredEquipment []string           `json:"required_equipment,omitempty"`
-	LocationKind      string             `json:"location_kind,omitempty"`
-	RoomType          string             `json:"room_type,omitempty"`
-	SemesterHours     int                `json:"semester_hours"`
-	Audience          []PortableAudience `json:"audience"`
+	PreferredSlots          []PreferredSlot    `json:"preferred_slots,omitempty"`
+	DisplayRoom             string             `json:"display_room,omitempty"`
+	DepartmentKey           string             `json:"department_key,omitempty"`
+	Discipline              string             `json:"discipline"`
+	Kind                    db.LessonKind      `json:"kind"`
+	Teacher                 string             `json:"teacher"`
+	TeacherIDs              []string           `json:"teacher_ids,omitempty"`
+	TeacherMode             string             `json:"teacher_mode,omitempty"`
+	RequiredEquipment       []string           `json:"required_equipment,omitempty"`
+	LocationKind            string             `json:"location_kind,omitempty"`
+	RoomType                string             `json:"room_type,omitempty"`
+	SemesterHours           int                `json:"semester_hours"`
+	DraftReserveOccurrences int                `json:"draft_reserve_occurrences,omitempty"`
+	Audience                []PortableAudience `json:"audience"`
 }
 
 // ToDataset validates references and converts the portable names/keys into the indexed
@@ -179,7 +181,7 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 	if p.SemesterWeeks < 1 || p.SemesterWeeks > 52 {
 		return nil, fmt.Errorf("semester_weeks must be between 1 and 52")
 	}
-	d := &Dataset{Days: p.TimeGrid.Days, PeriodsPerDay: p.TimeGrid.PeriodsPerDay}
+	d := &Dataset{Days: p.TimeGrid.Days, PeriodsPerDay: p.TimeGrid.PeriodsPerDay, ExactWeeks: p.ExactWeeks, SemesterWeeks: p.SemesterWeeks}
 	for _, v := range p.Periods {
 		if v.Number != len(d.Periods)+1 {
 			return nil, fmt.Errorf("period numbers must be sequential starting at 1")
@@ -390,6 +392,13 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 				return nil, fmt.Errorf("curriculum_items[%d] references unknown room_type %q", i, v.RoomType)
 			}
 		}
+		if v.DraftReserveOccurrences < 0 || v.DraftReserveOccurrences > 16 {
+			return nil, fmt.Errorf("curriculum_items[%d] draft_reserve_occurrences must be 0..16", i)
+		}
+		if v.DraftReserveOccurrences > 0 && (!p.ExactWeeks || v.Kind == db.LessonKindLab ||
+			!engine.CourseTermEditable(string(v.Kind), d.Disciplines[disc], v.SemesterHours)) {
+			return nil, fmt.Errorf("curriculum_items[%d] draft reserve requires an ordinary exact-week course", i)
+		}
 		weekly, biweekly, err := ProjectSemesterHours(v.SemesterHours, p.SemesterWeeks)
 		if err != nil {
 			return nil, fmt.Errorf("curriculum_items[%d]: %w", i, err)
@@ -423,6 +432,7 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 			RequiredEquipment: domain.NormalizeEquipment(v.RequiredEquipment),
 			LocationKind:      string(locationKind),
 			RoomType:          v.RoomType, SemesterHours: v.SemesterHours, Weekly: weekly, Biweekly: biweekly,
+			DraftReserveOccurrences: v.DraftReserveOccurrences,
 		}
 		seenAudience := map[string]bool{}
 		for _, member := range v.Audience {
@@ -468,10 +478,14 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 
 // PortableFromDataset creates a key-based JSON document from the demo dataset.
 func PortableFromDataset(d *Dataset, name string) PortableDataset {
+	weeks := d.SemesterWeeks
+	if weeks == 0 {
+		weeks = DefaultSemesterWeeks
+	}
 	p := PortableDataset{
 		Format: PortableFormat, Version: PortableVersion, Name: name,
-		SemesterWeeks: DefaultSemesterWeeks,
-		TimeGrid:      PortableTimeGrid{Days: d.Days, PeriodsPerDay: d.PeriodsPerDay},
+		ExactWeeks: d.ExactWeeks, SemesterWeeks: weeks,
+		TimeGrid: PortableTimeGrid{Days: d.Days, PeriodsPerDay: d.PeriodsPerDay},
 	}
 	for _, v := range d.Periods {
 		p.Periods = append(p.Periods, PortablePeriod{Number: v.Number, Start: clockString(v.Start), End: clockString(v.End)})
@@ -554,6 +568,7 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 			RequiredEquipment: domain.NormalizeEquipment(v.RequiredEquipment),
 			LocationKind:      string(locationKind),
 			SemesterHours:     exactHours(v, p.SemesterWeeks), Audience: audience,
+			DraftReserveOccurrences: v.DraftReserveOccurrences,
 		})
 	}
 	return p

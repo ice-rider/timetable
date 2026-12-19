@@ -194,7 +194,7 @@ func (q *Queries) ListCurriculumItemsFiltered(ctx context.Context, arg ListCurri
 }
 
 const listLessonsOf = `-- name: ListLessonsOf :many
-SELECT id, curriculum_item_id, seq, biweekly FROM lessons WHERE curriculum_item_id = $1 ORDER BY seq
+SELECT id, curriculum_item_id, seq, biweekly, draft_reserve FROM lessons WHERE curriculum_item_id = $1 ORDER BY seq
 `
 
 func (q *Queries) ListLessonsOf(ctx context.Context, curriculumItemID int64) ([]Lesson, error) {
@@ -211,6 +211,7 @@ func (q *Queries) ListLessonsOf(ctx context.Context, curriculumItemID int64) ([]
 			&i.CurriculumItemID,
 			&i.Seq,
 			&i.Biweekly,
+			&i.DraftReserve,
 		); err != nil {
 			return nil, err
 		}

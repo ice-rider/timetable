@@ -23,6 +23,10 @@ export interface HistoricalEntry {
   id?: string
   format?: string
   date?: string
+  day?: string
+  period?: number
+  start_time?: string
+  end_time?: string
   date_label?: string
   week_label?: string
   parity?: string
@@ -68,9 +72,12 @@ export interface HistoryImportResult {
 
 async function uploadError(response: Response): Promise<never> {
   const body = (await response.json().catch(() => undefined)) as
-    | { error?: { code?: string; message?: string } }
-    | undefined
-  throw new ApiError(body?.error?.message ?? `Ошибка запроса: HTTP ${response.status}`, response.status, body?.error?.code ?? 'http_error')
+    { error?: { code?: string; message?: string } } | undefined
+  throw new ApiError(
+    body?.error?.message ?? `Ошибка запроса: HTTP ${response.status}`,
+    response.status,
+    body?.error?.code ?? 'http_error',
+  )
 }
 
 export async function uploadHistoryWorkbook(file: File, name: string, sourceVersion: string) {
@@ -78,10 +85,22 @@ export async function uploadHistoryWorkbook(file: File, name: string, sourceVers
   body.append('file', file)
   body.append('name', name)
   body.append('source_version', sourceVersion)
-  let response = await fetch('/api/history/workbook', { method: 'POST', body, credentials: 'same-origin' })
+  let response = await fetch('/api/history/workbook', {
+    method: 'POST',
+    body,
+    credentials: 'same-origin',
+  })
   if (response.status === 401) {
-    const refreshed = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
-    if (refreshed.ok) response = await fetch('/api/history/workbook', { method: 'POST', body, credentials: 'same-origin' })
+    const refreshed = await fetch('/api/auth/refresh', {
+      method: 'POST',
+      credentials: 'same-origin',
+    })
+    if (refreshed.ok)
+      response = await fetch('/api/history/workbook', {
+        method: 'POST',
+        body,
+        credentials: 'same-origin',
+      })
   }
   if (!response.ok) return uploadError(response)
   return (await response.json()) as HistoryImportResult
@@ -91,11 +110,18 @@ export function historyCandidateID(candidate: HistoryCandidate): string {
   return candidate.activity_id ?? candidate.id ?? ''
 }
 
-export const listHistorySources = (signal?: AbortSignal) => getJSON<HistorySource[]>('/api/history/sources', signal)
+export const listHistorySources = (signal?: AbortSignal) =>
+  getJSON<HistorySource[]>('/api/history/sources', signal)
 export const listHistoryMatches = (sourceID: number, signal?: AbortSignal) =>
   getJSON<HistoryMatch[]>(`/api/history/sources/${sourceID}/matches`, signal)
-export const saveHistoryDecision = (matchID: number, body: { state: 'confirmed'; activity_id: string } | { state: 'unmatched' }) =>
-  putJSON<{ id: number; state: string; activity_id?: string | null; dataset_version_id: number; manual: boolean }>(
-    `/api/history/matches/${matchID}`,
-    body,
-  )
+export const saveHistoryDecision = (
+  matchID: number,
+  body: { state: 'confirmed'; activity_id: string } | { state: 'unmatched' },
+) =>
+  putJSON<{
+    id: number
+    state: string
+    activity_id?: string | null
+    dataset_version_id: number
+    manual: boolean
+  }>(`/api/history/matches/${matchID}`, body)

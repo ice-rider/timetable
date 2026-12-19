@@ -652,6 +652,52 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/NoDatabase" }
 
+  /api/scenarios/{id}/versions/{version_id}/restore:
+    parameters:
+      - { $ref: "#/components/parameters/ID" }
+      - name: version_id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      tags: [scenarios]
+      operationId: restoreScenarioVersion
+      summary: Copy a compatible saved version into a new scenario history node
+      description: Requires the current layer revision and an owned scenario with no running job or draft. Does not rewind the layer or copy approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "201":
+          description: The new snapshot, provenance and audit event were committed atomically.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scenario_id, version_id, schedule_id, restored_from_version_id, revision, layer, complete]
+                properties:
+                  scenario_id: { type: integer, format: int64 }
+                  version_id: { type: integer, format: int64 }
+                  schedule_id: { type: integer, format: int64 }
+                  restored_from_version_id: { type: integer, format: int64 }
+                  revision: { type: integer, format: int64, minimum: 1 }
+                  layer: { type: string, enum: [full_time, full_time_part_time, all_forms] }
+                  complete: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
   /api/scenarios/{id}/versions/{version_id}/approve:
     parameters:
       - name: id
@@ -666,12 +712,24 @@ paths:
       tags: [scenarios]
       operationId: approveScenarioVersion
       summary: Append an approval for a complete immutable version
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                confirm_surplus_hours:
+                  type: integer
+                  minimum: 0
+                  description: Exact observed surplus, required when the saved version contains surplus academic hours.
       responses:
         "200": { description: Version approval marker and audit event were committed atomically. }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: The version is incomplete. Repeating approval for the same version returns 200. }
+        "409": { description: The version is incomplete or its surplus requires explicit confirmation. Repeating approval for the same version returns 200. }
         "503": { $ref: "#/components/responses/NoDatabase" }
 
   /api/scenarios/{id}/vuc-day-versions:
@@ -788,6 +846,7 @@ paths:
                   scenario_id: { type: integer, format: int64 }
                   current_layer: { type: string, enum: [full_time, full_time_part_time, all_forms, complete] }
                   active_job_id: { type: string }
+                  result_job_id: { type: string, description: "Latest terminal job for the current layer and its saved schedule." }
                   parent_schedule_id: { type: integer, format: int64 }
                   vuc_version_id: { type: integer, format: int64 }
                   revision: { type: integer, format: int64 }
@@ -817,6 +876,7 @@ paths:
               required: [revision]
               properties:
                 revision: { type: integer, format: int64, minimum: 0 }
+                expected_parent_schedule_id: { type: integer, format: int64, minimum: 1, description: "When supplied, only advance from this saved schedule." }
       responses:
         "200": { description: Current layer state after advance or idempotent replay. }
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -2014,14 +2074,81 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/runs:
+    get:
+      tags: [schedule-jobs]
+      operationId: listRuns
+      summary: List separate scheduling attempts and their initial inputs
+      description: Administrator read access includes AI-owned attempts. Ownership is still required for mutations.
+      parameters:
+        - name: scenario_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: before
+          in: query
+          description: The opaque next_before value from a previous page in the same scope.
+          schema: { type: string, maxLength: 128 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Newest attempts first, with optional next-page cursor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs: { type: array, items: { $ref: "#/components/schemas/Run" } }
+                  next_before: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/runs/{id}:
+    get:
+      tags: [schedule-jobs]
+      operationId: getRun
+      summary: Read one attempt and its related action chronology
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: events_before
+          in: query
+          schema: { type: string, maxLength: 256 }
+          description: Older page cursor from next_events_before.
+        - name: events_limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 500 }
+      responses:
+        "200":
+          description: Attempt and chronological domain events. Read older events with next_events_before.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run, events]
+                properties:
+                  run: { $ref: "#/components/schemas/Run" }
+                  events: { type: array, items: { $ref: "#/components/schemas/RunEvent" } }
+                  events_truncated: { type: boolean }
+                  next_events_before: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
   /api/schedule-jobs:
     get:
       tags: [schedule-jobs]
       operationId: listScheduleJobs
       summary: List persisted schedule generation jobs
       description: >-
-        Returns the persisted schedule_jobs history, newest first; a running job may appear queued
-        or running until it finishes.
+        Returns the persisted job history, newest first. The admin sees their own
+        scenario jobs and legacy jobs not tied to a scenario.
       responses:
         "200":
           description: The generation job history.
@@ -2046,6 +2173,8 @@ paths:
               type: object
               additionalProperties: false
               properties:
+                expected_scenario_revision: { type: integer, format: int64, minimum: 0 }
+                expected_parent_schedule_id: { type: integer, format: int64, minimum: 0, description: "Zero means no parent schedule. Must be used with expected_scenario_revision." }
                 scenario_id:
                   type: integer
                   format: int64
@@ -2075,7 +2204,7 @@ paths:
                   type: object
                   additionalProperties: { type: number, minimum: 0 }
                   description: >-
-                    Optional raw effective soft-criterion weights (integer >= 0); when omitted the
+                    Optional raw effective soft-criterion weights (non-negative integers, except the historical criterion also permits decimals); when omitted the
                     weight profile (or defaults) is used. Effective weights are snapshotted at start.
       responses:
         "202":
@@ -2114,6 +2243,7 @@ paths:
       tags: [schedule-jobs]
       operationId: getScheduleGenerationJob
       summary: Read generation progress or result
+      description: Jobs tied to a scenario are visible only to its owner.
       responses:
         "200":
           description: Current job state.
@@ -2123,6 +2253,68 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/schedule-jobs/{id}/previews:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+    post:
+      tags: [schedule-jobs]
+      operationId: pinScheduleGenerationPreview
+      summary: Pin an explicitly opened generation preview by its best revision
+      description: Repeated requests for an already pinned revision return the same history version, even after the job advances. Only the scenario owner can pin the current preview. Polling never adds history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [best_revision]
+              properties:
+                best_revision: { type: string, pattern: "^[0-9a-f]{64}$" }
+      responses:
+        "200":
+          description: The immutable, read-only preview and its history version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PinnedSchedulePreview" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The visible best revision or its layer changed, or the job has reached its limit of 16 pinned previews.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/schedule-jobs/{id}/previews/{revision}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+      - name: revision
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+    get:
+      tags: [schedule-jobs]
+      operationId: getPinnedScheduleGenerationPreview
+      summary: Read an immutable pinned generation preview
+      responses:
+        "200":
+          description: The pinned preview, visible only to the scenario owner.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PinnedSchedulePreview" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
   /api/schedule-jobs/{id}/stop:
     parameters:
       - name: id
@@ -2133,7 +2325,9 @@ paths:
       tags: [schedule-jobs]
       operationId: stopScheduleGenerationJob
       summary: Stop a generation job and save its best result
-      description: Requests cancellation of an active job. Repeating stop for an already terminal job succeeds and returns its persisted state.
+      description: >-
+        Requests cancellation of an active job. Only the owner can stop a scenario job.
+        Repeating stop for an already terminal job returns its persisted state.
       responses:
         "200":
           description: The updated job state.
@@ -2157,6 +2351,7 @@ paths:
         Starts a new generation job that resumes the stage B checkpoint of the source job. The new
         job records the source job in continuation_of and the source schedule in
         continue_from_schedule_id; its own weights come from the source weights_snapshot.
+        Only the scenario owner can continue a scenario job.
       requestBody:
         required: false
         content:
@@ -2165,6 +2360,8 @@ paths:
               type: object
               additionalProperties: false
               properties:
+                expected_scenario_revision: { type: integer, format: int64, minimum: 0 }
+                expected_parent_schedule_id: { type: integer, format: int64, minimum: 0, description: "Zero means no parent schedule. Must be used with expected_scenario_revision." }
                 name: { type: string, maxLength: 120 }
                 time_mode: { type: string, enum: [duration, until_stopped], description: "duration requires duration_seconds. until_stopped excludes both duration fields and ignores stop_when_zero." }
                 duration_seconds: { type: integer, minimum: 1, maximum: 2147483647 }
@@ -2205,6 +2402,62 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/dataset-versions/{dataset_version_id}/course-terms:
+    parameters:
+      - name: dataset_version_id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      tags: [reconciliation]
+      operationId: getDatasetCourseTerms
+      summary: Read the course term settings for future scenarios
+      description: Admin-only. Returns rows and edit eligibility for the active version.
+      responses:
+        "200": { $ref: "#/components/responses/DatasetCourseTerms" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/DatasetCourseTermsConflict" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+  /api/dataset-versions/{dataset_version_id}/course-terms/{item_id}:
+    parameters:
+      - name: dataset_version_id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+      - name: item_id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    put:
+      tags: [reconciliation]
+      operationId: putDatasetCourseTerm
+      summary: Edit or clear one course term for future scenarios
+      description: Admin-only. A saved scenario retains the exact course term draft it started with.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, course_term]
+              properties:
+                revision: { type: integer, format: int64, minimum: 0 }
+                course_term:
+                  oneOf:
+                    - $ref: "#/components/schemas/CourseTerm"
+                    - type: "null"
+      responses:
+        "200": { $ref: "#/components/responses/DatasetCourseTerms" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/DatasetCourseTermsConflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
         "503": { $ref: "#/components/responses/NoDatabase" }
   /api/dataset-versions/{id}/issues:
     parameters:
@@ -2357,6 +2610,74 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoDatabase" }
+
+  /api/schedules/{id}/draft/evaluate:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      tags: [schedules]
+      operationId: evaluateScheduleDraft
+      summary: Evaluate owned draft changes without writing
+      description: The scenario and layer revision disambiguate schedules shared by branches. The standard evaluation is against the saved base. The incremental penalty and before placements use the current draft.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [scenario_id, revision, layer_revision, changes]
+              properties:
+                scenario_id: { type: integer, format: int64, minimum: 1 }
+                revision: { type: integer, format: int64, minimum: 0 }
+                layer_revision: { type: integer, format: int64, minimum: 0 }
+                changes:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [lesson_id]
+                    properties:
+                      lesson_id: { type: integer, format: int64, minimum: 1 }
+                      slot:
+                        type: object
+                        required: [day, period]
+                        properties:
+                          day: { type: string, enum: [MO, TU, WE, TH, FR, SA, SU] }
+                          period: { type: integer, minimum: 1, maximum: 16 }
+                          parity: { type: string, enum: [every, odd, even] }
+                      room_id: { type: integer, format: int64, minimum: 0 }
+                      unplace: { type: boolean }
+                      pinned: { type: boolean }
+      responses:
+        "200":
+          description: Modelled result. valid=false includes blocking hard violations; nothing is persisted in either case.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid, scenario_id, schedule_id, base_version_id, revision, layer_revision, before, after, evaluation, before_soft_penalty, after_soft_penalty, incremental_soft_delta_weighted]
+                properties:
+                  valid: { type: boolean }
+                  scenario_id: { type: integer, format: int64 }
+                  schedule_id: { type: integer, format: int64 }
+                  base_version_id: { type: integer, format: int64 }
+                  revision: { type: integer, format: int64, minimum: 0 }
+                  layer_revision: { type: integer, format: int64, minimum: 0 }
+                  before: { type: array, items: { type: object } }
+                  after: { type: array, items: { type: object } }
+                  evaluation: { type: object }
+                  before_soft_penalty: { type: number }
+                  after_soft_penalty: { type: number }
+                  incremental_soft_delta_weighted: { type: number }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
         "503": { $ref: "#/components/responses/NoDatabase" }
 
   /api/schedules/{id}/draft/move:
@@ -2637,6 +2958,10 @@ components:
         date_label: { type: string }
         week_label: { type: string }
         parity: { type: string }
+        day: { type: string }
+        period: { type: integer, minimum: 1 }
+        start_time: { type: string, description: Clock time preserved from the source when available. }
+        end_time: { type: string, description: Clock time preserved from the source when available. }
         activity_id: { type: string, description: Optional stable target lesson ID when supplied by a JSON source. Workbook adapters leave this empty. }
         group: { type: string }
         audience: { type: string, description: Exact audience token set; missing audience remains unmatched. }
@@ -2791,6 +3116,53 @@ components:
         department_key: { $ref: "#/components/schemas/Code" }
         alias: { $ref: "#/components/schemas/Name" }
         verified: { type: boolean }
+    CourseTerm:
+      type: object
+      additionalProperties: false
+      required: [teaching_weeks, confirmed]
+      properties:
+        start_week: { type: integer, minimum: 0, maximum: 52, description: "Omitted or zero means the first common teaching week." }
+        teaching_weeks: { type: integer, minimum: 1, maximum: 52 }
+        confirmed: { type: boolean }
+        draft_surplus_hours: { type: integer, minimum: 0, maximum: 104, multipleOf: 2 }
+    DatasetCourseTerms:
+      type: object
+      required: [dataset_version_id, revision, semester_weeks, items]
+      properties:
+        dataset_version_id: { type: integer, format: int64, minimum: 1 }
+        revision: { type: integer, format: int64, minimum: 0 }
+        semester_weeks: { type: integer, minimum: 0, maximum: 52 }
+        items:
+          type: array
+          items:
+            type: object
+            required: [item_id, discipline, kind, required_hours, draft_reserve_occurrences, editable, course_term]
+            properties:
+              item_id: { type: integer, format: int64, minimum: 1 }
+              discipline: { type: string }
+              kind: { type: string }
+              required_hours: { type: integer, minimum: 0 }
+              draft_reserve_occurrences: { type: integer, minimum: 0, maximum: 16 }
+              editable: { type: boolean }
+              reason: { type: string }
+              course_term:
+                oneOf:
+                  - $ref: "#/components/schemas/CourseTerm"
+                  - type: "null"
+    CourseTermSummary:
+      type: object
+      additionalProperties: false
+      required: [item_id, teaching_weeks, confirmed, assumed, available_weeks, required_hours, planned_hours]
+      properties:
+        item_id: { type: integer, format: int64, minimum: 1 }
+        start_week: { type: integer, minimum: 1, maximum: 52 }
+        teaching_weeks: { type: integer, minimum: 1, maximum: 52 }
+        confirmed: { type: boolean }
+        assumed: { type: boolean }
+        available_weeks: { type: integer, minimum: 0, maximum: 52 }
+        required_hours: { type: integer, minimum: 0 }
+        planned_hours: { type: integer, minimum: 0 }
+        draft_surplus_hours: { type: integer, minimum: 0 }
     GroupCalendar:
       type: object
       additionalProperties: false
@@ -2803,7 +3175,7 @@ components:
         week_starts:
           type: object
           additionalProperties: { type: string, format: date }
-        mode: { type: integer, enum: [0, 8, 12], description: "0 is a custom length." }
+        mode: { type: integer, enum: [0, 8, 12, 16], description: "0 is a custom length." }
         first_cycle: { type: string, enum: [A, B] }
         excluded_dates: { type: array, items: { type: string, format: date } }
         confirmed: { type: boolean }
@@ -2991,6 +3363,11 @@ components:
                 minimum: 1
                 maximum: 2080
                 description: Must not exceed 40 times semester_weeks; 2080 is the absolute maximum.
+              draft_reserve_occurrences:
+                type: integer
+                minimum: 0
+                maximum: 16
+                description: Reserve stable extra rows for explicit surplus planning on ordinary exact-week courses; not part of the ordinary workload.
               audience:
                 type: array
                 minItems: 1
@@ -3033,7 +3410,8 @@ components:
       properties:
         id: { type: integer, format: int64 }
         scenario_id: { type: integer, format: int64, minimum: 1 }
-        kind: { type: string, enum: [root, result, manual, preview, layer] }
+        kind: { type: string, enum: [root, result, manual, preview, layer, restore] }
+        restored_from_version_id: { type: integer, format: int64, minimum: 1 }
         parent_id: { type: integer, format: int64, minimum: 1 }
         vuc_day: { type: string, enum: [MO, TH] }
         layer: { type: string, enum: [full_time, full_time_part_time, all_forms] }
@@ -3048,7 +3426,8 @@ components:
         placed: { type: integer, minimum: 0 }
         hard_violations: { type: integer, minimum: 0 }
         soft_penalty: { type: number, minimum: 0 }
-
+        preview_job_id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        best_revision: { type: string, pattern: "^[0-9a-f]{64}$" }
     IssueAnalysisInput:
       type: object
       additionalProperties: false
@@ -3139,6 +3518,93 @@ components:
             code: { type: string, examples: [not_found] }
             message: { type: string }
 
+    PinnedSchedulePreview:
+      type: object
+      required: [version_id, job_id, best_revision, preview]
+      properties:
+        version_id: { type: integer, format: int64 }
+        job_id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        best_revision: { type: string, pattern: "^[0-9a-f]{64}$" }
+        preview:
+          type: object
+          description: Immutable snapshot with the same shape as ScheduleJob.preview.
+    RunActor:
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, enum: [human, agent, system] }
+        id: { type: string }
+        display_name: { type: string }
+    Run:
+      type: object
+      required: [id, name, status, time_mode, created_at, seed_exact, approval_state, can_manage]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [queued, running, completed, failed, cancelled] }
+        layer: { type: string, enum: [full_time, full_time_part_time, all_forms] }
+        scenario_id: { type: integer, format: int64 }
+        scenario_name: { type: string }
+        owner: { $ref: "#/components/schemas/RunActor" }
+        initiator: { $ref: "#/components/schemas/RunActor" }
+        stopper: { $ref: "#/components/schemas/RunActor" }
+        dataset:
+          type: object
+          required: [id]
+          properties:
+            id: { type: integer, format: int64 }
+            academic_period: { type: string }
+            name: { type: string }
+            summary:
+              type: object
+              properties:
+                groups: { type: integer, minimum: 0 }
+                teachers: { type: integer, minimum: 0 }
+                rooms: { type: integer, minimum: 0 }
+                curriculum_items: { type: integer, minimum: 0 }
+                lessons: { type: integer, minimum: 0 }
+        effective_weights: { type: object, additionalProperties: { type: number } }
+        weight_profile_id: { type: integer, format: int64 }
+        weight_profile_name: { type: string }
+        seed: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        seed_exact: { type: string, pattern: "^[0-9]+$", description: Exact unsigned seed without JavaScript number rounding. }
+        continuation_of: { type: string }
+        attempt: { type: integer, minimum: 1 }
+        time_mode: { type: string, enum: [duration, until_stopped] }
+        duration_seconds: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        schedule_id: { type: integer, format: int64 }
+        parent_schedule_id: { type: integer, format: int64 }
+        result_version_id: { type: integer, format: int64 }
+        approval_state: { type: string, enum: [approved, draft, not_applicable], description: Approval is not publication. }
+        can_manage: { type: boolean, description: True only when the authenticated caller owns the attempt. }
+        outcome:
+          type: object
+          required: [lessons, placed, hard_violations, soft_penalty]
+          properties:
+            lessons: { type: integer }
+            placed: { type: integer }
+            hard_violations: { type: integer }
+            soft_penalty: { type: number }
+            ready: { type: boolean }
+    RunEvent:
+      type: object
+      required: [id, kind, at]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [queued, started, stopped, completed, cancelled, failed, continued, preview, layer_advanced, draft_move, draft_undo, draft_redo, draft_reject, manual_commit, restored, forked, approved] }
+        at: { type: string, format: date-time }
+        actor: { $ref: "#/components/schemas/RunActor" }
+        scenario_id: { type: integer, format: int64 }
+        job_id: { type: string }
+        before_schedule_id: { type: integer, format: int64 }
+        after_schedule_id: { type: integer, format: int64 }
+        before_version_id: { type: integer, format: int64 }
+        after_version_id: { type: integer, format: int64 }
+        draft_revision: { type: integer, format: int64 }
+        details: { type: object, additionalProperties: true }
     ScheduleJob:
       type: object
       required: [id, status, stage, progress, lessons, placed, hard_violations, soft_penalty, steps, elapsed, budget_seconds]
@@ -3158,6 +3624,7 @@ components:
         time_mode: { type: string, enum: [duration, until_stopped] }
         duration_seconds: { type: integer, minimum: 1, maximum: 2147483647 }
         budget_seconds: { type: integer, minimum: 0, maximum: 2147483647, description: "Zero for until_stopped." }
+        best_revision: { type: string, pattern: "^[0-9a-f]{64}$" }
         preview:
           type: object
           description: Current best in-memory timetable; it is not saved until generation finishes or is stopped.
@@ -3208,6 +3675,8 @@ components:
             vuc_day: { type: string, enum: [MO, TH] }
             ready: { type: boolean }
             missing_hours: { type: integer, minimum: 0 }
+            surplus_hours: { type: integer, minimum: 0 }
+            course_terms: { type: array, items: { $ref: "#/components/schemas/CourseTermSummary" } }
             warnings: { type: array, items: { type: string } }
             saturday_pairs: { type: integer, minimum: 0 }
             optional_saturday_pairs: { type: integer, minimum: 0 }
@@ -3283,6 +3752,8 @@ components:
         teaching_weeks: { type: array, items: { type: integer, minimum: 1, maximum: 52 } }
         ready: { type: boolean }
         missing_hours: { type: integer, minimum: 0 }
+        surplus_hours: { type: integer, minimum: 0 }
+        course_terms: { type: array, items: { $ref: "#/components/schemas/CourseTermSummary" } }
         warnings: { type: array, items: { type: string } }
         layer: { type: string, enum: [full_time, full_time_part_time, all_forms] }
         included_forms: { type: array, items: { type: string, enum: [full_time, part_time, correspondence] } }
@@ -3761,6 +4232,7 @@ components:
         id: { $ref: "#/components/schemas/ID" }
         seq: { type: integer, minimum: 1 }
         biweekly: { type: boolean }
+        draft_reserve: { type: boolean }
     LessonKind: { type: string, enum: [lecture, seminar, lab] }
     CurriculumItemInput:
       type: object
@@ -3842,6 +4314,16 @@ components:
           schema: { $ref: "#/components/schemas/CurriculumItemInput" }
 
   responses:
+    DatasetCourseTerms:
+      description: Current revision and curriculum course term settings for future scenarios.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/DatasetCourseTerms" }
+    DatasetCourseTermsConflict:
+      description: Active dataset version changed or another editor saved a newer revision.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     GroupCalendar:
       description: The explicit group calendar.
       content:

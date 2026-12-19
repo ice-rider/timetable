@@ -11,6 +11,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/generation"
 	"github.com/istu-pro-dev/timetable/backend/internal/httpx"
 	"github.com/istu-pro-dev/timetable/backend/internal/planning"
+	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -30,7 +31,8 @@ type vucDayVersionInput struct {
 }
 
 type advanceLayerInput struct {
-	Revision int64 `json:"revision"`
+	Revision                 int64  `json:"revision"`
+	ExpectedParentScheduleID *int64 `json:"expected_parent_schedule_id,omitempty"`
 }
 
 type forkScenarioInput struct {
@@ -46,6 +48,9 @@ type renameScenarioInput struct {
 func (in *advanceLayerInput) validate() error {
 	var v validator
 	v.between("revision", in.Revision, 0, 1<<53-1)
+	if in.ExpectedParentScheduleID != nil {
+		v.positive("expected_parent_schedule_id", *in.ExpectedParentScheduleID)
+	}
 	return v.err()
 }
 
@@ -98,6 +103,7 @@ func (s *server) registerScenarios() {
 	admin("POST /api/scenarios/{id}/branches", s.forkScenario)
 	admin("PUT /api/scenarios/{id}/name", s.renameScenario)
 	admin("POST /api/scenarios/{id}/versions/{version_id}/approve", s.approveScenarioVersion)
+	admin("POST /api/scenarios/{id}/versions/{version_id}/restore", s.restoreScenarioVersion)
 	admin("POST /api/scenarios/{id}/vuc-day-versions", s.createVUCDayVersion)
 	admin("GET /api/scenarios/{id}/draft", s.getScenarioDraft)
 	admin("POST /api/scenarios/{id}/draft/reject", s.postScenarioDraftReject)
@@ -177,10 +183,23 @@ func (s *server) approveScenarioVersion(w http.ResponseWriter, r *http.Request) 
 		s.writeError(w, err, opWrite)
 		return
 	}
+	var in struct {
+		ConfirmSurplusHours *int `json:"confirm_surplus_hours,omitempty"`
+	}
+	if r.ContentLength != 0 {
+		if err := httpx.DecodeJSON(w, r, &in, maxBody); err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+	}
 	p, _ := auth.FromContext(r.Context())
-	if err := planning.Approve(r.Context(), s.store, p.Actor(), p.UserID, id, versionID); err != nil {
+	if err := planning.Approve(r.Context(), s.store, p.Actor(), p.UserID, id, versionID, in.ConfirmSurplusHours); err != nil {
 		if errors.Is(err, planning.ErrIncompleteVersion) {
 			httpx.WriteError(w, http.StatusConflict, "version_incomplete", err.Error())
+			return
+		}
+		if errors.Is(err, planning.ErrSurplusConfirmation) {
+			httpx.WriteError(w, http.StatusConflict, "surplus_confirmation_required", err.Error())
 			return
 		}
 		s.writeError(w, orNotFound(err, "scenario version"), opWrite)
@@ -212,18 +231,25 @@ func (s *server) advanceScenarioLayer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if revision != in.Revision {
+		if p.Role == auth.RoleAIAgent {
+			httpx.WriteError(w, http.StatusConflict, "run_state_changed", "Сценарий изменился. Получите текущие данные перед фиксацией.")
+			return
+		}
 		s.readScenarioLayers(w, r)
 		return
 	}
 	var scheduleID int64
+	if p.Role == auth.RoleAIAgent && (active != nil || in.ExpectedParentScheduleID == nil) {
+		httpx.WriteError(w, http.StatusConflict, "run_state_changed", "Сначала остановите расчёт, затем подтвердите ID его сохранённого результата.")
+		return
+	}
 	if active != nil {
 		// Ask the local worker to stop, then wait for its final schedule and job
 		// status to commit. A timeout leaves the layer state untouched.
-		if _, err := s.store.Pool().Exec(r.Context(), `UPDATE schedule_jobs SET cancel_requested=true,updated_at=now() WHERE id=$1 AND scenario_id=$2 AND status IN ('queued','running')`, *active, id); err != nil {
+		if _, err := s.jobs.requestStop(r.Context(), *active, p.Actor()); err != nil {
 			s.writeError(w, err, opWrite)
 			return
 		}
-		s.jobs.stop(*active)
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		defer cancel()
 		ticker := time.NewTicker(100 * time.Millisecond)
@@ -263,6 +289,10 @@ func (s *server) advanceScenarioLayer(w http.ResponseWriter, r *http.Request) {
 		}
 		scheduleID = saved.Int64
 	}
+	if in.ExpectedParentScheduleID != nil && *in.ExpectedParentScheduleID != scheduleID {
+		httpx.WriteError(w, http.StatusConflict, "run_state_changed", "Сохранённый результат уже сменился.")
+		return
+	}
 	var state struct {
 		ScenarioID       int64       `json:"scenario_id"`
 		CurrentLayer     string      `json:"current_layer"`
@@ -300,15 +330,22 @@ func (s *server) advanceScenarioLayer(w http.ResponseWriter, r *http.Request) {
 		}
 		var resultJSON []byte
 		var result generation.Result
-		if err := tx.QueryRow(r.Context(), `SELECT result FROM schedule_jobs WHERE scenario_id=$1 AND schedule_id=$2 AND layer=$3 ORDER BY updated_at DESC LIMIT 1`, id, scheduleID, state.CurrentLayer).Scan(&resultJSON); err == nil {
+		var resultJobID string
+		if err := tx.QueryRow(r.Context(), `SELECT id,result FROM schedule_jobs WHERE scenario_id=$1 AND schedule_id=$2 AND layer=$3 ORDER BY updated_at DESC,id DESC LIMIT 1`, id, scheduleID, state.CurrentLayer).Scan(&resultJobID, &resultJSON); err == nil {
 			if err := json.Unmarshal(resultJSON, &result); err != nil {
 				return err
 			}
 		} else if errors.Is(err, pgx.ErrNoRows) {
 			var remainingJSON, warningsJSON []byte
-			var complete bool
-			if err := tx.QueryRow(r.Context(), `SELECT remaining_lesson_ids,warnings,complete FROM planning_versions WHERE id=$1 AND scenario_id=$2`, state.CurrentVersionID, id).Scan(&remainingJSON, &warningsJSON, &complete); err != nil {
+			var complete, restoredWrongLayer bool
+			if err := tx.QueryRow(r.Context(), `SELECT remaining_lesson_ids,warnings,complete,
+				kind='restore' AND layer IS DISTINCT FROM $3
+				FROM planning_versions WHERE id=$1 AND scenario_id=$2`, state.CurrentVersionID, id, state.CurrentLayer).
+				Scan(&remainingJSON, &warningsJSON, &complete, &restoredWrongLayer); err != nil {
 				return err
+			}
+			if restoredWrongLayer {
+				return &apiError{http.StatusConflict, "layer_result_missing", "Сначала рассчитайте текущий слой на восстановленной основе."}
 			}
 			if err := json.Unmarshal(remainingJSON, &result.RemainingLessonIDs); err != nil {
 				return err
@@ -339,6 +376,18 @@ func (s *server) advanceScenarioLayer(w http.ResponseWriter, r *http.Request) {
 		} else if tag.RowsAffected() != 1 {
 			return &apiError{http.StatusConflict, "layer_changed", "scenario layer changed while advance was pending"}
 		}
+		var beforeScheduleID *int64
+		if err := tx.QueryRow(r.Context(), `SELECT schedule_id FROM planning_versions WHERE id=$1`, parentVersionID).Scan(&beforeScheduleID); err != nil {
+			return err
+		}
+		event := store.RunEvent{Kind: "layer_advanced", JobID: resultJobID, ScenarioID: id, BeforeVersionID: parentVersionID, AfterVersionID: layerVersionID, AfterScheduleID: scheduleID,
+			Details: map[string]any{"previous_layer": state.CurrentLayer, "next_layer": next, "complete": complete}}
+		if beforeScheduleID != nil {
+			event.BeforeScheduleID = *beforeScheduleID
+		}
+		if err := store.AppendRunEvent(r.Context(), tx, p.Actor(), event); err != nil {
+			return err
+		}
 		return tx.QueryRow(r.Context(), `SELECT st.scenario_id,st.current_layer,st.active_job_id,st.parent_schedule_id,st.vuc_version_id,st.revision FROM planning_layer_state st WHERE st.scenario_id=$1`, id).Scan(&state.ScenarioID, &state.CurrentLayer, &state.ActiveJobID, &state.ParentScheduleID, &state.VUCVersionID, &state.Revision)
 	})
 	if err != nil {
@@ -365,11 +414,20 @@ func (s *server) readScenarioLayers(w http.ResponseWriter, r *http.Request) {
 		ScenarioID       int64   `json:"scenario_id"`
 		CurrentLayer     string  `json:"current_layer"`
 		ActiveJobID      *string `json:"active_job_id,omitempty"`
+		ResultJobID      *string `json:"result_job_id,omitempty"`
 		ParentScheduleID *int64  `json:"parent_schedule_id,omitempty"`
 		VUCVersionID     *int64  `json:"vuc_version_id,omitempty"`
 		Revision         int64   `json:"revision"`
 	}
-	err = s.store.Pool().QueryRow(r.Context(), `SELECT st.scenario_id,st.current_layer,st.active_job_id,st.parent_schedule_id,st.vuc_version_id,st.revision FROM planning_layer_state st JOIN planning_scenarios sc ON sc.id=st.scenario_id WHERE st.scenario_id=$1 AND sc.owner_id=$2`, id, p.UserID).Scan(&out.ScenarioID, &out.CurrentLayer, &out.ActiveJobID, &out.ParentScheduleID, &out.VUCVersionID, &out.Revision)
+	err = s.store.Pool().QueryRow(r.Context(), `SELECT st.scenario_id,st.current_layer,st.active_job_id,st.parent_schedule_id,st.vuc_version_id,st.revision,result.id
+        FROM planning_layer_state st JOIN planning_scenarios sc ON sc.id=st.scenario_id
+        LEFT JOIN LATERAL (
+          SELECT j.id FROM schedule_jobs j
+          WHERE j.scenario_id=st.scenario_id AND j.layer=st.current_layer AND j.schedule_id=st.parent_schedule_id
+            AND j.status IN ('completed','cancelled')
+          ORDER BY j.created_at DESC,j.id DESC LIMIT 1
+        ) result ON true
+        WHERE st.scenario_id=$1 AND sc.owner_id=$2`, id, p.UserID).Scan(&out.ScenarioID, &out.CurrentLayer, &out.ActiveJobID, &out.ParentScheduleID, &out.VUCVersionID, &out.Revision, &out.ResultJobID)
 	if err != nil {
 		s.writeError(w, orNotFound(err, "scenario"), opRead)
 		return
@@ -411,6 +469,10 @@ func (s *server) createScenario(w http.ResponseWriter, r *http.Request) {
 	})
 	if errors.Is(err, planning.ErrRequestConflict) {
 		httpx.WriteError(w, http.StatusConflict, "request_conflict", err.Error())
+		return
+	}
+	if errors.Is(err, store.ErrDatasetChanged) {
+		httpx.WriteError(w, http.StatusConflict, "dataset_changed", "Используйте активный набор данных.")
 		return
 	}
 	if err != nil {

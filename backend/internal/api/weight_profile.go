@@ -46,7 +46,7 @@ func (in *weightProfileInput) validate() error {
 		if w < 0 {
 			v.addf("weights", "criterion %q must be >= 0", k)
 		}
-		if w != math.Trunc(w) {
+		if k != "historical_preferences" && w != math.Trunc(w) {
 			v.addf("weights", "criterion %q must be an integer", k)
 		}
 	}
@@ -77,7 +77,7 @@ func toSoftWeights(m map[string]float64) soft.Weights {
 	w := soft.DefaultWeights()
 	for k, v := range m {
 		if c, ok := soft.ParseCriterion(k); ok {
-			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v != math.Trunc(v) {
+			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || (c != soft.HistoricalPreferences && v != math.Trunc(v)) {
 				continue
 			}
 			w[c] = v

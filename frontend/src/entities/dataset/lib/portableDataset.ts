@@ -107,6 +107,11 @@ function isPortableDataset(value: unknown): value is PortableDataset {
         hasValidLocation(entry) &&
         hasNumber(entry, 'semester_hours') &&
         isRecord(entry) &&
+        (entry.draft_reserve_occurrences === undefined ||
+          (typeof entry.draft_reserve_occurrences === 'number' &&
+            Number.isInteger(entry.draft_reserve_occurrences) &&
+            entry.draft_reserve_occurrences >= 0 &&
+            entry.draft_reserve_occurrences <= 16)) &&
         Array.isArray(entry.audience) &&
         entry.audience.every((member) => hasString(member, 'group')),
     )

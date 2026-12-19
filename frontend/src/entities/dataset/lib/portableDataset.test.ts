@@ -40,3 +40,14 @@ describe('portable dataset location kinds', () => {
     expect(readDataset(dataset).curriculum_items[0]?.location_kind).toBeUndefined()
   })
 })
+
+it('preserves the explicit reserve count for ExactWeeks portable rows', () => {
+  const dataset = withLocation('physical_room', 'lecture')
+  dataset.exact_weeks = true
+  dataset.curriculum_items[0]!.draft_reserve_occurrences = 3
+  const reloaded = readDataset(JSON.parse(JSON.stringify(dataset)))
+  expect(reloaded.exact_weeks).toBe(true)
+  expect(reloaded.curriculum_items[0]!.draft_reserve_occurrences).toBe(3)
+  dataset.curriculum_items[0]!.draft_reserve_occurrences = 17
+  expect(() => readDataset(dataset)).toThrow()
+})

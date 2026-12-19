@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/compiler"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/soft"
+	"github.com/istu-pro-dev/timetable/backend/internal/history/preferences"
 	"github.com/istu-pro-dev/timetable/backend/internal/solver/layered"
 )
 
@@ -103,10 +105,11 @@ func needsMoreDays(ctx context.Context, tasks []compiler.Task) bool {
 }
 
 type semesterAttempt struct {
-	s         *engine.Schedule
-	teachers  [][]int32
-	groups    [][]int32
-	roomWeeks [][]uint64
+	s               *engine.Schedule
+	teachers        [][]int32
+	groups          [][]int32
+	roomWeeks       [][]uint64
+	historicalRooms preferences.Set
 }
 
 func newSemesterAttempt(p *engine.Problem, sem *engine.Semester) *semesterAttempt {
@@ -203,11 +206,16 @@ func (a *semesterAttempt) rankedRooms(lesson engine.Lesson, chosen engine.Assign
 	if rng != nil {
 		rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
 	}
-	type rank struct{ department, transitions, equipment int }
+	type rank struct{ history, department, inferred, transitions, equipment int }
+	history := a.historicalRooms[strconv.FormatInt(int64(lesson.ID), 10)]
+
 	ranks := make(map[int32]rank, len(order))
 	for _, index := range order {
 		room := a.s.P.Rooms[index]
-		r := rank{department: soft.RoomDepartmentRank(lesson, room), equipment: max(0, len(room.Equipment)-len(lesson.RequiredEquipment))}
+		r := rank{history: -preferences.RoomFrequency(history, room.Name), department: soft.RoomDepartmentRank(lesson, room), equipment: max(0, len(room.Equipment)-len(lesson.RequiredEquipment))}
+		if history.InferredRoom {
+			r.inferred, r.history = r.history, 0
+		}
 		for _, teacher := range lesson.Teachers {
 			for _, other := range a.teachers[teacher] {
 				v := a.s.Assignment(other)
@@ -225,7 +233,13 @@ func (a *semesterAttempt) rankedRooms(lesson engine.Lesson, chosen engine.Assign
 	}
 	slices.SortStableFunc(order, func(x, y int32) int {
 		a, b := ranks[x], ranks[y]
+		if result := cmp.Compare(a.history, b.history); result != 0 {
+			return result
+		}
 		if result := cmp.Compare(a.department, b.department); result != 0 {
+			return result
+		}
+		if result := cmp.Compare(a.inferred, b.inferred); result != 0 {
 			return result
 		}
 		if result := cmp.Compare(a.transitions, b.transitions); result != 0 {
@@ -388,6 +402,7 @@ func chooseWithLayerRepair(ctx context.Context, a *semesterAttempt, task compile
 
 func cloneSemesterAttempt(source *semesterAttempt, taskByLesson []int, removed map[int]bool) *semesterAttempt {
 	clone := newSemesterAttempt(source.s.P, source.s.Semester)
+	clone.historicalRooms = source.historicalRooms
 	for l, assignment := range source.s.Assignments() {
 		if !assignment.Placed {
 			continue
@@ -522,6 +537,9 @@ func semesterWorker(ctx context.Context, p *engine.Problem, sem *engine.Semester
 	hasParent := slices.ContainsFunc(opt.InitialAssignments, func(a engine.Assignment) bool { return a.Placed })
 	for best.s == nil || ctx.Err() == nil && (opt.MaxSteps <= 0 || attempts < opt.MaxSteps) {
 		a := newSemesterAttempt(p, sem)
+		if weights[soft.HistoricalPreferences] > 0 {
+			a.historicalRooms = opt.HistoricalPreferences
+		}
 		if attempts == 0 {
 			for l, assignment := range warm {
 				if assignment.Placed {
@@ -726,7 +744,7 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 			return nil, fmt.Errorf("fixed event lesson %d conflicts with another fixed event", p.Lessons[task.Lessons[0]].ID)
 		}
 	}
-	workers := resolveParallelism(opt.Parallelism)
+	workers := resolveSemesterParallelism(opt)
 	var totalSteps int64
 	run := func(phase context.Context, saturday bool, warm []engine.Assignment) semesterBest {
 		result := make([]chan semesterBest, workers)
@@ -750,6 +768,9 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 		report(Progress{Stage: "feasibility", Percent: 5, Lessons: len(tasks)})
 	}
 	searchStarted := time.Now()
+	if opt.semesterMetrics != nil {
+		opt.semesterMetrics.prepare = searchStarted.Sub(started)
+	}
 	deadline := searchStarted.Add(opt.Budget)
 	weekdaysEnd := searchStarted.Add(opt.Budget * 2 / 3)
 	if opt.Restore != nil && !opt.UntilStopped {
@@ -825,6 +846,9 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 			break
 		}
 	}
+	if opt.semesterMetrics != nil {
+		opt.semesterMetrics.search = time.Since(searchStarted)
+	}
 	sch := best.s
 	// Saving the best schedule must not wait for an unbounded secondary search over
 	// every remaining candidate after the primary generation budget expires.
@@ -835,8 +859,15 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 	for _, reason := range sch.MissingReasons {
 		reasonCounts[reason]++
 	}
+	var verifyStart time.Time
+	if opt.semesterMetrics != nil {
+		verifyStart = time.Now()
+	}
 	violations, _ := hard.Split(hard.Check(sch, nil))
-	missing, active := hard.MissingSemesterHours(sch)
+	missing, surplus, active := hard.SemesterWorkloadCoverage(sch)
+	if opt.semesterMetrics != nil {
+		opt.semesterMetrics.verify = time.Since(verifyStart)
+	}
 	warnings := slices.Clone(sch.Semester.Warnings)
 	for _, series := range sch.Semester.Series {
 		warnings = append(warnings, series.Warnings...)
@@ -844,8 +875,8 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 	slices.Sort(warnings)
 	warnings = slices.Compact(warnings)
 	res := Result{Name: opt.Name, VUCDay: cfg.VUCDay, Lessons: active, Placed: placedCount(sch.Assignments()), HardViolations: hard.ConflictCount(violations),
-		CalendarsConfirmed: sch.Semester.CalendarsConfirmed(p),
-		SoftPenalty:        best.score, Steps: totalSteps, Duration: time.Since(started).String(), Cancelled: ctx.Err() != nil,
+		CalendarsConfirmed: sch.Semester.CalendarsConfirmed(p), SurplusHours: surplus, CourseTerms: sch.Semester.CourseTerms,
+		SoftPenalty: best.score, Steps: totalSteps, Duration: time.Since(started).String(), Cancelled: ctx.Err() != nil,
 		Violations: convertViolations(p, violations), Ready: sch.Semester.CalendarsConfirmed(p) && missing == 0 && len(violations) == 0 && !sch.Semester.ReviewRequired, MissingHours: missing, MissingReasonCounts: reasonCounts, Warnings: warnings, OptionalSaturdayPairs: best.saturday, SaturdayPairs: best.totalSaturday}
 	w := soft.DefaultWeights()
 	if opt.Weights != nil {

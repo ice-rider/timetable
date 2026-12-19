@@ -302,16 +302,69 @@ func DailyLimit(s *engine.Schedule, l int32, a engine.Assignment, group int32, s
 	return nil
 }
 
-func MissingSemesterHours(s *engine.Schedule) (hours int, active int) {
+// OutstandingLessonIDs identifies active occurrences still requiring a slot or
+// a physical room. Legacy projections and externally organized VUC rows are
+// intentionally absent from an exact-week schedule and must not block it.
+func OutstandingLessonIDs(s *engine.Schedule) []int64 {
+	var ids []int64
+	for i, lesson := range s.P.Lessons {
+		if s.Semester != nil && s.Semester.Plans[i].Duration == 0 || s.Semester == nil && lesson.DraftReserve {
+			continue
+		}
+		if needsPlacement(s, int32(i)) {
+			ids = append(ids, int64(lesson.ID))
+		}
+	}
+	return ids
+}
+
+func needsPlacement(s *engine.Schedule, lesson int32) bool {
+	a := s.Assignment(lesson)
+	return !a.Placed || s.LessonRequiresRoom(lesson) && a.Room == engine.None
+}
+
+// SemesterWorkloadCoverage reports the curriculum shortfall and actual surplus
+// separately. Surplus in one item must never offset missing load in another.
+func SemesterWorkloadCoverage(s *engine.Schedule) (missing, surplus, active int) {
+	if s.Semester == nil {
+		return 0, 0, 0
+	}
+	var courseHours map[int64]int
+	if len(s.Semester.CourseTerms) != 0 {
+		courseHours = make(map[int64]int, len(s.Semester.CourseTerms))
+		for _, course := range s.Semester.CourseTerms {
+			courseHours[course.ItemID] = 0
+		}
+	}
 	for i, plan := range s.Semester.Plans {
 		if plan.Duration == 0 {
 			continue
 		}
 		active++
-		if a := s.Assignment(int32(i)); !a.Placed || (s.LessonRequiresRoom(int32(i)) && a.Room == engine.None) {
-			hours += plan.Hours
+		l := int32(i)
+		outstanding := needsPlacement(s, l)
+		if _, isCourse := courseHours[plan.SeriesID]; isCourse {
+			if !outstanding {
+				a := s.Assignment(l)
+				courseHours[plan.SeriesID] += 2 * a.Length() * bits.OnesCount64(a.Weeks)
+			}
+		} else if outstanding {
+			missing += plan.Hours
 		}
 	}
+	for _, course := range s.Semester.CourseTerms {
+		delta := courseHours[course.ItemID] - course.RequiredHours
+		if delta < 0 {
+			missing += -delta
+		} else {
+			surplus += delta
+		}
+	}
+	return
+}
+
+func MissingSemesterHours(s *engine.Schedule) (hours int, active int) {
+	hours, _, active = SemesterWorkloadCoverage(s)
 	return
 }
 

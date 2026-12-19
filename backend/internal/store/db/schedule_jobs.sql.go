@@ -57,11 +57,14 @@ func (q *Queries) GetScheduleJob(ctx context.Context, id string) (ScheduleJob, e
 }
 
 const listScheduleJobs = `-- name: ListScheduleJobs :many
-SELECT id,name,status,stage,progress,lessons,placed,hard_violations,soft_penalty,steps,elapsed,budget_seconds,seed,error,schedule_id,weight_profile_id,weights_snapshot,preview,result,continuation_of,continue_from_schedule_id,attempt,total_budget_seconds,stop_when_zero,stageb_state,checkpoint_at,created_at,started_at,finished_at,updated_at,scenario_id,layer,cancel_requested FROM schedule_jobs ORDER BY created_at DESC, id DESC
+SELECT id,name,status,stage,progress,lessons,placed,hard_violations,soft_penalty,steps,elapsed,budget_seconds,seed,error,schedule_id,weight_profile_id,weights_snapshot,preview,result,continuation_of,continue_from_schedule_id,attempt,total_budget_seconds,stop_when_zero,stageb_state,checkpoint_at,created_at,started_at,finished_at,updated_at,scenario_id,layer,cancel_requested FROM schedule_jobs
+WHERE scenario_id IS NULL OR EXISTS (SELECT 1 FROM planning_scenarios sc
+  WHERE sc.id = schedule_jobs.scenario_id AND sc.owner_id = $1::bigint)
+ORDER BY created_at DESC, id DESC
 `
 
-func (q *Queries) ListScheduleJobs(ctx context.Context) ([]ScheduleJob, error) {
-	rows, err := q.db.Query(ctx, listScheduleJobs)
+func (q *Queries) ListScheduleJobs(ctx context.Context, ownerID int64) ([]ScheduleJob, error) {
+	rows, err := q.db.Query(ctx, listScheduleJobs, ownerID)
 	if err != nil {
 		return nil, err
 	}

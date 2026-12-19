@@ -91,16 +91,21 @@ describe('serializeSchedule', () => {
     const base = schedule.lessons[0]!
     const records = serializeSchedule({
       ...schedule,
-      lessons: [{
-        ...base,
-        teacher_names: [' А. Примеров ', 'А. Примеров'],
-        audience: ['ГР-1', 'ГР-1'],
-        audience_members: [
-          { group: 'ГР-1', division: 'lab', part: 1 },
-          { group: 'ГР-1', division: 'lab', part: 1 },
-        ],
-      }],
-    }).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+      lessons: [
+        {
+          ...base,
+          teacher_names: [' А. Примеров ', 'А. Примеров'],
+          audience: ['ГР-1', 'ГР-1'],
+          audience_members: [
+            { group: 'ГР-1', division: 'lab', part: 1 },
+            { group: 'ГР-1', division: 'lab', part: 1 },
+          ],
+        },
+      ],
+    })
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
 
     expect(records.filter(({ kind }) => kind === 'teacher')).toHaveLength(1)
     expect(records.filter(({ kind }) => kind === 'group')).toHaveLength(1)
@@ -120,12 +125,23 @@ describe('serializeSchedule', () => {
   })
 
   it('opens a diagnostic preview with placed lessons only', () => {
-    const records = serializeSchedule({
-      ...schedule,
-      lessons: [schedule.lessons[0]!, { ...schedule.lessons[0]!, id: 13, placed: false, day: undefined }],
-    }, true).trim().split('\n').map((line) => JSON.parse(line) as { kind: string; id?: number; title?: string })
+    const records = serializeSchedule(
+      {
+        ...schedule,
+        lessons: [
+          schedule.lessons[0]!,
+          { ...schedule.lessons[0]!, id: 13, placed: false, day: undefined },
+        ],
+      },
+      true,
+    )
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { kind: string; id?: number; title?: string })
     expect(records[0]?.title).toContain('частичный просмотр')
-    expect(records.filter((record) => record.kind === 'lesson').map((record) => record.id)).toEqual([12])
+    expect(records.filter((record) => record.kind === 'lesson').map((record) => record.id)).toEqual(
+      [12],
+    )
   })
 })
 
@@ -134,10 +150,7 @@ it('exports both alternating blocks with their exact teaching weeks', () => {
   const batch = serializeSchedule({
     ...schedule,
     periods_per_day: 2,
-    periods: [
-      ...schedule.periods,
-      { number: 2, starts_at: '10:10', ends_at: '11:40' },
-    ],
+    periods: [...schedule.periods, { number: 2, starts_at: '10:10', ends_at: '11:40' }],
     teaching_weeks: [1, 2, 5, 6, 9, 10, 13, 14],
     lessons: [
       { ...base, id: 1, duration: 2, weeks: [1, 5, 9, 13], alternating_with: 2 },
@@ -155,25 +168,42 @@ it('exports both alternating blocks with their exact teaching weeks', () => {
 })
 
 it.each(['full_time', 'full_time_part_time', 'all_forms'] as const)(
-  'preserves normalized lesson data for the %s layer', (layer) => {
+  'preserves normalized lesson data for the %s layer',
+  (layer) => {
     const base = schedule.lessons[0]!
     const exported = serializeSchedule({
       ...schedule,
       layer,
       teaching_weeks: [1, 2, 3, 4],
-      lessons: [{
-        ...base,
-        weeks: [1, 3],
-        duration: 1,
-        teacher_names: ['А. Примеров', 'Б. Примерова'],
-        teacher_mode: 'joint',
-        location_kind: 'shared_facility',
-        place: 'Учебный центр',
-        audience_members: [{ group: 'ГР-1', division: 'lab', part: 2 }],
-      }],
+      lessons: [
+        {
+          ...base,
+          weeks: [1, 3],
+          duration: 1,
+          teacher_names: ['А. Примеров', 'Б. Примерова'],
+          teacher_mode: 'joint',
+          location_kind: 'shared_facility',
+          place: 'Учебный центр',
+          audience_members: [{ group: 'ГР-1', division: 'lab', part: 2 }],
+        },
+      ],
     })
-    const lesson = exported.trim().split('\n')
-      .map((line) => JSON.parse(line) as { kind: string; id?: number; discipline?: string; teachers?: string[]; weeks?: number[]; duration?: number; audience?: { group: string; subgroup: number | null }[]; place?: string })
+    const lesson = exported
+      .trim()
+      .split('\n')
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            kind: string
+            id?: number
+            discipline?: string
+            teachers?: string[]
+            weeks?: number[]
+            duration?: number
+            audience?: { group: string; subgroup: number | null }[]
+            place?: string
+          },
+      )
       .find((record) => record.kind === 'lesson')
 
     expect(lesson).toMatchObject({

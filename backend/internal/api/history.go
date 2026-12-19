@@ -103,7 +103,7 @@ func (s *server) importHistoryWorkbook(w http.ResponseWriter, r *http.Request) {
 			Format: formats[entry.Ref.Sheet], Date: entry.Date, DateLabel: entry.DateLabel,
 			WeekLabel: entry.WeekLabel, Parity: entry.Parity,
 			Group: groups, Audience: audience, Discipline: entry.Discipline,
-			Kind: entry.Kind, Teachers: entry.Teachers, Room: entry.Room, Day: entry.Day, Period: entry.Period,
+			Kind: entry.Kind, Teachers: entry.Teachers, Room: entry.Room, Day: entry.Day, Period: entry.Period, StartTime: entry.StartTime, EndTime: entry.EndTime,
 			SourceRef:  matching.SourceRef{Sheet: ref.Sheet, Row: ref.Row, Column: ref.Col},
 			SourceRefs: sourceRefs,
 		}

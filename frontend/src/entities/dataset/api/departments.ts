@@ -24,12 +24,17 @@ export interface DepartmentResolutionDTO {
   candidate_count: number
 }
 
-export const listFaculties = (signal?: AbortSignal) => getJSON<FacultyDTO[]>('/api/faculties', signal)
-export const listDepartments = (signal?: AbortSignal) => getJSON<DepartmentDTO[]>('/api/departments', signal)
+export const listFaculties = (signal?: AbortSignal) =>
+  getJSON<FacultyDTO[]>('/api/faculties', signal)
+export const listDepartments = (signal?: AbortSignal) =>
+  getJSON<DepartmentDTO[]>('/api/departments', signal)
 export const listDepartmentAliases = (signal?: AbortSignal) =>
   getJSON<DepartmentAliasDTO[]>('/api/department-aliases', signal)
 export const resolveDepartmentAlias = (name: string, signal?: AbortSignal) =>
-  getJSON<DepartmentResolutionDTO>(`/api/department-aliases?name=${encodeURIComponent(name)}`, signal)
+  getJSON<DepartmentResolutionDTO>(
+    `/api/department-aliases?name=${encodeURIComponent(name)}`,
+    signal,
+  )
 export const saveFaculty = (key: string, name: string) =>
   putJSON<FacultyDTO>(`/api/faculties/${encodeURIComponent(key)}`, { name })
 export const saveDepartment = (key: string, input: { name: string; faculty_key?: string }) =>

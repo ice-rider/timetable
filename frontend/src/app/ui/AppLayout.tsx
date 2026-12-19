@@ -16,10 +16,17 @@ export function AppLayout() {
           <nav aria-label="Основная навигация">
             <Link
               to="/make-timetable"
-              aria-current={pathname === '/' || pathname === '/make-timetable' ? 'page' : undefined}
+              aria-current={
+                pathname === '/' ||
+                pathname === '/make-timetable' ||
+                pathname.startsWith('/make-timetable/')
+                  ? 'page'
+                  : undefined
+              }
             >
               Планирование
             </Link>
+            <NavLink to="/runs">Запуски</NavLink>
             <NavLink to="/vizualize-timetable">Визуализация</NavLink>
           </nav>
         </div>

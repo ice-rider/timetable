@@ -7,17 +7,37 @@ import { UploadScreen } from './UploadScreen.tsx'
 
 export function TimetablePage() {
   const { phase, uploadFiles, reset } = useTimetableUpload()
-  const generatedFileMissing = useGeneratedTimetable(uploadFiles)
+  const saved = useGeneratedTimetable(uploadFiles)
+  const resetView = () => {
+    saved.close?.()
+    reset()
+  }
   const [viewPreferences, setViewPreferences] = useScheduleViewPreferences()
   const [compactTeachers, setCompactTeachers] = useState(false)
 
   return (
     <div className="app-root min-h-screen bg-slate-50 text-slate-900">
-      {phase.kind === 'ready' ? (
+      {saved.loading ? (
+        <p role="status" className="mx-auto max-w-3xl px-4 py-16">
+          Открываем сохранённое расписание…
+        </p>
+      ) : saved.error ? (
+        <div className="mx-auto max-w-3xl px-4 py-16">
+          <p role="alert">Не удалось открыть сохранённое расписание: {saved.error}</p>
+          {saved.retry && (
+            <button className="quiet-button" type="button" onClick={saved.retry}>
+              Повторить
+            </button>
+          )}
+          <button className="quiet-button" type="button" onClick={resetView}>
+            К выбору файла
+          </button>
+        </div>
+      ) : phase.kind === 'ready' ? (
         <TimetableWorkspace
           model={phase.model}
           errors={phase.errors}
-          reset={reset}
+          reset={resetView}
           viewPreferences={viewPreferences}
           setViewPreferences={setViewPreferences}
           compactTeachers={compactTeachers}
@@ -26,9 +46,9 @@ export function TimetablePage() {
       ) : (
         <UploadScreen
           phase={phase}
-          generatedFileMissing={generatedFileMissing}
+          generatedFileMissing={saved.generatedFileMissing}
           onUpload={uploadFiles}
-          onReset={reset}
+          onReset={saved.retry ?? resetView}
         />
       )}
     </div>

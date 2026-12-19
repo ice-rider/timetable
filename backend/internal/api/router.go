@@ -64,6 +64,7 @@ func newServer(d Deps) *server {
 	s.registerWeightProfiles()
 	s.registerReview()
 	s.registerGeneration()
+	s.registerRuns()
 	s.registerDemoData()
 	s.registerDataset()
 	s.registerScenarios()

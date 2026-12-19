@@ -53,7 +53,10 @@ export function GapsSection({ model, kind, onOpen }: GapsSectionProps) {
                 <b>
                   {gap.length} {pluralPairs(gap.length)}
                 </b>{' '}
-                · {gap.teachingWeek !== undefined ? `учебная неделя ${gap.teachingWeek}` : parityLabel(gap.parity)}
+                ·{' '}
+                {gap.teachingWeek !== undefined
+                  ? `учебная неделя ${gap.teachingWeek}`
+                  : parityLabel(gap.parity)}
               </li>
             ))}
           </ul>

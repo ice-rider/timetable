@@ -9,6 +9,7 @@ export {
   CRITERION_DESCRIPTIONS,
   DEFAULT_WEIGHTS,
   normalizeWeights,
+  normalizeCriterionWeight,
   SOFT_CRITERIA,
 } from './model/weights.ts'
 export type { CriterionKey, Weights } from './model/weights.ts'

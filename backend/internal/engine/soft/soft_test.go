@@ -238,6 +238,11 @@ func TestHistoricalPreferenceBreaksEqualQualityRoomTie(t *testing.T) {
 
 	habitualBreakdown := evaluator.Full(habitual)
 	alternativeBreakdown := evaluator.Full(alternative)
+	alternative.HistoricalPreferences = history.Clone()
+	if got := New(p).Full(alternative.Clone()); got != alternativeBreakdown {
+		t.Fatalf("saved snapshot penalty=%v, want original run penalty=%v", got, alternativeBreakdown)
+	}
+
 	for criterion := Criterion(0); criterion < NumCriteria; criterion++ {
 		if criterion == HistoricalPreferences {
 			continue

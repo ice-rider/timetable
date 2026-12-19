@@ -22,6 +22,8 @@ type Historical struct {
 	ActivityID string      `json:"activity_id,omitempty"`
 	Day        string      `json:"day,omitempty"`
 	Period     int         `json:"period,omitempty"`
+	StartTime  string      `json:"start_time,omitempty"`
+	EndTime    string      `json:"end_time,omitempty"`
 	Group      string      `json:"group,omitempty"`
 	Discipline string      `json:"discipline,omitempty"`
 	Kind       string      `json:"kind,omitempty"`

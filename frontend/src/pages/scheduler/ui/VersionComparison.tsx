@@ -1,69 +1,304 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { compareScenarioVersions, type VersionComparisonPlacement, type VersionComparisonViolation } from '@/entities/scenario/api/scenarios'
+import {
+  compareScenarioVersions,
+  type VersionComparisonPlacement,
+  type VersionComparisonViolation,
+} from '@/entities/scenario/api/scenarios'
 import type { ScenarioVersion } from '@/entities/scenario'
 
-export function VersionComparison({ scenarioID, versions }: { scenarioID: number; versions: ScenarioVersion[] }) {
-  const saved = useMemo(() => versions.filter((version) => version.schedule_id !== undefined), [versions])
-  const [left, setLeft] = useState<number>(saved[0]?.id ?? 0)
-  const [right, setRight] = useState<number>(saved[1]?.id ?? 0)
-  const [week, setWeek] = useState<number | 'all'>('all')
+export function VersionComparison({
+  scenarioID,
+  versions,
+  initialLeft,
+  initialRight,
+}: {
+  scenarioID: number
+  versions: ScenarioVersion[]
+  initialLeft?: number
+  initialRight?: number
+}) {
+  const saved = useMemo(
+    () => versions.filter((version) => version.schedule_id !== undefined),
+    [versions],
+  )
+  const [selection, setSelection] = useState<{
+    scenarioID: number
+    left?: number
+    right?: number
+  }>()
+  const picked = selection?.scenarioID === scenarioID ? selection : undefined
+  const selectedLeft = picked?.left ?? initialLeft
+  const selectedRight = picked?.right ?? initialRight
+  const left =
+    selectedLeft !== undefined
+      ? (saved.find((version) => version.id === selectedLeft)?.id ?? 0)
+      : (saved[0]?.id ?? 0)
+  const right =
+    selectedRight !== undefined
+      ? (saved.find((version) => version.id === selectedRight)?.id ?? 0)
+      : (saved[1]?.id ?? 0)
+  const pairKey = `${scenarioID}:${left}:${right}`
+  const [weekFilter, setWeekFilter] = useState<{ pairKey: string; value: number | 'all' }>()
+  const week = weekFilter?.pairKey === pairKey ? weekFilter.value : 'all'
   const [overlay, setOverlay] = useState(false)
   const query = useQuery({
     queryKey: ['scenario-comparison', scenarioID, left, right],
     queryFn: ({ signal }) => compareScenarioVersions(scenarioID, left, right, signal),
     enabled: left > 0 && right > 0 && left !== right,
   })
-  useEffect(() => {
-    setLeft(saved[0]?.id ?? 0)
-    setRight(saved[1]?.id ?? 0)
-    setWeek('all')
-  }, [saved, scenarioID])
-  const label = (version: ScenarioVersion) => `Версия ${version.id} · ${version.layer ?? version.kind}`
+  const label = (version: ScenarioVersion) =>
+    `Версия ${version.id} · ${version.layer ?? version.kind}`
   const slot = (placement?: VersionComparisonPlacement) =>
-    placement?.placed ? `День ${placement.day}, пара ${placement.period}, ${placement.parity ?? ''}; недели ${(placement.weeks ?? []).join(', ') || 'не указаны'}; кабинет ${placement.room_id ?? '—'}` : 'Не размещено'
-  const violationList = (label: string, violations: VersionComparisonViolation[]) => <details className="mt-2 text-sm"><summary>{label} ({violations.length})</summary><ul className="mt-1 list-disc pl-5">{violations.map((item, index) => <li key={`${item.rule}-${index}`}>{item.rule}: {item.message}{item.lesson_ids.length ? ` · занятия ${item.lesson_ids.join(', ')}` : ''}</li>)}</ul></details>
+    placement?.placed
+      ? `День ${placement.day}, пара ${placement.period}, ${placement.parity ?? ''}; недели ${(placement.weeks ?? []).join(', ') || 'не указаны'}; кабинет ${placement.room_id ?? '—'}`
+      : 'Не размещено'
+  const violationList = (label: string, violations: VersionComparisonViolation[]) => (
+    <details className="mt-2 text-sm">
+      <summary>
+        {label} ({violations.length})
+      </summary>
+      <ul className="mt-1 list-disc pl-5">
+        {violations.map((item, index) => (
+          <li key={`${item.rule}-${index}`}>
+            {item.rule}: {item.message}
+            {item.lesson_ids.length ? ` · занятия ${item.lesson_ids.join(', ')}` : ''}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
 
-  return <section className="mt-3 rounded border border-slate-200 bg-white p-3" aria-label="Сравнение версий расписания">
-    <h3 className="font-semibold">Сравнить версии</h3>
-    <div className="mt-2 grid gap-2 md:grid-cols-2">
-      <label>Слева<select className="ml-2 rounded border p-1" value={left} onChange={(event) => setLeft(Number(event.target.value))}>{saved.map((version) => <option key={version.id} value={version.id}>{label(version)}</option>)}</select></label>
-      <label>Справа<select className="ml-2 rounded border p-1" value={right} onChange={(event) => setRight(Number(event.target.value))}>{saved.map((version) => <option key={version.id} value={version.id}>{label(version)}</option>)}</select></label>
-    </div>
-    {left === right && <p role="status" className="mt-2 text-sm">Выберите две разные версии.</p>}
-    {query.isPending && query.fetchStatus !== 'idle' && <p role="status" className="mt-2 text-sm">Сравниваем…</p>}
-    {query.isError && <p role="alert" className="mt-2 text-sm text-red-700">Не удалось сравнить версии: {query.error.message}</p>}
-    {query.data && <>
-      {!query.data.dataset_compatible || !query.data.calendar_compatible ? <p role="alert" className="mt-2 text-sm text-amber-800">Сравнение недель недоступно: {query.data.compatibility_reason === 'incompatible_dataset_versions' ? 'версии используют разные наборы данных.' : 'календарные настройки обучения различаются.'} Номера недель между такими календарями не сопоставляются.</p> : <>
-        <p className="mt-2 text-sm" aria-label="Сводка изменений">+ Добавлено: {query.data.changes?.added ?? 0} · − Удалено: {query.data.changes?.removed ?? 0} · ↔ Изменено: {query.data.changes?.changed ?? 0} · Нарушения: {query.data.left_metrics?.hard_violations ?? 0} → {query.data.right_metrics?.hard_violations ?? 0} · Оценка: {query.data.left_metrics?.soft_penalty ?? 0} → {query.data.right_metrics?.soft_penalty ?? 0}</p>
-        <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
-          <label>Неделя источника<select className="ml-2 rounded border p-1" value={week} onChange={(event) => setWeek(event.target.value === 'all' ? 'all' : Number(event.target.value))}><option value="all">Все недели</option>{(query.data.teaching_weeks ?? []).map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-          <button type="button" className="rounded border px-2 py-1" aria-pressed={overlay} onClick={() => setOverlay((value) => !value)}>{overlay ? 'Скрыть наложение' : 'Показать наложение'}</button>
-          <span aria-label="Обозначения">↔ Изменено · + Добавлено · − Удалено</span>
-        </div>
-        <div className="mt-2 overflow-x-auto" role="region" aria-label="Синхронизированные сетки изменений">
-          <table className="w-full border-collapse text-sm"><thead><tr><th className="border p-2">Время</th><th className="border p-2">Версия слева</th><th className="border p-2">Версия справа</th>{overlay && <th className="border p-2">Наложение изменений</th>}</tr></thead><tbody>
-            {Array.from({ length: query.data.days ?? 0 }, (_, day) => Array.from({ length: query.data.periods_per_day ?? 0 }, (_, index) => ({ day, period: index + 1 }))).flat().map(({ day, period }) => {
-              const at = (placement?: VersionComparisonPlacement) => {
-                if (!placement?.placed || placement.day !== day || placement.period !== period) return false
-                if (week === 'all') return true
-                if (placement.weeks?.length) return placement.weeks.includes(week)
-                const weekCycle = query.data.week_parities?.find((entry) => entry.week === week)?.cycle
-                return placement.parity === 'every' || (weekCycle !== undefined && placement.parity === weekCycle)
-              }
-              const changes = (query.data.changes?.changes ?? []).filter((change) => at(change.before) || at(change.after))
-              if (changes.length === 0) return null
-              const cell = (side: 'before' | 'after') => changes.filter((change) => at(change[side])).map((change) => `${change.kind === 'added' ? '+ Добавлено' : change.kind === 'removed' ? '− Удалено' : '↔ Изменено'} · #${change.lesson_id}`).join('; ')
-              return <tr key={`${day}-${period}`}><th className="border p-2">День {day + 1}, пара {period}</th><td className="border p-2">{cell('before') || '—'}</td><td className="border p-2">{cell('after') || '—'}</td>{overlay && <td className="border p-2">{changes.map((change) => `↔ #${change.lesson_id}: ${change.fields?.join(', ') ?? change.kind}`).join('; ')}</td>}</tr>
-            })}
-          </tbody></table>
-        </div>
-        {violationList('Нарушения слева', query.data.left_metrics?.violations ?? [])}
-        {violationList('Нарушения справа', query.data.right_metrics?.violations ?? [])}
-        <div className="mt-2 overflow-x-auto"><table className="w-full border-collapse text-left text-sm"><thead><tr><th className="border p-2">Изменение</th><th className="border p-2">Занятие</th><th className="border p-2">Слева</th><th className="border p-2">Справа</th><th className="border p-2">Поля</th></tr></thead><tbody>
-          {(query.data.changes?.changes ?? []).map((change) => <tr key={change.lesson_id}><td className="border p-2">{change.kind === 'added' ? '+ Добавлено' : change.kind === 'removed' ? '− Удалено' : '↔ Изменено'}</td><td className="border p-2">{change.lesson_id}</td><td className="border p-2">{slot(change.before)}</td><td className="border p-2">{slot(change.after)}</td><td className="border p-2">{change.fields?.join(', ') ?? '—'}</td></tr>)}
-        </tbody></table></div>
-      </>}
-    </>}
-  </section>
+  return (
+    <section
+      className="mt-3 rounded border border-slate-200 bg-white p-3"
+      id="compare-versions"
+      tabIndex={-1}
+      aria-label="Сравнение версий расписания"
+    >
+      <h3 className="font-semibold">Сравнить версии</h3>
+      <div className="mt-2 grid gap-2 md:grid-cols-2">
+        <label>
+          Слева
+          <select
+            className="ml-2 rounded border p-1"
+            value={left}
+            onChange={(event) =>
+              setSelection({ scenarioID, left: Number(event.target.value), right })
+            }
+          >
+            <option value={0} disabled>
+              Выберите версию
+            </option>
+            {saved.map((version) => (
+              <option key={version.id} value={version.id}>
+                {label(version)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Справа
+          <select
+            className="ml-2 rounded border p-1"
+            value={right}
+            onChange={(event) =>
+              setSelection({ scenarioID, left, right: Number(event.target.value) })
+            }
+          >
+            <option value={0} disabled>
+              Выберите версию
+            </option>
+            {saved.map((version) => (
+              <option key={version.id} value={version.id}>
+                {label(version)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {(selectedLeft && !left) || (selectedRight && !right) ? (
+        <p role="status" className="mt-2 text-sm">
+          Одна из версий из ссылки недоступна для сравнения. Выберите другую явно.
+        </p>
+      ) : null}
+      {left === right && (
+        <p role="status" className="mt-2 text-sm">
+          Выберите две разные версии.
+        </p>
+      )}
+      {query.isPending && query.fetchStatus !== 'idle' && (
+        <p role="status" className="mt-2 text-sm">
+          Сравниваем…
+        </p>
+      )}
+      {query.isError && (
+        <p role="alert" className="mt-2 text-sm text-red-700">
+          Не удалось сравнить версии: {query.error.message}
+        </p>
+      )}
+      {query.data && (
+        <>
+          {!query.data.dataset_compatible || !query.data.calendar_compatible ? (
+            <p role="alert" className="mt-2 text-sm text-amber-800">
+              Сравнение недель недоступно:{' '}
+              {query.data.compatibility_reason === 'incompatible_dataset_versions'
+                ? 'версии используют разные наборы данных.'
+                : 'календарные настройки обучения различаются.'}{' '}
+              Номера недель между такими календарями не сопоставляются.
+            </p>
+          ) : (
+            <>
+              <p className="mt-2 text-sm" aria-label="Сводка изменений">
+                + Добавлено: {query.data.changes?.added ?? 0} · − Удалено:{' '}
+                {query.data.changes?.removed ?? 0} · ↔ Изменено: {query.data.changes?.changed ?? 0}{' '}
+                · Нарушения: {query.data.left_metrics?.hard_violations ?? 0} →{' '}
+                {query.data.right_metrics?.hard_violations ?? 0} · Оценка:{' '}
+                {query.data.left_metrics?.soft_penalty ?? 0} →{' '}
+                {query.data.right_metrics?.soft_penalty ?? 0}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+                <label>
+                  Неделя источника
+                  <select
+                    className="ml-2 rounded border p-1"
+                    value={week}
+                    onChange={(event) =>
+                      setWeekFilter({
+                        pairKey,
+                        value: event.target.value === 'all' ? 'all' : Number(event.target.value),
+                      })
+                    }
+                  >
+                    <option value="all">Все недели</option>
+                    {(query.data.teaching_weeks ?? []).map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="rounded border px-2 py-1"
+                  aria-pressed={overlay}
+                  onClick={() => setOverlay((value) => !value)}
+                >
+                  {overlay ? 'Скрыть наложение' : 'Показать наложение'}
+                </button>
+                <span aria-label="Обозначения">↔ Изменено · + Добавлено · − Удалено</span>
+              </div>
+              <div
+                className="mt-2 overflow-x-auto"
+                role="region"
+                aria-label="Синхронизированные сетки изменений"
+              >
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr>
+                      <th className="border p-2">Время</th>
+                      <th className="border p-2">Версия слева</th>
+                      <th className="border p-2">Версия справа</th>
+                      {overlay && <th className="border p-2">Наложение изменений</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Array.from({ length: query.data.days ?? 0 }, (_, day) =>
+                      Array.from({ length: query.data.periods_per_day ?? 0 }, (_, index) => ({
+                        day,
+                        period: index + 1,
+                      })),
+                    )
+                      .flat()
+                      .map(({ day, period }) => {
+                        const at = (placement?: VersionComparisonPlacement) => {
+                          if (
+                            !placement?.placed ||
+                            placement.day !== day ||
+                            placement.period !== period
+                          )
+                            return false
+                          if (week === 'all') return true
+                          if (placement.weeks?.length) return placement.weeks.includes(week)
+                          const weekCycle = query.data.week_parities?.find(
+                            (entry) => entry.week === week,
+                          )?.cycle
+                          return (
+                            placement.parity === 'every' ||
+                            (weekCycle !== undefined && placement.parity === weekCycle)
+                          )
+                        }
+                        const changes = (query.data.changes?.changes ?? []).filter(
+                          (change) => at(change.before) || at(change.after),
+                        )
+                        if (changes.length === 0) return null
+                        const cell = (side: 'before' | 'after') =>
+                          changes
+                            .filter((change) => at(change[side]))
+                            .map(
+                              (change) =>
+                                `${change.kind === 'added' ? '+ Добавлено' : change.kind === 'removed' ? '− Удалено' : '↔ Изменено'} · #${change.lesson_id}`,
+                            )
+                            .join('; ')
+                        return (
+                          <tr key={`${day}-${period}`}>
+                            <th className="border p-2">
+                              День {day + 1}, пара {period}
+                            </th>
+                            <td className="border p-2">{cell('before') || '—'}</td>
+                            <td className="border p-2">{cell('after') || '—'}</td>
+                            {overlay && (
+                              <td className="border p-2">
+                                {changes
+                                  .map(
+                                    (change) =>
+                                      `↔ #${change.lesson_id}: ${change.fields?.join(', ') ?? change.kind}`,
+                                  )
+                                  .join('; ')}
+                              </td>
+                            )}
+                          </tr>
+                        )
+                      })}
+                  </tbody>
+                </table>
+              </div>
+              {violationList('Нарушения слева', query.data.left_metrics?.violations ?? [])}
+              {violationList('Нарушения справа', query.data.right_metrics?.violations ?? [])}
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr>
+                      <th className="border p-2">Изменение</th>
+                      <th className="border p-2">Занятие</th>
+                      <th className="border p-2">Слева</th>
+                      <th className="border p-2">Справа</th>
+                      <th className="border p-2">Поля</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(query.data.changes?.changes ?? []).map((change) => (
+                      <tr key={change.lesson_id}>
+                        <td className="border p-2">
+                          {change.kind === 'added'
+                            ? '+ Добавлено'
+                            : change.kind === 'removed'
+                              ? '− Удалено'
+                              : '↔ Изменено'}
+                        </td>
+                        <td className="border p-2">{change.lesson_id}</td>
+                        <td className="border p-2">{slot(change.before)}</td>
+                        <td className="border p-2">{slot(change.after)}</td>
+                        <td className="border p-2">{change.fields?.join(', ') ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  )
 }

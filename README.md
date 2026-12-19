@@ -2,7 +2,30 @@
 
 Self-hosted system for **automatic generation and editing of university timetables**.
 
-The system builds a schedule that satisfies all hard constraints (no teacher / group / room double-booking, room type and capacity, availability), then keeps improving it against weighted soft criteria (gaps, building transitions, compactness, preferences, …) in the background. Administrators, teachers and an AI agent (via MCP) all edit the schedule through the same move-evaluation pipeline.
+The system builds a schedule that satisfies hard constraints and improves it against weighted soft criteria. The web workspace supports scenario-based generation, an attempt journal, review and manual edits. An opt-in local MCP endpoint lets a separate agent account read the scheduling domain and work on its own versioned scenarios.
+
+## Быстрый запуск на Linux
+
+Нужны Docker с командой `docker compose` и OpenSSL. Из корня распакованного проекта:
+
+```bash
+bash scripts/start-local.sh
+```
+
+Скрипт один раз создаст закрытый файл `deploy/.env.pilot` с индивидуальными паролями,
+соберёт образы и выведет локальный адрес. По умолчанию это
+<http://127.0.0.1:8080/make-timetable>, логин `pilot-admin`; пароль лежит в
+`ADMIN_PASSWORD` созданного файла. Повторный запуск не меняет пароли и не стирает
+расписания. При занятых портах сначала запустите `bash scripts/start-local.sh --prepare`,
+измените `WEB_PORT` или `POSTGRES_PORT` в этом файле и повторите без аргументов.
+Демоданные загружаются отдельно, только в пустой тестовый стенд.
+
+- [Доработки, предыдущие результаты и план совместной приёмки](docs/dev/release-notes-pilot.md)
+- [Руководство диспетчера: проверка, резервная копия и восстановление](docs/dev/dispatcher-pilot.md)
+- [Воспроизводимые измерения производительности](docs/dev/semester-performance.md)
+- [Изолированная приёмка полной нагрузки](docs/dev/full-load-acceptance.md)
+- [Подключение MCP, отдельные аккаунты и журнал запусков](docs/dev/mcp-and-runs.md)
+- [Три сетевых проверки MCP-переносов и правила приоритета](docs/dev/mcp-preferences-check.md)
 
 ## Stack
 

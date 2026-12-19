@@ -21,7 +21,7 @@ const (
 func (s *Service) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if token := accessToken(r); token != "" {
-			if p, err := s.tokens.Parse(token); err == nil {
+			if p, err := s.tokens.Parse(token); err == nil && p.Role != RoleAIAgent {
 				r = r.WithContext(WithPrincipal(r.Context(), p))
 			}
 		}

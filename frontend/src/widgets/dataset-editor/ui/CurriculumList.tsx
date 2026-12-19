@@ -31,6 +31,9 @@ export function CurriculumList({
                 <strong>{subject}</strong>
                 <span>
                   {audience} · {instructor}
+                  {entry.draft_reserve_occurrences
+                    ? ` · резерв для черновика: ${entry.draft_reserve_occurrences}`
+                    : ''}
                 </span>
               </div>
               <span className={`kind-pill kind-${entry.kind}`}>{kindLabel(entry.kind)}</span>

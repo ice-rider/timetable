@@ -41,8 +41,8 @@ func (c GroupCalendar) Validate() error {
 			return fmt.Errorf("invalid teaching week")
 		}
 	}
-	if c.Mode != 0 && c.Mode != 8 && c.Mode != 12 {
-		return fmt.Errorf("teaching mode must be 8 or 12 weeks")
+	if c.Mode != 0 && c.Mode != 8 && c.Mode != 12 && c.Mode != 16 {
+		return fmt.Errorf("teaching mode must be 8, 12 or 16 weeks")
 	}
 	if c.Mode != 0 && len(c.Weeks) != c.Mode {
 		return fmt.Errorf("teaching mode and week count differ")
@@ -130,7 +130,10 @@ func (c GroupCalendar) HasTeachingDay(week int, day int) bool {
 	if err != nil {
 		return false
 	}
-	date := monday.AddDate(0, 0, day).Format(time.DateOnly)
+	// Keep the ISO date in a stack buffer: candidate generation and move
+	// validation call this for each week of each candidate assignment.
+	var dateBuf [len(time.DateOnly)]byte
+	date := string(monday.AddDate(0, 0, day).AppendFormat(dateBuf[:0], time.DateOnly))
 	return date >= c.StartDate && date <= c.EndDate && !slices.Contains(c.ExcludedDates, date)
 }
 

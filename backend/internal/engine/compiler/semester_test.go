@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/istu-pro-dev/timetable/backend/internal/calendar"
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
@@ -128,5 +129,44 @@ func TestCompileReportsEmptyDomainsAndRejectsFixedConflicts(t *testing.T) {
 	cfg.Fixed = []engine.FixedLesson{{Lesson: 1, Day: "MO", Period: 1, Room: 1, Weeks: []int{1}}, {Lesson: 2, Day: "MO", Period: 1, Room: 1, Weeks: []int{1}}}
 	if _, err = Compile(t.Context(), p, cfg); err == nil || !strings.Contains(err.Error(), "fixed events conflict") {
 		t.Fatalf("expected fixed conflict, got %v", err)
+	}
+}
+
+func TestCompilerKeepsAllowedWeekdayWhenFirstDateIsExcluded(t *testing.T) {
+	in := fixture()
+	in.Groups[0].CalendarKey = "holiday"
+	p, err := engine.NewProblem(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := engine.SemesterConfig{
+		Weeks: []int{1, 2}, FirstCycle: "A", CalendarWeekSubsets: true,
+		GroupCalendars: map[string]calendar.GroupCalendar{
+			"holiday": {Key: "holiday", StartDate: "2027-02-01", EndDate: "2027-02-14",
+				Weeks: []int{1, 2}, WeekStarts: map[int]string{1: "2027-02-01", 2: "2027-02-08"},
+				FirstCycle: "A", Confirmed: true, ExcludedDates: []string{"2027-02-01"}},
+		},
+		Rules: []engine.SlotRule{{Item: 1, Days: []string{"MO"}, Periods: []uint8{2}, Allow: true}},
+	}
+	c, err := Compile(t.Context(), p, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.EmptyDomains) != 0 || len(c.Tasks) != 1 || len(c.Tasks[0].Options) != 1 {
+		t.Fatalf("expected one replacement recurrence, got %+v", c)
+	}
+	s := engine.NewSchedule(p)
+	s.Semester = c.Semester
+	opt := c.Tasks[0].Options[0]
+	a := opt.Assignments[0]
+	a.Room = opt.Rooms[0][0]
+	if a.Slot.Day != domain.Monday || a.Weeks != 2 || a.Duration != 1 {
+		t.Fatalf("incorrect replacement time or load: %+v", a)
+	}
+	if err := s.Set(0, a); err != nil {
+		t.Fatal(err)
+	}
+	if issues := hard.Check(s, nil); len(issues) != 0 {
+		t.Fatalf("solver candidate fails independent hard check: %+v", issues)
 	}
 }

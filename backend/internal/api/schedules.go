@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"time"
 
@@ -31,6 +30,8 @@ type scheduleDetail struct {
 	TeachingWeeks         []int                      `json:"teaching_weeks,omitempty"`
 	Ready                 bool                       `json:"ready"`
 	CalendarsConfirmed    bool                       `json:"calendars_confirmed"`
+	SurplusHours          int                        `json:"surplus_hours,omitempty"`
+	CourseTerms           []engine.CourseTermSummary `json:"course_terms,omitempty"`
 	MissingHours          int                        `json:"missing_hours"`
 	Warnings              []string                   `json:"warnings,omitempty"`
 	Layer                 engine.StudyFormLayer      `json:"layer,omitempty"`
@@ -153,7 +154,7 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 		lessons := make([]generation.PreviewLesson, 0, len(p.Lessons))
 		placed := 0
 		for i := range p.Lessons {
-			if sch.Semester != nil && sch.Semester.Plans[i].Duration == 0 {
+			if sch.Semester != nil && sch.Semester.Plans[i].Duration == 0 || sch.Semester == nil && p.Lessons[i].DraftReserve {
 				continue
 			}
 			a := assignments[i]
@@ -169,27 +170,30 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 			id := row.WeightProfileID.Int64
 			weightProfileID = &id
 		}
+		var surplusHours int
+		var courseTerms []engine.CourseTermSummary
 		calendarsConfirmed := true
 		hardCount := len(hardViolations)
 		if sch.Semester != nil {
 			calendarsConfirmed = sch.Semester.CalendarsConfirmed(p)
 			teachingWeeks = sch.Semester.Config.Weeks
 			hardCount = hard.ConflictCount(hardViolations)
-			missingHours, _ = hard.MissingSemesterHours(sch)
+			missingHours, surplusHours, _ = hard.SemesterWorkloadCoverage(sch)
+			courseTerms = sch.Semester.CourseTerms
 			warnings = append(warnings, sch.Semester.Warnings...)
 		}
 		if layerComplete != nil {
 			hardCount = hard.ConflictCount(hardViolations)
 		}
-		ready := calendarsConfirmed && placed == len(lessons) && len(hardViolations) == 0 && (sch.Semester == nil || !sch.Semester.ReviewRequired)
+		ready := calendarsConfirmed && missingHours == 0 && placed == len(lessons) && len(hardViolations) == 0 && (sch.Semester == nil || !sch.Semester.ReviewRequired)
 		if layerComplete != nil {
-			ready = *layerComplete && calendarsConfirmed && len(hardViolations) == 0 && (sch.Semester == nil || !sch.Semester.ReviewRequired)
+			ready = *layerComplete && calendarsConfirmed && missingHours == 0 && len(hardViolations) == 0 && (sch.Semester == nil || !sch.Semester.ReviewRequired)
 		}
 		return scheduleDetail{DatasetVersionID: row.DatasetVersionID.Int64, Archived: row.Archived,
 			ChangesFromPrevious: changesFromPrevious, ChangesFromFirstLayer: changesFromFirstLayer,
 			TeachingWeeks: teachingWeeks, Ready: ready, Layer: layer, IncludedForms: includedForms, RemainingLessonIDs: remainingLessonIDs, LayerComplete: layerComplete,
 			CalendarsConfirmed: calendarsConfirmed,
-			MissingHours:       missingHours, Warnings: warnings, Violations: edit.ConvertViolations(p, hardViolations),
+			MissingHours:       missingHours, SurplusHours: surplusHours, CourseTerms: courseTerms, Warnings: warnings, Violations: edit.ConvertViolations(p, hardViolations),
 			ID: row.ID, Name: row.Name, CreatedAt: row.CreatedAt.Time,
 			Days: int(grid.Days), PeriodsPerDay: int(grid.PeriodsPerDay),
 			Periods: mapSlice(periodRows, toPeriod), Lessons: lessons, Placed: placed,
@@ -237,24 +241,7 @@ func layerViolationsForForms(vs []hard.Violation, p *engine.Problem, forms []str
 }
 
 func weightsForSchedule(row db.Schedule) soft.Weights {
-	w := soft.DefaultWeights()
-	if len(row.WeightsSnapshot) == 0 {
-		return w
-	}
-	var m map[string]float64
-	if json.Unmarshal(row.WeightsSnapshot, &m) != nil {
-		return w
-	}
-	// Older saved profiles did not optimize the newly separated subgroup gaps.
-	if _, exists := m[soft.SubgroupGaps.Key()]; !exists {
-		w[soft.SubgroupGaps] = 0
-	}
-	for k, v := range m {
-		if c, ok := soft.ParseCriterion(k); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
-			w[c] = v
-		}
-	}
-	return w
+	return edit.WeightsForSchedule(row)
 }
 
 func weightsSnapshot(w soft.Weights) map[string]float64 {

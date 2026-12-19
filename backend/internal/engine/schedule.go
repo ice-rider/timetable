@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
+	"github.com/istu-pro-dev/timetable/backend/internal/history/preferences"
 )
 
 // Assignment is the placement of one lesson.
@@ -30,7 +31,9 @@ type Schedule struct {
 	Semester       *Semester
 	TeachingWeeks  []int
 	MissingReasons map[domain.LessonID]string
-	asg            []Assignment
+	// HistoricalPreferences is read-only after loading a saved schedule.
+	HistoricalPreferences preferences.Set
+	asg                   []Assignment
 
 	cells int // cells per resource row
 
@@ -66,18 +69,19 @@ func NewSchedule(p *Problem) *Schedule {
 // Clone returns an independent deep copy sharing only the immutable Problem.
 func (s *Schedule) Clone() *Schedule {
 	return &Schedule{
-		P:              s.P,
-		Semester:       s.Semester,
-		TeachingWeeks:  s.TeachingWeeks,
-		MissingReasons: s.MissingReasons,
-		asg:            slices.Clone(s.asg),
-		cells:          s.cells,
-		teacherOcc:     slices.Clone(s.teacherOcc),
-		roomOcc:        slices.Clone(s.roomOcc),
-		unitOcc:        slices.Clone(s.unitOcc),
-		wholeOcc:       slices.Clone(s.wholeOcc),
-		subOcc:         slices.Clone(s.subOcc),
-		divOcc:         slices.Clone(s.divOcc),
+		P:                     s.P,
+		Semester:              s.Semester,
+		TeachingWeeks:         s.TeachingWeeks,
+		MissingReasons:        s.MissingReasons,
+		HistoricalPreferences: s.HistoricalPreferences,
+		asg:                   slices.Clone(s.asg),
+		cells:                 s.cells,
+		teacherOcc:            slices.Clone(s.teacherOcc),
+		roomOcc:               slices.Clone(s.roomOcc),
+		unitOcc:               slices.Clone(s.unitOcc),
+		wholeOcc:              slices.Clone(s.wholeOcc),
+		subOcc:                slices.Clone(s.subOcc),
+		divOcc:                slices.Clone(s.divOcc),
 	}
 }
 
@@ -151,6 +155,9 @@ func (s *Schedule) CanPlace(l int32, slot domain.Slot, room int32) error {
 func (s *Schedule) CanSet(l int32, a Assignment) error {
 	if !a.Placed {
 		return nil
+	}
+	if s.P.Lessons[l].DraftReserve && (s.Semester == nil || s.Semester.Plans[l].Duration == 0) {
+		return fmt.Errorf("reserved lesson %d is inactive", s.P.Lessons[l].ID)
 	}
 	if !s.P.Grid.Contains(a.Slot) || int(a.Slot.Period)+a.Length()-1 > int(s.P.Grid.PeriodsPerDay) {
 		return fmt.Errorf("%w: %v", ErrSlotOutOfGrid, a.Slot)

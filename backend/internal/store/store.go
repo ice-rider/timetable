@@ -66,13 +66,12 @@ func (s *Store) ConfirmedHistoricalActivity(ctx context.Context, sourceID int64,
 
 // ListConfirmedHistoricalObservations returns only manually confirmed matches
 // for the active dataset version. Proposals and stale dataset links are ignored.
-func (s *Store) ListConfirmedHistoricalObservations(ctx context.Context) ([]HistoricalObservation, error) {
+func (s *Store) ListConfirmedHistoricalObservations(ctx context.Context, datasetVersion int64) ([]HistoricalObservation, error) {
 	rows, err := s.pool.Query(ctx, `SELECT m.activity_id, COALESCE(m.historical->>'day',''),
 		COALESCE((m.historical->>'period')::integer,0), COALESCE(m.historical->>'room','')
-		FROM historical_matches m JOIN active_dataset a ON a.singleton
-		AND a.dataset_version_id=m.dataset_version_id
-		WHERE m.state='confirmed' AND m.activity_id IS NOT NULL
-		ORDER BY m.id`)
+		FROM historical_matches m
+		WHERE m.dataset_version_id=$1 AND m.state='confirmed' AND m.manual AND m.activity_id IS NOT NULL
+		ORDER BY m.id`, datasetVersion)
 	if err != nil {
 		return nil, err
 	}

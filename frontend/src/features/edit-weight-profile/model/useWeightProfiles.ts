@@ -12,7 +12,7 @@ import {
 
 const queryKey = ['weight-profiles']
 
-export function useWeightProfiles() {
+export function useWeightProfiles(onSelectionChange: (id: number | null) => void) {
   const queryClient = useQueryClient()
   const [weights, setWeights] = useState<Weights>({ ...DEFAULT_WEIGHTS })
   const [selectedProfileId, setSelectedProfileId] = useState<number | null>(null)
@@ -31,6 +31,7 @@ export function useWeightProfiles() {
   function changeWeights(next: Weights) {
     setWeights(next)
     setSelectedProfileId(null)
+    onSelectionChange(null)
   }
 
   const saveProfile = useMutation({
@@ -41,6 +42,11 @@ export function useWeightProfiles() {
     onSuccess: (profile) => {
       setSelectedProfileId(profile.id)
       setWeights(normalizeWeights(profile.weights))
+      queryClient.setQueryData(queryKey, [
+        ...profiles.filter((item) => item.id !== profile.id),
+        profile,
+      ])
+      onSelectionChange(profile.id)
       void queryClient.invalidateQueries({ queryKey })
     },
   })
@@ -48,17 +54,22 @@ export function useWeightProfiles() {
     mutationFn: deleteWeightProfile,
     onSuccess: () => {
       selectProfile(null)
+      onSelectionChange(null)
       void queryClient.invalidateQueries({ queryKey })
     },
   })
 
   return {
     weights,
+    restoreProfile: selectProfile,
     editorProps: {
       weights,
       profiles,
       selectedProfileId,
-      onSelectProfile: selectProfile,
+      onSelectProfile: (id: number | null) => {
+        selectProfile(id)
+        onSelectionChange(id)
+      },
       onChange: changeWeights,
       onSaveProfile: (name: string, weights: Weights) => saveProfile.mutate({ name, weights }),
       onDeleteProfile: (id: number) => removeProfile.mutate(id),

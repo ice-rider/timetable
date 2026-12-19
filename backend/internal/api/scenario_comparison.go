@@ -46,6 +46,13 @@ type weekParity struct {
 }
 
 func (s *server) compareScenarioVersions(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.FromContext(r.Context())
+	s.compareScenarioVersionsFor(w, r, p.UserID)
+}
+
+// Only the explicitly cross-owner MCP read adapter may resolve a different
+// owner. Neither the web API nor any mutation uses caller-supplied ownership.
+func (s *server) compareScenarioVersionsFor(w http.ResponseWriter, r *http.Request, readOwner int64) {
 	scenarioID, err := pathID(r, "id")
 	if err != nil {
 		s.writeError(w, err, opRead)
@@ -72,8 +79,7 @@ func (s *server) compareScenarioVersions(w http.ResponseWriter, r *http.Request)
 		httpx.WriteError(w, http.StatusBadRequest, "invalid_request", "choose two different versions")
 		return
 	}
-	p, _ := auth.FromContext(r.Context())
-	versions, err := planning.Tree(r.Context(), s.store, p.UserID, scenarioID)
+	versions, err := planning.Tree(r.Context(), s.store, readOwner, scenarioID)
 	if err != nil {
 		s.writeError(w, orNotFound(err, "scenario"), opRead)
 		return

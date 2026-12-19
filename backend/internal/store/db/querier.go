@@ -140,7 +140,7 @@ type Querier interface {
 	ListRooms(ctx context.Context) ([]Room, error)
 	ListRoomsFiltered(ctx context.Context, arg ListRoomsFilteredParams) ([]Room, error)
 	ListScenarioVersions(ctx context.Context, arg ListScenarioVersionsParams) ([]ListScenarioVersionsRow, error)
-	ListScheduleJobs(ctx context.Context) ([]ScheduleJob, error)
+	ListScheduleJobs(ctx context.Context, ownerID int64) ([]ScheduleJob, error)
 	ListSchedules(ctx context.Context) ([]Schedule, error)
 	ListSubgroups(ctx context.Context) ([]Subgroup, error)
 	ListSubgroupsOf(ctx context.Context, groupID int64) ([]Subgroup, error)

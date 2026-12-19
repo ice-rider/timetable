@@ -28,7 +28,13 @@ function model(lessons: Lesson[], teachingWeeks?: number[]): MergedModel {
     violations: [],
     soft: [],
     softTotal: 0,
-    sources: [{ id: 'synthetic', adapter: 'ttx', ...(teachingWeeks ? { teaching_weeks: teachingWeeks } : {}) }],
+    sources: [
+      {
+        id: 'synthetic',
+        adapter: 'ttx',
+        ...(teachingWeeks ? { teaching_weeks: teachingWeeks } : {}),
+      },
+    ],
     issues: [],
     violatedLessons: new Set(),
   }
@@ -44,7 +50,10 @@ describe('subgroup gaps', () => {
   })
 
   it('checks individual teaching weeks in an exact-week schedule', () => {
-    const data = model([lesson(1, 1, null, [1, 2]), lesson(2, 2, 1, [1]), lesson(3, 3, 1, [1, 2])], [1, 2])
+    const data = model(
+      [lesson(1, 1, null, [1, 2]), lesson(2, 2, 1, [1]), lesson(3, 3, 1, [1, 2])],
+      [1, 2],
+    )
     const [subgroup] = collectGaps(data, 'subgroup')
     expect(subgroup?.totalLength).toBe(1)
     expect(subgroup?.gaps[0]?.teachingWeek).toBe(2)

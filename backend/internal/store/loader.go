@@ -255,7 +255,7 @@ func (s *Store) loadLessons(ctx context.Context, in *engine.Input) error {
 		in.Lessons = append(in.Lessons, engine.LessonInput{
 			ID: domain.LessonID(l.ID), Item: it.ID, PreferredSlots: preferred, DisplayRoom: it.DisplayRoom, DepartmentKey: it.DepartmentKey.String, Discipline: domain.DisciplineID(it.DisciplineID),
 			Kind: string(it.Kind), Teacher: domain.TeacherID(it.TeacherID), TeacherIDs: teams[it.ID], Audience: audience[it.ID],
-			SemesterHours: int(it.SemesterHours.Int32), Sequence: int(l.Seq), Biweekly: l.Biweekly, RoomType: it.RoomType, LocationKind: domain.LocationKind(it.LocationKind), RequiredEquipment: it.RequiredEquipment,
+			SemesterHours: int(it.SemesterHours.Int32), Sequence: int(l.Seq), Biweekly: l.Biweekly, DraftReserve: l.DraftReserve, RoomType: it.RoomType, LocationKind: domain.LocationKind(it.LocationKind), RequiredEquipment: it.RequiredEquipment,
 		})
 	}
 	return nil
@@ -280,6 +280,14 @@ func LoadSchedule(ctx context.Context, q *db.Queries, p *engine.Problem, schedul
 	row, err := q.GetScheduleIncludingDraft(ctx, scheduleID)
 	if err != nil {
 		return nil, err
+	}
+	rawHistory, historyErr := q.GetScheduleHistoryPreferences(ctx, scheduleID)
+	if historyErr == nil {
+		if err := json.Unmarshal(rawHistory, &sch.HistoricalPreferences); err != nil {
+			return nil, fmt.Errorf("read historical preferences for schedule %d: %w", scheduleID, err)
+		}
+	} else if !errors.Is(historyErr, pgx.ErrNoRows) {
+		return nil, historyErr
 	}
 	if len(row.TeachingCalendar) > 0 {
 		var snapshot engine.SemesterSnapshot

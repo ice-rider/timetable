@@ -22,8 +22,12 @@ type ReplacementImpact = {
 export function useWorkspaceDataset(onReplace: (message: string) => void) {
   const queryClient = useQueryClient()
   const [importedVersionID, setImportedVersionID] = useState<number | null>(() => {
-    const value = Number(localStorage.getItem(DATASET_VERSION_KEY))
-    return Number.isSafeInteger(value) && value > 0 ? value : null
+    try {
+      const value = Number(localStorage.getItem(DATASET_VERSION_KEY))
+      return Number.isSafeInteger(value) && value > 0 ? value : null
+    } catch {
+      return null
+    }
   })
   const dataset = useQuery({
     queryKey: summaryQueryKey,
@@ -43,7 +47,11 @@ export function useWorkspaceDataset(onReplace: (message: string) => void) {
     counts: Pick<DatasetImportCounts, 'dataset_version_id' | 'groups' | 'teachers' | 'lessons'>,
   ) {
     setImportedVersionID(counts.dataset_version_id)
-    localStorage.setItem(DATASET_VERSION_KEY, String(counts.dataset_version_id))
+    try {
+      localStorage.setItem(DATASET_VERSION_KEY, String(counts.dataset_version_id))
+    } catch {
+      // The server remains the source of truth when browser storage is blocked.
+    }
     onReplace(
       `${heading}: ${counts.groups} групп, ${counts.teachers} преподавателей, ${counts.lessons} занятий.`,
     )
@@ -66,10 +74,13 @@ export function useWorkspaceDataset(onReplace: (message: string) => void) {
   return {
     dataset,
     activeDatasetVersionID: replacementImpact.data
-      ? replacementImpact.data.active_dataset_version_id ?? null
+      ? (replacementImpact.data.active_dataset_version_id ?? null)
       : importedVersionID,
     activeDatasetVersionPending: replacementImpact.isPending || replacementImpact.isFetching,
-    activeDatasetVersionError: replacementImpact.isError ? replacementImpact.error.message : undefined,
+    retryActiveDatasetVersion: replacementImpact.refetch,
+    activeDatasetVersionError: replacementImpact.isError
+      ? replacementImpact.error.message
+      : undefined,
     hasImportedDataset: importedVersionID !== null,
     demoStatus,
     loadDemo,

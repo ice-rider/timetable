@@ -34,4 +34,4 @@ SELECT * FROM lessons ORDER BY curriculum_item_id, seq;
 DELETE FROM lessons WHERE curriculum_item_id = $1;
 
 -- name: CreateLesson :one
-INSERT INTO lessons (curriculum_item_id, seq, biweekly) VALUES ($1, $2, $3) RETURNING *;
+INSERT INTO lessons (curriculum_item_id, seq, biweekly, draft_reserve) VALUES ($1, $2, $3, $4) RETURNING *;

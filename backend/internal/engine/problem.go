@@ -147,6 +147,7 @@ type Lesson struct {
 	SemesterHours     int
 	Sequence          int
 	Biweekly          bool
+	DraftReserve      bool `json:"draft_reserve,omitempty"`
 	RequiredEquipment []string
 	LocationKind      domain.LocationKind
 	RoomType          string
@@ -235,6 +236,7 @@ type LessonInput struct {
 	SemesterHours     int
 	Sequence          int
 	Biweekly          bool
+	DraftReserve      bool `json:"draft_reserve,omitempty"`
 	RequiredEquipment []string
 	LocationKind      domain.LocationKind
 	RoomType          string
@@ -425,7 +427,7 @@ func (b *problemBuilder) addLessons(in Input) error {
 		}
 		l := Lesson{PreferredSlots: slices.Clone(x.PreferredSlots), DisplayRoom: x.DisplayRoom, LocationKind: x.LocationKind.Effective(), DepartmentKey: x.DepartmentKey,
 			ID: x.ID, Item: x.Item, Discipline: di, Kind: x.Kind, Teacher: firstTeacher, Teachers: team, TeacherMode: mode,
-			SemesterHours: x.SemesterHours, Sequence: x.Sequence, Biweekly: x.Biweekly, RoomType: x.RoomType, RequiredEquipment: domain.NormalizeEquipment(x.RequiredEquipment),
+			SemesterHours: x.SemesterHours, Sequence: x.Sequence, Biweekly: x.Biweekly, DraftReserve: x.DraftReserve, RoomType: x.RoomType, RequiredEquipment: domain.NormalizeEquipment(x.RequiredEquipment),
 		}
 		l.Rooms = roomsByType[x.RoomType]
 		if len(l.RequiredEquipment) > 0 {

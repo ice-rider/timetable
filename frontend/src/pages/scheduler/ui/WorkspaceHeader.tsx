@@ -1,7 +1,22 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router'
 import { logout, type User } from '@/entities/session'
 
-export function WorkspaceHeader({ user, onLogout }: { user: User; onLogout: () => void }) {
+export function WorkspaceHeader({
+  user,
+  onLogout,
+  generationHref,
+  datasetEditorHref,
+  savedHref,
+  runsHref,
+}: {
+  user: User
+  onLogout: () => void
+  generationHref: string
+  datasetEditorHref: string
+  savedHref: string
+  runsHref: string
+}) {
   const queryClient = useQueryClient()
   const signOut = useMutation({
     mutationFn: logout,
@@ -32,9 +47,10 @@ export function WorkspaceHeader({ user, onLogout }: { user: User; onLogout: () =
       {signOut.isError && <p className="error">{signOut.error.message}</p>}
 
       <nav className="workspace-links" aria-label="Разделы планировщика">
-        <a href="#generation-settings">Параметры генерации</a>
-        <a href="#dataset-editor">Редактор данных</a>
-        <a href="#saved-schedules">Сохранённые расписания</a>
+        <Link to={generationHref}>Параметры генерации</Link>
+        <Link to={datasetEditorHref}>Редактор данных</Link>
+        <Link to={savedHref}>Сохранённые расписания</Link>
+        <Link to={runsHref}>{runsHref === '/runs' ? 'Запуски' : 'Запуски сценария'}</Link>
       </nav>
     </>
   )

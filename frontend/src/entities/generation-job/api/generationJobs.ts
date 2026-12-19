@@ -1,5 +1,5 @@
 import { getJSON, postJSON } from '@/shared/api'
-import type { GenerationJob } from '../model/types.ts'
+import type { GenerationJob, PinnedGenerationPreview } from '../model/types.ts'
 
 export function getGenerationJob(id: string, signal?: AbortSignal): Promise<GenerationJob> {
   return getJSON(`/api/schedule-jobs/${id}`, signal)
@@ -34,4 +34,19 @@ export async function continueGeneration(
   input: GenerationTime & { stop_when_zero?: boolean },
 ): Promise<GenerationJob> {
   return postJSON(`/api/schedule-jobs/${id}/continue`, input)
+}
+
+export function pinGenerationPreview(
+  id: string,
+  revision: string,
+): Promise<PinnedGenerationPreview> {
+  return postJSON(`/api/schedule-jobs/${id}/previews`, { best_revision: revision })
+}
+
+export function getPinnedGenerationPreview(
+  id: string,
+  revision: string,
+  signal?: AbortSignal,
+): Promise<PinnedGenerationPreview> {
+  return getJSON(`/api/schedule-jobs/${id}/previews/${revision}`, signal)
 }

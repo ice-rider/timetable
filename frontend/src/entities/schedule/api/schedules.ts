@@ -24,7 +24,10 @@ export function getScenarioDraft(scenarioID: number, signal?: AbortSignal): Prom
   return getJSON(`/api/scenarios/${scenarioID}/draft`, signal)
 }
 
-export function rejectScenarioDraft(scenarioID: number, revision: number): Promise<{ rejected: boolean }> {
+export function rejectScenarioDraft(
+  scenarioID: number,
+  revision: number,
+): Promise<{ rejected: boolean }> {
   return postJSON(`/api/scenarios/${scenarioID}/draft/reject`, { revision })
 }
 
@@ -32,16 +35,33 @@ export function getScheduleDraft(scheduleId: number, signal?: AbortSignal): Prom
   return getJSON(`/api/schedules/${scheduleId}/draft`, signal)
 }
 
-export function moveScheduleDraft(scheduleId: number, revision: number, changes: ScheduleDraftChange[]) {
-  return postJSON<{ draft: ScheduleDraft; evaluation: unknown }>(`/api/schedules/${scheduleId}/draft/move`, { revision, changes })
+export function moveScheduleDraft(
+  scheduleId: number,
+  revision: number,
+  changes: ScheduleDraftChange[],
+) {
+  return postJSON<{ draft: ScheduleDraft; evaluation: unknown }>(
+    `/api/schedules/${scheduleId}/draft/move`,
+    { revision, changes },
+  )
 }
 
-export function updateScheduleDraft(scheduleId: number, action: 'undo' | 'redo' | 'reject', revision: number) {
-  return postJSON<ScheduleDraft | { rejected: boolean }>(`/api/schedules/${scheduleId}/draft/${action}`, { revision })
+export function updateScheduleDraft(
+  scheduleId: number,
+  action: 'undo' | 'redo' | 'reject',
+  revision: number,
+) {
+  return postJSON<ScheduleDraft | { rejected: boolean }>(
+    `/api/schedules/${scheduleId}/draft/${action}`,
+    { revision },
+  )
 }
 
 export function commitScheduleDraft(scheduleId: number, revision: number) {
-  return postJSON<{ version_id: number; schedule_id: number }>(`/api/schedules/${scheduleId}/draft/commit`, { revision })
+  return postJSON<{ version_id: number; schedule_id: number }>(
+    `/api/schedules/${scheduleId}/draft/commit`,
+    { revision },
+  )
 }
 
 export function listSchedules(signal?: AbortSignal): Promise<ScheduleSummary[]> {

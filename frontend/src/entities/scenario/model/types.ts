@@ -19,8 +19,9 @@ export interface Scenario {
 export interface ScenarioVersion {
   id: number
   scenario_id: number
-  kind: 'root' | 'result' | 'manual' | 'preview' | 'layer'
+  kind: 'root' | 'result' | 'manual' | 'preview' | 'layer' | 'restore'
   parent_id?: number
+  restored_from_version_id?: number
   vuc_day?: 'MO' | 'TH'
   vuc_version_id?: number
   layer?: 'full_time' | 'full_time_part_time' | 'all_forms'
@@ -35,6 +36,8 @@ export interface ScenarioVersion {
   placed?: number
   hard_violations?: number
   soft_penalty?: number
+  preview_job_id?: string
+  best_revision?: string
 }
 
 export interface ForkScenarioInput {
@@ -54,6 +57,7 @@ export interface ScenarioLayerState {
   scenario_id: number
   current_layer: ScenarioLayer | 'complete'
   active_job_id?: string
+  result_job_id?: string
   parent_schedule_id?: number
   vuc_version_id?: number
   revision: number
@@ -61,4 +65,14 @@ export interface ScenarioLayerState {
 
 export interface AdvanceScenarioLayerInput {
   revision: number
+}
+
+export interface RestoreScenarioVersionResult {
+  scenario_id: number
+  version_id: number
+  schedule_id: number
+  restored_from_version_id: number
+  revision: number
+  layer: ScenarioLayer
+  complete: boolean
 }

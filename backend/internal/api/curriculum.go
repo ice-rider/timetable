@@ -27,9 +27,10 @@ type audienceMember struct {
 }
 
 type lesson struct {
-	ID       int64 `json:"id"`
-	Seq      int16 `json:"seq"`
-	Biweekly bool  `json:"biweekly"`
+	ID           int64 `json:"id"`
+	Seq          int16 `json:"seq"`
+	Biweekly     bool  `json:"biweekly"`
+	DraftReserve bool  `json:"draft_reserve,omitempty"`
 }
 
 type curriculumItem struct {
@@ -129,7 +130,9 @@ func toCurriculumItem(it db.CurriculumItem, aud []db.CurriculumAudience, les []d
 		Audience: mapSlice(aud, func(a db.CurriculumAudience) audienceMember {
 			return audienceMember{GroupID: a.GroupID, Division: a.Division, Part: a.Part}
 		}),
-		Lessons: mapSlice(les, func(l db.Lesson) lesson { return lesson{ID: l.ID, Seq: l.Seq, Biweekly: l.Biweekly} }),
+		Lessons: mapSlice(les, func(l db.Lesson) lesson {
+			return lesson{ID: l.ID, Seq: l.Seq, Biweekly: l.Biweekly, DraftReserve: l.DraftReserve}
+		}),
 	}
 }
 
@@ -263,6 +266,9 @@ func (s *server) updateCurriculumItem(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
+			if slices.ContainsFunc(before.Lessons, func(l lesson) bool { return l.DraftReserve }) {
+				return nil, &apiError{http.StatusConflict, "draft_reserve_version_required", "reimport as a new dataset version to change an item with draft reserve occurrences"}
+			}
 			if err := q.ClearAdditionalTeachers(ctx, id); err != nil {
 				return nil, err
 			}
@@ -311,6 +317,9 @@ func (s *server) deleteCurriculumItem(w http.ResponseWriter, r *http.Request) {
 			before, err := loadCurriculumItem(ctx, q, id)
 			if err != nil {
 				return nil, err
+			}
+			if slices.ContainsFunc(before.Lessons, func(l lesson) bool { return l.DraftReserve }) {
+				return nil, &apiError{http.StatusConflict, "draft_reserve_version_required", "reimport as a new dataset version to change an item with draft reserve occurrences"}
 			}
 			c.Before = before
 			_, err = q.DeleteCurriculumItem(ctx, id)

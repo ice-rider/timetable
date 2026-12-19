@@ -31,6 +31,7 @@ type workloadPreviewInput struct {
 
 func (s *server) registerDataset() {
 	s.registerSourceImports()
+	s.registerCourseTerms()
 	s.handle("POST /api/dataset/ofp/preview", auth.Require(auth.RoleAdmin)(http.HandlerFunc(s.previewOFP)))
 	s.handle("POST /api/dataset/workload/preview", auth.Require(auth.RoleAdmin)(
 		s.withStore(http.HandlerFunc(s.previewWorkload)),

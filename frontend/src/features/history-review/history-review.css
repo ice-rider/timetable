@@ -1,21 +1,145 @@
-.history-review { margin-top: 1rem; }
-.history-upload, .history-browser, .history-decision { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: 1rem 0; }
-.history-upload { padding: 1rem; border: 1px solid var(--border, #d8dee8); border-radius: .5rem; }
-.history-upload h3 { flex-basis: 100%; margin: 0; }
-.history-upload label, .history-browser label, .history-decision label { display: grid; gap: .35rem; min-width: min(100%, 15rem); }
-.history-upload input, .history-browser select, .history-decision select { max-width: 100%; }
-.history-sheet-report { margin: 1rem 0; padding: .75rem 1rem; background: var(--surface-muted, #f5f7fa); border-radius: .5rem; }
-.history-sheet-report h3 { margin-top: 0; }
-.history-match-list { display: grid; gap: .75rem; }
-.history-match { border: 1px solid var(--border, #d8dee8); border-radius: .5rem; padding: 1rem; scroll-margin-top: 1rem; }
-.history-match-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
-.history-match-heading h3 { margin: 0; }
-.history-state { border-radius: 999px; padding: .2rem .65rem; background: var(--surface-muted, #f1f3f6); }
-.state-confirmed { background: #e5f6eb; }
-.state-stale { background: #fff0d6; }
-.history-match dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .65rem 1rem; }
-.history-match dl div { min-width: 0; }
-.history-match dt { font-weight: 600; }
-.history-match dd { margin: .2rem 0 0; overflow-wrap: anywhere; }
-.history-decision button { align-self: end; }
-.history-review button, .history-review select, .history-review input { min-height: 2.5rem; }
+.history-review {
+  margin-top: 1rem;
+}
+.history-upload,
+.history-browser,
+.history-decision {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+.history-upload {
+  padding: 1rem;
+  border: 1px solid var(--border, #d8dee8);
+  border-radius: 0.5rem;
+}
+.history-upload h3 {
+  flex-basis: 100%;
+  margin: 0;
+}
+.history-upload label,
+.history-browser label,
+.history-decision label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: min(100%, 15rem);
+}
+.history-upload input,
+.history-browser select,
+.history-decision select {
+  max-width: 100%;
+}
+.history-sheet-report {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  background: var(--surface-muted, #f5f7fa);
+  border-radius: 0.5rem;
+}
+.history-sheet-report h3 {
+  margin-top: 0;
+}
+.history-match-list {
+  display: grid;
+  gap: 0.75rem;
+}
+.history-match {
+  border: 1px solid var(--border, #d8dee8);
+  border-radius: 0.5rem;
+  padding: 1rem;
+  scroll-margin-top: 1rem;
+}
+.history-match-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.history-match-heading h3 {
+  margin: 0;
+}
+.history-state {
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+  background: var(--surface-muted, #f1f3f6);
+}
+.state-confirmed {
+  background: #e5f6eb;
+}
+.state-stale {
+  background: #fff0d6;
+}
+.history-match dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.65rem 1rem;
+}
+.history-match dl div {
+  min-width: 0;
+}
+.history-match dt {
+  font-weight: 600;
+}
+.history-match dd {
+  margin: 0.2rem 0 0;
+  overflow-wrap: anywhere;
+}
+.history-decision button {
+  align-self: end;
+}
+.history-review button,
+.history-review select,
+.history-review input {
+  min-height: 2.5rem;
+}
+
+.period-comparison {
+  padding: 0.75rem;
+  margin-block: 0.75rem;
+  border: 1px solid var(--border, #d8dee8);
+  border-radius: 0.5rem;
+}
+.period-comparison > summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.period-comparison-form {
+  display: grid;
+  gap: 0.75rem;
+}
+.period-comparison-form fieldset {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.65rem;
+  border: 1px solid var(--border, #d8dee8);
+}
+.period-comparison-form label {
+  display: grid;
+  gap: 0.35rem;
+}
+.period-comparison-form label.period-comparison-check {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+.period-comparison-form select,
+.period-comparison-form textarea {
+  max-inline-size: 100%;
+}
+.period-comparison-form button {
+  justify-self: start;
+}
+.period-comparison-table {
+  overflow-x: auto;
+}
+.period-comparison-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.period-comparison-table th,
+.period-comparison-table td {
+  border-block-end: 1px solid var(--border, #d8dee8);
+  padding: 0.5rem;
+}

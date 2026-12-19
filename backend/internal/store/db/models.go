@@ -546,6 +546,7 @@ type Lesson struct {
 	CurriculumItemID int64
 	Seq              int16
 	Biweekly         bool
+	DraftReserve     bool
 }
 
 type Period struct {
@@ -617,18 +618,19 @@ type PlanningStateRecord struct {
 }
 
 type PlanningVersion struct {
-	ID                 int64
-	ScenarioID         int64
-	ParentID           pgtype.Int8
-	Kind               string
-	CreatedAt          pgtype.Timestamptz
-	VucDay             pgtype.Text
-	Layer              pgtype.Text
-	ScheduleID         pgtype.Int8
-	VucVersionID       pgtype.Int8
-	RemainingLessonIds []byte
-	Warnings           []byte
-	Complete           bool
+	ID                    int64
+	ScenarioID            int64
+	ParentID              pgtype.Int8
+	Kind                  string
+	CreatedAt             pgtype.Timestamptz
+	VucDay                pgtype.Text
+	Layer                 pgtype.Text
+	ScheduleID            pgtype.Int8
+	VucVersionID          pgtype.Int8
+	RemainingLessonIds    []byte
+	Warnings              []byte
+	Complete              bool
+	RestoredFromVersionID pgtype.Int8
 }
 
 type PlanningVersionState struct {

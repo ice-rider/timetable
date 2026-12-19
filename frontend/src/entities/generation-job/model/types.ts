@@ -5,6 +5,8 @@ export interface GenerationResult {
   ready?: boolean
   calendars_confirmed?: boolean
   missing_hours?: number
+  surplus_hours?: number
+  course_terms?: Schedule['course_terms']
   warnings?: string[]
   optional_saturday_pairs?: number
   schedule_id: number
@@ -37,6 +39,7 @@ export interface GenerationJob {
   time_mode?: 'duration' | 'until_stopped'
   duration_seconds?: number
   budget_seconds: number
+  best_revision?: string
   preview?: GenerationPreview
   schedule_id?: number
   result?: GenerationResult
@@ -53,4 +56,11 @@ export interface GenerationPreview {
   placed: number
   hard_violations: number
   soft_penalty: number
+}
+
+export interface PinnedGenerationPreview {
+  version_id: number
+  job_id: string
+  best_revision: string
+  preview: GenerationPreview
 }

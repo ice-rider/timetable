@@ -46,41 +46,51 @@ function jsonResponse(body: unknown, status = 200): Response {
 function workspaceResponse(path: string): Response {
   if (path === '/api/auth/me') return jsonResponse(user)
   if (path === '/api/demo/dataset') return jsonResponse({ enabled: false })
-  if (path === '/api/dataset/replacement-impact') return jsonResponse({ active_dataset_version_id: 1, schedules_to_archive: 0, description: 'No schedules to archive.' })
-  if (path === '/api/weight-profiles') return jsonResponse([{
-    id: 1,
-    name: 'Стандартный профиль',
-    weights: {},
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-  }])
-  if (path === '/api/scenarios/1') return jsonResponse({
-    id: 1,
-    name: 'Synthetic scenario',
-    dataset_version_id: 1,
-    academic_period: '2026/27',
-    weight_profile_id: 1,
-    seed: 1,
-    root_version_id: 1,
-  })
-  if (path === '/api/scenarios/1/layers') return jsonResponse({
-    scenario_id: 1,
-    current_layer: 'full_time',
-    revision: 0,
-  })
-  if (path === '/api/scenarios/1/versions' || path === '/api/scenarios/1/history') return jsonResponse([
-    { id: 1, scenario_id: 1, kind: 'root' },
-  ])
-  if (path === '/api/scenarios/1/draft') return jsonResponse({
-    scenario_id: 1,
-    base_version_id: 1,
-    base_schedule_id: 7,
-    revision: 0,
-    changes: [],
-    can_undo: false,
-    can_redo: false,
-    stale: false,
-  })
+  if (path === '/api/dataset/replacement-impact')
+    return jsonResponse({
+      active_dataset_version_id: 1,
+      schedules_to_archive: 0,
+      description: 'No schedules to archive.',
+    })
+  if (path === '/api/weight-profiles')
+    return jsonResponse([
+      {
+        id: 1,
+        name: 'Стандартный профиль',
+        weights: {},
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+    ])
+  if (path === '/api/scenarios/1')
+    return jsonResponse({
+      id: 1,
+      name: 'Synthetic scenario',
+      dataset_version_id: 1,
+      academic_period: '2026/27',
+      weight_profile_id: 1,
+      seed: 1,
+      root_version_id: 1,
+    })
+  if (path === '/api/scenarios/1/layers')
+    return jsonResponse({
+      scenario_id: 1,
+      current_layer: 'full_time',
+      revision: 0,
+    })
+  if (path === '/api/scenarios/1/versions' || path === '/api/scenarios/1/history')
+    return jsonResponse([{ id: 1, scenario_id: 1, kind: 'root' }])
+  if (path === '/api/scenarios/1/draft')
+    return jsonResponse({
+      scenario_id: 1,
+      base_version_id: 1,
+      base_schedule_id: 7,
+      revision: 0,
+      changes: [],
+      can_undo: false,
+      can_redo: false,
+      stale: false,
+    })
   if (path === '/api/groups') return jsonResponse([{ id: 1 }])
   if (path === '/api/teachers') return jsonResponse([{ id: 1 }])
   if (path === '/api/rooms') return jsonResponse([{ id: 1 }])
@@ -160,12 +170,21 @@ describe('SchedulerPage', () => {
   })
 
   it('navigates through all workflow steps while preserving scenario and profile in the URL', async () => {
-    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => Promise.resolve(workspaceResponse(String(input)))))
-    const router = renderPage('/make-timetable/review?scenario_id=1&profile_id=1&dataset_version_id=1')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => Promise.resolve(workspaceResponse(String(input)))),
+    )
+    const router = renderPage(
+      '/make-timetable/review?scenario_id=1&profile_id=1&dataset_version_id=1',
+    )
     const steps = [
-      ['Загрузка', 'upload'], ['Сверка', 'reconcile'], ['Правила', 'settings'],
-      ['Очная форма', 'full-time'], ['Очно-заочная', 'part-time'],
-      ['Заочная форма', 'distance'], ['Проверка', 'review'],
+      ['Загрузка', 'upload'],
+      ['Сверка', 'reconcile'],
+      ['Правила', 'settings'],
+      ['Очная форма', 'full-time'],
+      ['Очно-заочная', 'part-time'],
+      ['Заочная форма', 'distance'],
+      ['Проверка', 'review'],
     ] as const
     const navigation = await screen.findByRole('navigation', { name: 'Этапы планирования' })
     for (const [label, step] of steps) {
@@ -173,8 +192,86 @@ describe('SchedulerPage', () => {
       await waitFor(() => expect(router.state.location.pathname).toBe(`/make-timetable/${step}`))
       expect(router.state.location.search).toContain('scenario_id=1')
       expect(router.state.location.search).toContain('profile_id=1')
-      expect(within(navigation).getByRole('button', { name: new RegExp(label) })).toHaveAttribute('aria-current', 'step')
+      expect(within(navigation).getByRole('button', { name: new RegExp(label) })).toHaveAttribute(
+        'aria-current',
+        'step',
+      )
     }
+  })
+
+  it('focuses the real target of cross-step workspace shortcuts', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: RequestInfo | URL) => workspaceResponse(String(path))),
+    )
+    const router = renderPage('/make-timetable/review?scenario_id=1&profile_id=1')
+    const header = await screen.findByRole('navigation', { name: 'Разделы планировщика' })
+    fireEvent.click(within(header).getByRole('link', { name: 'Редактор данных' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/make-timetable/upload'))
+    expect(router.state.location.hash).toBe('#dataset-editor')
+    expect(document.getElementById('dataset-editor')).toHaveFocus()
+    expect(router.state.location.search).toContain('scenario_id=1')
+
+    fireEvent.click(screen.getByRole('link', { name: 'Перейти к редактору' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/make-timetable/reconcile'))
+    expect(router.state.location.hash).toBe('#history-review')
+    expect(document.getElementById('history-review')).toHaveFocus()
+  })
+
+  it('retries a lost scenario creation with the same request ID', async () => {
+    const ids: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
+        if (path === '/api/scenarios' && init?.method === 'POST') {
+          ids.push((JSON.parse(String(init.body)) as { request_id: string }).request_id)
+          throw new Error('Временный сбой сети')
+        }
+        return workspaceResponse(String(path))
+      }),
+    )
+    renderPage('/make-timetable/full-time?profile_id=1')
+    const button = () => screen.getByRole('button', { name: 'Создать сценарий и начать V1' })
+    await waitFor(() => expect(button()).toBeEnabled())
+    fireEvent.click(button())
+    expect(await screen.findByText('Временный сбой сети')).toBeInTheDocument()
+    await waitFor(() => expect(button()).toBeEnabled())
+    fireEvent.click(button())
+    await waitFor(() => expect(ids).toHaveLength(2))
+    expect(ids[0]).toBeTruthy()
+    expect(ids[0]).toBe(ids[1])
+  })
+
+  it('selects a newly created rule profile in the URL so V1 can start without reselecting it', async () => {
+    const profile = { id: 8, name: 'Пилотный профиль', weights: {}, created_at: '', updated_at: '' }
+    let saved = false
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      if (path === '/api/weight-profiles') {
+        if (init?.method === 'POST') {
+          saved = true
+          return jsonResponse(profile, 201)
+        }
+        return jsonResponse(saved ? [profile] : [])
+      }
+      return workspaceResponse(path)
+    })
+    const router = renderPage('/make-timetable/settings')
+    const settings = await screen.findByRole('region', { name: 'Правила' })
+    fireEvent.change(within(settings).getByRole('textbox', { name: 'Название профиля' }), {
+      target: { value: profile.name },
+    })
+    fireEvent.click(within(settings).getByRole('button', { name: 'Сохранить профиль' }))
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get('profile_id')).toBe('8'),
+    )
+    fireEvent.click(
+      within(screen.getByRole('navigation', { name: 'Этапы планирования' })).getByRole('button', {
+        name: /Очная форма/,
+      }),
+    )
+    const start = await screen.findByRole('button', { name: 'Создать сценарий и начать V1' })
+    await waitFor(() => expect(start).toBeEnabled())
   })
 
   it('authenticates an administrator and opens the workspace', async () => {
@@ -229,8 +326,13 @@ describe('SchedulerPage', () => {
     )
     renderPage()
 
-    expect(await screen.findByRole('button', { name: /Проверка/ })).toHaveAttribute('aria-current', 'step')
-    expect(await screen.findByRole('combobox', { name: 'Выбрать сохранённое расписание' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Проверка/ })).toHaveAttribute(
+      'aria-current',
+      'step',
+    )
+    expect(
+      await screen.findByRole('combobox', { name: 'Выбрать сохранённое расписание' }),
+    ).toBeInTheDocument()
     expect(await screen.findByRole('status')).toHaveTextContent(/Архивное расписание/)
     expect(screen.getByRole('option', { name: /архив/i })).toBeInTheDocument()
     expect(await screen.findByText('Алгебра')).toBeInTheDocument()
@@ -439,6 +541,143 @@ describe('SchedulerPage', () => {
     expect(screen.getByRole('option', { name: 'ГР-3' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /п\/г/ })).not.toBeInTheDocument()
   })
+  it('pins only on explicit opening and restores the same preview from the review URL', async () => {
+    const jobID = 'a'.repeat(32)
+    const revision = 'b'.repeat(64)
+    const previews = `/api/schedule-jobs/${jobID}/previews`
+    const snapshot = {
+      days: 1,
+      periods_per_day: 1,
+      placed: 0,
+      hard_violations: 0,
+      soft_penalty: 12,
+      lessons: [],
+    }
+    const pinned = { version_id: 23, job_id: jobID, best_revision: revision, preview: snapshot }
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      if (path === '/api/scenarios/1/layers')
+        return jsonResponse({
+          scenario_id: 1,
+          current_layer: 'full_time',
+          revision: 0,
+          active_job_id: jobID,
+        })
+      if (path === `/api/schedule-jobs/${jobID}`)
+        return jsonResponse({
+          id: jobID,
+          scenario_id: 1,
+          layer: 'full_time',
+          status: 'running',
+          stage: 'optimization',
+          progress: 10,
+          lessons: 1,
+          placed: 0,
+          hard_violations: 0,
+          soft_penalty: 12,
+          steps: 2,
+          elapsed: '2s',
+          budget_seconds: 30,
+          preview: snapshot,
+          best_revision: revision,
+        })
+      if (path === previews && init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toEqual({ best_revision: revision })
+        return jsonResponse(pinned)
+      }
+      if (path === `${previews}/${revision}`) return jsonResponse(pinned)
+      return workspaceResponse(path)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const router = renderPage('/make-timetable/full-time?scenario_id=1&profile_id=1')
+    const open = await screen.findByRole('button', { name: 'Открыть фиксированный предпросмотр' })
+    expect(
+      fetchMock.mock.calls.filter(([url, init]) => url === previews && init?.method === 'POST'),
+    ).toHaveLength(0)
+    fireEvent.click(open)
+    expect(
+      await screen.findByRole('heading', { name: 'Закреплённый предпросмотр #23' }),
+    ).toBeVisible()
+    const { pathname, search } = router.state.location
+    expect(pathname).toBe('/make-timetable/review')
+    expect(new URLSearchParams(search).get('preview_revision')).toBe(revision)
+    expect(
+      fetchMock.mock.calls.filter(([url, init]) => url === previews && init?.method === 'POST'),
+    ).toHaveLength(1)
+
+    // Another mounting of the same URL has a different QueryClient and pulls
+    // the immutable snapshot, not the current best revision from polling.
+    localStorage.clear()
+    renderPage(`${pathname}${search}`)
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole('heading', { name: 'Закреплённый предпросмотр #23' }),
+      ).toHaveLength(2)
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) => url === `${previews}/${revision}` && !init?.method,
+        ),
+      ).toBe(true)
+    })
+    expect(
+      fetchMock.mock.calls.filter(([url, init]) => url === previews && init?.method === 'POST'),
+    ).toHaveLength(1)
+  })
+
+  it('restores a previously saved layer job without local storage', async () => {
+    const jobID = 'c'.repeat(32)
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const path = String(input)
+      if (path === '/api/scenarios/1/layers')
+        return jsonResponse({
+          scenario_id: 1,
+          current_layer: 'full_time',
+          revision: 0,
+          parent_schedule_id: 7,
+          result_job_id: jobID,
+        })
+      if (path === `/api/schedule-jobs/${jobID}`)
+        return jsonResponse({
+          id: jobID,
+          scenario_id: 1,
+          layer: 'full_time',
+          status: 'completed',
+          stage: 'completed',
+          progress: 100,
+          lessons: 1,
+          placed: 1,
+          hard_violations: 0,
+          soft_penalty: 0,
+          steps: 1,
+          elapsed: '1s',
+          budget_seconds: 1,
+          schedule_id: 7,
+        })
+      return workspaceResponse(path)
+    })
+    expect(localStorage.getItem('timetable-generation-job')).toBeNull()
+    renderPage('/make-timetable/full-time?scenario_id=1&profile_id=1')
+    expect(
+      await screen.findByRole('button', { name: 'Продолжить текущий слой · 30 секунд' }),
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'Зафиксировать слой и перейти дальше' }),
+    ).toBeEnabled()
+  })
+
+  it('does not fetch or display a remembered job from another scenario', async () => {
+    const foreignJobID = 'd'.repeat(32)
+    localStorage.setItem('timetable-generation-job', foreignJobID)
+    localStorage.setItem('timetable-generation-job-scenario', '99')
+    const request = vi.fn(async (input: RequestInfo | URL) => workspaceResponse(String(input)))
+    vi.stubGlobal('fetch', request)
+    renderPage('/make-timetable/full-time?scenario_id=1&profile_id=1')
+    const start = await screen.findByRole('button', { name: 'Начать слой · Очная форма' })
+    await waitFor(() => expect(start).toBeEnabled())
+    expect(request.mock.calls.some(([input]) => String(input).includes(foreignJobID))).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Остановить и сохранить' })).not.toBeInTheDocument()
+  })
+
   it('runs an unlimited calculation under one server job until the user stops it', async () => {
     const job: GenerationJob = {
       id: 'one-server-job',

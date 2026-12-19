@@ -290,9 +290,16 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 				return fmt.Errorf("curriculum audience: %w", err)
 			}
 		}
-		for seq := 1; seq <= RequiredLessonOccurrences(it); seq++ {
+		required := RequiredLessonOccurrences(it, d.ExactWeeks)
+		if it.DraftReserveOccurrences < 0 || it.DraftReserveOccurrences > 16 {
+			return fmt.Errorf("invalid draft reserve occurrence count")
+		}
+		if it.DraftReserveOccurrences != 0 && !d.ExactWeeks {
+			return fmt.Errorf("draft reserve occurrences require an exact-week dataset")
+		}
+		for seq := 1; seq <= required+it.DraftReserveOccurrences; seq++ {
 			if _, err := q.CreateLesson(ctx, db.CreateLessonParams{
-				CurriculumItemID: row.ID, Seq: int16(seq), Biweekly: seq > it.Weekly,
+				CurriculumItemID: row.ID, Seq: int16(seq), Biweekly: seq > it.Weekly && seq <= required, DraftReserve: seq > required,
 			}); err != nil {
 				return fmt.Errorf("lesson: %w", err)
 			}

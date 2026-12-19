@@ -7,8 +7,6 @@ type Props = {
   starting: boolean
   lessonCount?: number
   canLoadDemo: boolean
-  notice: string
-  startError?: string
   startLabel?: string
   scenarioProfileId?: number
   initialProfileId?: number
@@ -23,8 +21,6 @@ export function GenerationForm({
   starting,
   lessonCount,
   canLoadDemo,
-  notice,
-  startError,
   startLabel = 'Запустить генерацию',
   scenarioProfileId,
   initialProfileId,
@@ -57,9 +53,10 @@ export function GenerationForm({
       minutes <= 35_791_394)
 
   function start() {
-    if (!customDurationValid) return
+    const name = scheduleName.trim()
+    if (!name || busy || starting || !lessonCount || !customDurationValid || !allowStart) return
     onStart({
-      name: scheduleName,
+      name,
       timeMode,
       ...(timeMode === 'duration'
         ? { durationSeconds: durationChoice === 'custom' ? minutes * 60 : Number(durationChoice) }
@@ -70,7 +67,14 @@ export function GenerationForm({
   }
 
   return (
-    <div className="panel generation-panel" id="generation-settings">
+    <form
+      className="panel generation-panel"
+      id="generation-settings"
+      onSubmit={(event) => {
+        event.preventDefault()
+        start()
+      }}
+    >
       <div className="panel-heading">
         <div>
           <span className="eyebrow">НОВЫЙ РАСЧЁТ</span>
@@ -86,7 +90,12 @@ export function GenerationForm({
       </p>
       <label className="field">
         Название варианта
-        <input value={scheduleName} onChange={(event) => setScheduleName(event.target.value)} />
+        <input
+          required
+          maxLength={120}
+          value={scheduleName}
+          onChange={(event) => setScheduleName(event.target.value)}
+        />
       </label>
       <fieldset className="field">
         <legend>Время поиска</legend>
@@ -145,22 +154,39 @@ export function GenerationForm({
         </>
       )}
 
-      {startError && <p className="error">{startError}</p>}
-      {notice && <p className="success-message">{notice}</p>}
       <button
+        type="submit"
         className="primary-button"
-        onClick={start}
-        disabled={busy || starting || !lessonCount || !customDurationValid || !allowStart}
+        aria-describedby={!allowStart && startDisabledReason ? 'generation-unavailable' : undefined}
+        disabled={
+          busy ||
+          starting ||
+          !lessonCount ||
+          !scheduleName.trim() ||
+          !customDurationValid ||
+          !allowStart
+        }
       >
         {starting ? 'Запускаем…' : busy ? 'Генерация уже выполняется' : startLabel}
         {!busy && !starting && <span aria-hidden="true"> →</span>}
       </button>
-      {!allowStart && startDisabledReason && <p className="muted">{startDisabledReason}</p>}
+      {!allowStart && startDisabledReason && (
+        <p className="muted" id="generation-unavailable">
+          {startDisabledReason}
+        </p>
+      )}
       <details className="generation-weights">
         <summary>Критерии и профили весов</summary>
         {scenarioProfileId ? (
-          <p className="muted">Сценарий использует сохранённый профиль «{profiles.editorProps.profiles.find((profile) => profile.id === scenarioProfileId)?.name ?? scenarioProfileId}». Для смены профиля создайте новый сценарий.</p>
-        ) : <WeightProfileEditor {...profiles.editorProps} />}
+          <p className="muted">
+            Сценарий использует сохранённый профиль «
+            {profiles.editorProps.profiles.find((profile) => profile.id === scenarioProfileId)
+              ?.name ?? scenarioProfileId}
+            ». Для смены профиля создайте новый сценарий.
+          </p>
+        ) : (
+          <WeightProfileEditor {...profiles.editorProps} />
+        )}
         {profiles.saveError && <p className="error">{profiles.saveError.message}</p>}
         {profiles.removeError && <p className="error">{profiles.removeError.message}</p>}
       </details>
@@ -169,11 +195,11 @@ export function GenerationForm({
           <strong>Учебный план пока пуст</strong>
           <p>
             {canLoadDemo
-              ? 'Загрузите синтетический набор кнопкой справа, чтобы попробовать генерацию.'
+              ? 'Загрузите синтетический набор на шаге «Загрузка», чтобы попробовать генерацию.'
               : 'Для локального демо попросите администратора загрузить синтетический набор командой make seed.'}
           </p>
         </div>
       )}
-    </div>
+    </form>
   )
 }

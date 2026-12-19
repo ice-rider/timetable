@@ -87,23 +87,25 @@ func (q *Queries) CreateCurriculumItem(ctx context.Context, arg CreateCurriculum
 }
 
 const createLesson = `-- name: CreateLesson :one
-INSERT INTO lessons (curriculum_item_id, seq, biweekly) VALUES ($1, $2, $3) RETURNING id, curriculum_item_id, seq, biweekly
+INSERT INTO lessons (curriculum_item_id, seq, biweekly, draft_reserve) VALUES ($1, $2, $3, $4) RETURNING id, curriculum_item_id, seq, biweekly, draft_reserve
 `
 
 type CreateLessonParams struct {
 	CurriculumItemID int64
 	Seq              int16
 	Biweekly         bool
+	DraftReserve     bool
 }
 
 func (q *Queries) CreateLesson(ctx context.Context, arg CreateLessonParams) (Lesson, error) {
-	row := q.db.QueryRow(ctx, createLesson, arg.CurriculumItemID, arg.Seq, arg.Biweekly)
+	row := q.db.QueryRow(ctx, createLesson, arg.CurriculumItemID, arg.Seq, arg.Biweekly, arg.DraftReserve)
 	var i Lesson
 	err := row.Scan(
 		&i.ID,
 		&i.CurriculumItemID,
 		&i.Seq,
 		&i.Biweekly,
+		&i.DraftReserve,
 	)
 	return i, err
 }
@@ -222,7 +224,7 @@ func (q *Queries) ListCurriculumItems(ctx context.Context) ([]CurriculumItem, er
 }
 
 const listLessons = `-- name: ListLessons :many
-SELECT id, curriculum_item_id, seq, biweekly FROM lessons ORDER BY curriculum_item_id, seq
+SELECT id, curriculum_item_id, seq, biweekly, draft_reserve FROM lessons ORDER BY curriculum_item_id, seq
 `
 
 func (q *Queries) ListLessons(ctx context.Context) ([]Lesson, error) {
@@ -239,6 +241,7 @@ func (q *Queries) ListLessons(ctx context.Context) ([]Lesson, error) {
 			&i.CurriculumItemID,
 			&i.Seq,
 			&i.Biweekly,
+			&i.DraftReserve,
 		); err != nil {
 			return nil, err
 		}

@@ -1,9 +1,5 @@
 import { getJSON, postJSON, putJSON } from '@/shared/api'
-import type {
-  AnalyzeIssuesInput,
-  IssueMappingInput,
-  ReconciliationResult,
-} from '../model/types.ts'
+import type { AnalyzeIssuesInput, IssueMappingInput, ReconciliationResult } from '../model/types.ts'
 
 export function listDatasetVersionIssues(
   datasetVersionId: number,

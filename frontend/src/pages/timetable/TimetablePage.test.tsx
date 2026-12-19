@@ -99,6 +99,27 @@ describe('TimetablePage', () => {
     expect(sessionStorage.getItem(PENDING_TTX_STORAGE_KEY)).toBeNull()
   })
 
+  it('reopens a saved schedule after reload without retaining its contents in tab storage', async () => {
+    const request = vi.fn(async (path: RequestInfo | URL) => {
+      if (path === '/api/schedules/3') return Response.json(schedule)
+      if (path === '/api/review') return Response.json(report)
+      throw new Error(`Unexpected request: ${String(path)}`)
+    })
+    vi.stubGlobal('fetch', request)
+    const first = renderTimetable('/vizualize-timetable?schedule_id=3')
+    expect(await screen.findAllByText('Алгебра')).not.toHaveLength(0)
+    first.unmount()
+    renderTimetable('/vizualize-timetable?schedule_id=3')
+    expect(await screen.findAllByText('Алгебра')).not.toHaveLength(0)
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      '/api/schedules/3',
+      '/api/review',
+      '/api/schedules/3',
+      '/api/review',
+    ])
+    expect(sessionStorage.getItem(PENDING_TTX_STORAGE_KEY)).toBeNull()
+  })
+
   it('keeps successfully uploaded lessons available when another file fails', async () => {
     const fetchMock = vi
       .fn()

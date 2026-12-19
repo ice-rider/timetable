@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -61,32 +64,83 @@ func run(logger *slog.Logger) error {
 	if addr == "" {
 		addr = ":8080"
 	}
-
-	srv := &http.Server{
-		Addr: addr,
-		Handler: api.NewRouter(api.Deps{
-			Store: st, Auth: authSvc, Logger: logger, AllowDemoSeed: os.Getenv("APP_ENV") == "dev",
-		}),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		logger.Info("listening", "addr", addr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-		close(errCh)
-	}()
-
-	select {
-	case err := <-errCh:
+	mcpAddr := os.Getenv("MCP_HTTP_ADDR")
+	origins, err := mcpListenerConfig(mcpAddr, os.Getenv("MCP_ALLOW_CONTAINER_BIND") == "true", os.Getenv("MCP_ALLOWED_ORIGINS"))
+	if err != nil {
 		return err
+	}
+	web, mcp, err := api.NewApplication(api.Deps{
+		Store: st, Auth: authSvc, Logger: logger, AllowDemoSeed: os.Getenv("APP_ENV") == "dev",
+	}, mcpAddr != "", origins)
+	if err != nil {
+		return err
+	}
+	servers := []*http.Server{{Addr: addr, Handler: web, ReadHeaderTimeout: 10 * time.Second}}
+	if mcp != nil {
+		servers = append(servers, &http.Server{
+			Addr: mcpAddr, Handler: mcp, ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout: 15 * time.Second, WriteTimeout: 135 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
+		})
+	}
+	// Acquire both sockets before serving either handler. This also guarantees
+	// that a conflict between API/MCP ports cannot silently disable one.
+	listeners := make([]net.Listener, 0, len(servers))
+	for _, server := range servers {
+		ln, err := net.Listen("tcp", server.Addr)
+		if err != nil {
+			for _, opened := range listeners {
+				_ = opened.Close()
+			}
+			return err
+		}
+		listeners = append(listeners, ln)
+	}
+	errCh := make(chan error, len(servers))
+	for i, server := range servers {
+		ln := listeners[i]
+		go func() {
+			logger.Info("listening", "addr", ln.Addr().String())
+			errCh <- server.Serve(ln)
+		}()
+	}
+	var serveErr error
+	select {
+	case serveErr = <-errCh:
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
 	case <-ctx.Done():
 	}
-
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	logger.Info("shutting down")
-	return srv.Shutdown(shutdownCtx)
+	for _, server := range servers {
+		serveErr = errors.Join(serveErr, server.Shutdown(shutdownCtx))
+	}
+	return serveErr
+}
+
+func mcpListenerConfig(addr string, containerBind bool, allowed string) ([]string, error) {
+	if addr == "" {
+		return nil, nil
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" || (!net.ParseIP(host).IsLoopback() && !(containerBind && addr == "0.0.0.0:8081")) {
+		return nil, errors.New("MCP_HTTP_ADDR must be a numeric loopback address, e.g. 127.0.0.1:8081; use the local Docker Compose override for containers")
+	}
+	var origins []string
+	for _, raw := range strings.Split(allowed, ",") {
+		origin := strings.TrimSpace(raw)
+		if origin == "" {
+			continue
+		}
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" ||
+			u.ForceQuery || (u.Scheme != "http" && u.Scheme != "https") ||
+			(u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback()) {
+			return nil, errors.New("MCP_ALLOWED_ORIGINS accepts only exact local HTTP(S) origins")
+		}
+		origins = append(origins, origin)
+	}
+	return origins, nil
 }

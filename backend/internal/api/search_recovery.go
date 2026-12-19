@@ -69,6 +69,13 @@ func (m *jobManager) restoreJob(ctx context.Context, tx pgx.Tx, id string) error
 		return tx.Rollback(ctx)
 	}
 	job := jobFromDBRow(row)
+	var initialWeights []byte
+	if err := tx.QueryRow(ctx, `SELECT effective_weights FROM schedule_run_initial WHERE job_id=$1`, id).Scan(&initialWeights); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if len(initialWeights) > 0 {
+		job.weightsSnapshot = mapFromJSON(initialWeights)
+	}
 	if job.scenarioID > 0 {
 		var vuc, parent pgtype.Int8
 		if err := m.st.Pool().QueryRow(ctx, `SELECT vuc_version_id,parent_schedule_id FROM planning_layer_state WHERE scenario_id=$1 AND active_job_id=$2 AND current_layer=$3`, job.scenarioID, id, string(job.layer)).Scan(&vuc, &parent); err != nil {

@@ -7,19 +7,35 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('filters without writing, cancels edits and saves a batch', async () => {
   const rooms = [1, 2].map((id) => ({
-    id, building: 'North', name: `N${id}`, floor: String(id), status: 'available',
-    equipment: id === 1 ? ['Projector'] : [], source: '01-Alpha',
-    suggested_department: 'alpha', suggestion_status: 'resolved', confirmed: false,
-    department_keys: [], shared: false, source_changed: false,
+    id,
+    building: 'North',
+    name: `N${id}`,
+    floor: String(id),
+    status: 'available',
+    equipment: id === 1 ? ['Projector'] : [],
+    source: '01-Alpha',
+    suggested_department: 'alpha',
+    suggestion_status: 'resolved',
+    confirmed: false,
+    department_keys: [],
+    shared: false,
+    source_changed: false,
   }))
   const writes = vi.fn()
-  vi.stubGlobal('fetch', vi.fn(async (resource: string, init?: RequestInit) => {
-    if (init?.method === 'PUT') writes(JSON.parse(String(init.body)))
-    const body = resource.endsWith('/api/departments') ? [{ key: 'alpha', name: 'Alpha' }] : rooms
-    return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
-  }))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (resource: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') writes(JSON.parse(String(init.body)))
+      const body = resource.endsWith('/api/departments') ? [{ key: 'alpha', name: 'Alpha' }] : rooms
+      return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+    }),
+  )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><RoomDepartments /></QueryClientProvider>)
+  render(
+    <QueryClientProvider client={client}>
+      <RoomDepartments />
+    </QueryClientProvider>,
+  )
   fireEvent.click(screen.getByText('Кафедры кабинетов'))
   const first = await screen.findByRole('checkbox', { name: 'North / N1' })
   fireEvent.click(first)
@@ -34,7 +50,12 @@ it('filters without writing, cancels edits and saves a batch', async () => {
   fireEvent.click(screen.getByRole('checkbox', { name: 'North / N2' }))
   fireEvent.click(screen.getByRole('checkbox', { name: 'Общий фонд' }))
   fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
-  await waitFor(() => expect(writes).toHaveBeenCalledWith({
-    room_ids: [1, 2], department_keys: ['alpha'], shared: true, clear: false,
-  }))
+  await waitFor(() =>
+    expect(writes).toHaveBeenCalledWith({
+      room_ids: [1, 2],
+      department_keys: ['alpha'],
+      shared: true,
+      clear: false,
+    }),
+  )
 })

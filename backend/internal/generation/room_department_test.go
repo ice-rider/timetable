@@ -7,6 +7,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/compiler"
+	"github.com/istu-pro-dev/timetable/backend/internal/history/preferences"
 )
 
 func TestDepartmentRoomSelectionPrefersOwnAndFallsBack(t *testing.T) {
@@ -40,6 +41,22 @@ func TestDepartmentRoomSelectionPrefersOwnAndFallsBack(t *testing.T) {
 	if why != "" || found[0].Room != 1 {
 		t.Fatalf("expected own room, got %+v, %s", found, why)
 	}
+	a.historicalRooms = preferences.Aggregate([]preferences.Observation{
+		{ActivityID: "1", Day: domain.Monday, Period: 1, Room: "Elsewhere"},
+		{ActivityID: "1", Day: domain.Monday, Period: 1, Room: "Own without equipment"},
+	})
+	found, why = a.selectRooms(task, opt, nil)
+	if why != "" || found[0].Room != 0 {
+		t.Fatalf("expected confirmed suitable historic room before own department; found %+v: %s", found, why)
+	}
+	historicalBusy := opt.Assignments[0]
+	historicalBusy.Room = 0
+	a.place(1, historicalBusy)
+	found, why = a.selectRooms(task, opt, nil)
+	if why != "" || found[0].Room != 1 {
+		t.Fatalf("historical room must not override occupancy; found %+v: %s", found, why)
+	}
+	a = newSemesterAttempt(p, c.Semester)
 	occupied := opt.Assignments[0]
 	occupied.Room = 1
 	a.place(1, occupied)

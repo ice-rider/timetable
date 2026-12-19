@@ -11,6 +11,7 @@ export const SOFT_CRITERIA = [
   { key: 'room_count', title: 'Задействовано аудиторий' },
   { key: 'teacher_preferences', title: 'Нежелательные слоты' },
   { key: 'study_period', title: 'Время по курсу и уровню обучения' },
+  { key: 'historical_preferences', title: 'Подтверждённое прошлое расписание' },
 ] as const
 
 export type CriterionKey = (typeof SOFT_CRITERIA)[number]['key']
@@ -29,6 +30,7 @@ export const DEFAULT_WEIGHTS: Record<CriterionKey, number> = {
   room_count: 0,
   teacher_preferences: 5,
   study_period: 1,
+  historical_preferences: 0.05,
 }
 
 export type Weights = Record<CriterionKey, number>
@@ -52,15 +54,24 @@ export const CRITERION_DESCRIPTIONS: Record<CriterionKey, string> = {
   room_count: 'Задействовано аудиторий — сколько аудиторий вообще вовлечено в расписание.',
   teacher_preferences:
     'Нежелательные слоты — занятия попадают в нежелательные слоты преподавателя или аудитории.',
+  historical_preferences:
+    'Учитывает вручную подтверждённые прежние время и аудиторию. Вес 0 отключает подсказку; обязательные ограничения сохраняются.',
   study_period:
-    'Время по курсу и уровню обучения — штраф за каждую пару по профилю очного курса и уровня; нейтральные формы остаются без штрафа.',
+    'Время по курсу и уровню обучения — младшие очные курсы предпочитают ранние пары, четвёртый курс мягко сдвигается позже, магистратура предпочитает 6–7-ю пару или конец короткой сетки. В точном календаре учитываются фактические проведения.',
 }
 
 export function normalizeWeights(weights: Partial<Record<string, number>>): Weights {
   const out = { ...DEFAULT_WEIGHTS }
   for (const c of SOFT_CRITERIA) {
     const v = weights[c.key]
-    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[c.key] = Math.trunc(v)
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0)
+      out[c.key] = normalizeCriterionWeight(c.key, v)
   }
   return out
+}
+
+export function normalizeCriterionWeight(key: CriterionKey, value: number): number {
+  return Number.isFinite(value)
+    ? Math.max(0, key === 'historical_preferences' ? value : Math.trunc(value))
+    : 0
 }

@@ -5,6 +5,11 @@
 :80 {
 	encode zstd gzip
 
+	# The local MCP listener is never exposed through the web proxy or SPA.
+	handle /mcp {
+		respond 404
+	}
+
 	# REST + WebSocket API (reverse_proxy upgrades WebSocket connections transparently).
 	handle /api/* {
 		reverse_proxy {$API_UPSTREAM:api:8080}

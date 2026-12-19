@@ -28,6 +28,6 @@ JOIN planning_versions r ON r.scenario_id=s.id AND r.kind='root'
 WHERE s.id=$1 AND s.owner_id=$2;
 
 -- name: ListScenarioVersions :many
-SELECT v.id,v.scenario_id,v.kind,v.parent_id,v.vuc_day,v.layer,v.schedule_id,v.vuc_version_id,v.remaining_lesson_ids,v.warnings,v.complete FROM planning_versions v
+SELECT v.id,v.scenario_id,v.kind,v.parent_id,v.vuc_day,v.layer,v.schedule_id,v.vuc_version_id,v.remaining_lesson_ids,v.warnings,v.complete,v.restored_from_version_id FROM planning_versions v
 JOIN planning_scenarios s ON s.id=v.scenario_id
 WHERE s.id=$1 AND s.owner_id=$2 ORDER BY v.id;

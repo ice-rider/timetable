@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   commitScheduleDraft,
   getScheduleDraft,
@@ -32,23 +33,29 @@ export function MoveLesson({
   onSaved: (scheduleID?: number) => Promise<unknown>
   draftEnabled?: boolean
 }) {
-  const [day, setDay] = useState(lesson.day ?? 'MO')
-  const [period, setPeriod] = useState(lesson.period ?? 1)
+  const queryClient = useQueryClient()
+  const draftKey = ['schedule-move-draft', schedule.id]
+  const draftQuery = useQuery({
+    queryKey: draftKey,
+    queryFn: ({ signal }) => getScheduleDraft(schedule.id, signal),
+    enabled: draftEnabled,
+    retry: false,
+  })
+  const draft = draftEnabled ? draftQuery.data : undefined
+  const draftSlot = draft?.changes.find((change) => change.lesson_id === lesson.id)?.slot
+  const [editedDay, setDay] = useState<string>()
+  const [editedPeriod, setPeriod] = useState<number>()
+  const day = editedDay ?? draftSlot?.day ?? lesson.day ?? 'MO'
+  const period = editedPeriod ?? draftSlot?.period ?? lesson.period ?? 1
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
-  const [draft, setDraft] = useState<ScheduleDraft | null>(null)
   const [notice, setNotice] = useState('')
 
-  useEffect(() => {
-    if (!draftEnabled) return
-    let current = true
-    setPending(true)
-    getScheduleDraft(schedule.id)
-      .then((value) => { if (current) { setDraft(value); syncSelection(value) } })
-      .catch((cause) => { if (current) setError(cause instanceof Error ? cause.message : String(cause)) })
-      .finally(() => { if (current) setPending(false) })
-    return () => { current = false }
-  }, [draftEnabled, schedule.id])
+  function updateDraft(value: ScheduleDraft) {
+    queryClient.setQueryData(draftKey, value)
+    setDay(undefined)
+    setPeriod(undefined)
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -61,7 +68,7 @@ export function MoveLesson({
         const result = await moveScheduleDraft(schedule.id, draft.revision, [
           { lesson_id: lesson.id, slot: { day, period, parity: lesson.parity ?? 'every' } },
         ])
-        setDraft(result.draft)
+        updateDraft(result.draft)
         setNotice('Перенос сохранён в черновике. Исходная версия расписания не изменена.')
       } else {
         await moveScheduleLesson(schedule.id, lesson.id, day, period)
@@ -70,6 +77,7 @@ export function MoveLesson({
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
       setPending(false)
     }
   }
@@ -89,12 +97,11 @@ export function MoveLesson({
       const result = await updateScheduleDraft(schedule.id, action, draft.revision)
       if (action === 'reject') {
         const empty = { ...draft, revision: 0, changes: [], can_undo: false, can_redo: false }
-        setDraft(empty)
-        syncSelection(empty)
+        updateDraft(empty)
         setNotice('Черновик отклонён. Сохранённая версия не изменена.')
         return
       }
-      if ('revision' in result) { setDraft(result); syncSelection(result) }
+      if ('revision' in result) updateDraft(result)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -102,11 +109,7 @@ export function MoveLesson({
     }
   }
 
-  function syncSelection(value: ScheduleDraft) {
-    const current = value.changes.find((change) => change.lesson_id === lesson.id)
-    setDay(current?.slot.day ?? lesson.day ?? 'MO')
-    setPeriod(current?.slot.period ?? lesson.period ?? 1)
-  }
+  const visibleError = error || (draftEnabled ? draftQuery.error?.message : '')
 
   return (
     <form className="panel timetable-toolbar" onSubmit={(event) => void submit(event)}>
@@ -146,23 +149,60 @@ export function MoveLesson({
       </button>
       {draftEnabled && draft && (
         <div className="draft-actions" aria-label="Действия с черновиком">
-          <span className="muted">Черновик · ревизия {draft.revision} · изменений: {draft.changes.length}</span>
+          <span className="muted">
+            Черновик · ревизия {draft.revision} · изменений: {draft.changes.length}
+          </span>
           {draft.changes.slice(-5).map((change) => {
             const original = schedule.lessons.find((item) => item.id === change.lesson_id)
-            return <span className="muted" key={change.lesson_id}>
-              {original?.discipline ?? `Занятие ${change.lesson_id}`} · {original?.day ?? '—'} {original?.period ?? '—'} → {change.slot.day} {change.slot.period}
-            </span>
+            return (
+              <span className="muted" key={change.lesson_id}>
+                {original?.discipline ?? `Занятие ${change.lesson_id}`} · {original?.day ?? '—'}{' '}
+                {original?.period ?? '—'} → {change.slot.day} {change.slot.period}
+              </span>
+            )
           })}
-          <button type="button" className="quiet-button" onClick={() => void draftAction('undo')} disabled={pending || !draft.can_undo}>Отменить</button>
-          <button type="button" className="quiet-button" onClick={() => void draftAction('redo')} disabled={pending || !draft.can_redo}>Повторить</button>
-          <button type="button" className="quiet-button" onClick={() => void draftAction('reject')} disabled={pending || !draft.changes.length}>Отклонить черновик</button>
-          <button type="button" className="primary-button" onClick={() => void draftAction('commit')} disabled={pending || !draft.changes.length}>Зафиксировать версию</button>
+          <button
+            type="button"
+            className="quiet-button"
+            onClick={() => void draftAction('undo')}
+            disabled={pending || !draft.can_undo}
+          >
+            Отменить
+          </button>
+          <button
+            type="button"
+            className="quiet-button"
+            onClick={() => void draftAction('redo')}
+            disabled={pending || !draft.can_redo}
+          >
+            Повторить
+          </button>
+          <button
+            type="button"
+            className="quiet-button"
+            onClick={() => void draftAction('reject')}
+            disabled={pending || !draft.changes.length}
+          >
+            Отклонить черновик
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => void draftAction('commit')}
+            disabled={pending || !draft.changes.length}
+          >
+            Зафиксировать версию
+          </button>
         </div>
       )}
-      {notice && <p className="muted" role="status">{notice}</p>}
-      {error && (
+      {notice && (
+        <p className="muted" role="status">
+          {notice}
+        </p>
+      )}
+      {visibleError && (
         <p className="error" role="alert">
-          {error}
+          {visibleError}
         </p>
       )}
     </form>

@@ -1,0 +1,72 @@
+.course-terms {
+  margin-block: 1rem;
+}
+
+.course-terms > summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.course-terms-body,
+.course-term-form,
+.course-term-form fieldset,
+.course-term-list li {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.course-terms-body {
+  margin-top: 0.8rem;
+}
+
+.course-terms-body p,
+.course-term-form h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.course-term-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.course-term-list button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.course-term-list button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px #18764e;
+}
+
+.course-term-form {
+  border-top: 1px solid #dfe7e2;
+  padding-top: 1rem;
+}
+
+.course-term-form label:not(.course-term-check) {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.course-terms input:not([type='checkbox']) {
+  width: 100%;
+  max-width: 100%;
+}
+
+.course-terms :is(summary, button, input, form):focus-visible {
+  outline: 3px solid #126655;
+  outline-offset: 3px;
+}
+
+.course-term-pages,
+.course-term-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}

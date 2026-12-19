@@ -72,11 +72,18 @@ export interface HalfGap extends Gap {
 
 export function findGapsWithParity(week: EntityWeek, teachingWeeks: number[] = []): HalfGap[] {
   const gaps: HalfGap[] = []
-  const periods = teachingWeeks.length ? teachingWeeks.map((teachingWeek, index) => ({ teachingWeek, parity: (index % 2 === 0 ? 'odd' : 'even') as HalfWeek })) : (['odd', 'even'] as const).map((parity) => ({ parity, teachingWeek: undefined }))
+  const periods = teachingWeeks.length
+    ? teachingWeeks.map((teachingWeek, index) => ({
+        teachingWeek,
+        parity: (index % 2 === 0 ? 'odd' : 'even') as HalfWeek,
+      }))
+    : (['odd', 'even'] as const).map((parity) => ({ parity, teachingWeek: undefined }))
   for (const { parity, teachingWeek } of periods) {
-    const lessons = week.lessons.filter((lesson) => teachingWeek !== undefined && lesson.weeks?.length
-      ? lesson.weeks.includes(teachingWeek)
-      : lesson.parity === 'every' || lesson.parity === parity)
+    const lessons = week.lessons.filter((lesson) =>
+      teachingWeek !== undefined && lesson.weeks?.length
+        ? lesson.weeks.includes(teachingWeek)
+        : lesson.parity === 'every' || lesson.parity === parity,
+    )
     const grid = new Map<string, Lesson[]>()
     for (const lesson of lessons) {
       addOccupiedPeriods(grid, lesson, '')
@@ -162,10 +169,20 @@ export function groupWeek(
   }
 }
 
-export function subgroupWeek(model: MergedModel, group: string, division: string, part: number): EntityWeek {
-  const lessons = model.lessons.filter((lesson) => lesson.audience.some((member) =>
-    member.group === group && (member.subgroup == null || (member.subgroup === part && (member.division ?? '') === division)),
-  ))
+export function subgroupWeek(
+  model: MergedModel,
+  group: string,
+  division: string,
+  part: number,
+): EntityWeek {
+  const lessons = model.lessons.filter((lesson) =>
+    lesson.audience.some(
+      (member) =>
+        member.group === group &&
+        (member.subgroup == null ||
+          (member.subgroup === part && (member.division ?? '') === division)),
+    ),
+  )
   return { ...buildWeek(lessons, model, daysWithLessons(model)), group }
 }
 

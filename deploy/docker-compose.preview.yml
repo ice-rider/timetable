@@ -3,4 +3,4 @@
 services:
   api:
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-timetable}:${POSTGRES_PASSWORD:-timetable}@postgres:5432/timetable_preview?sslmode=disable
+      DATABASE_URL: postgres://${POSTGRES_USER:-timetable}:${POSTGRES_PASSWORD:-timetable}@postgres:5432/${PREVIEW_DATABASE:-timetable_preview}?sslmode=disable

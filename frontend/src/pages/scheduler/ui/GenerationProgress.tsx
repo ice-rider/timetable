@@ -50,11 +50,13 @@ export function GenerationProgress({
   )
   const diagnostic = currentJob.status === 'completed' && currentJob.result?.ready === false
   return (
-    <section className="panel progress-panel" aria-live="polite">
+    <section className="panel progress-panel" aria-label="Состояние расчёта">
       <div className="progress-heading">
         <div>
           <span className="eyebrow">ЗАДАЧА · {currentJob.id.slice(0, 8)}</span>
-          <h2>{diagnostic ? 'Сохранена диагностика' : STATUS_LABELS[currentJob.status]}</h2>
+          <h2 aria-live="polite">
+            {diagnostic ? 'Сохранена диагностика' : STATUS_LABELS[currentJob.status]}
+          </h2>
           <p className="muted">
             {diagnostic
               ? currentJob.result?.calendars_confirmed === false
@@ -71,7 +73,11 @@ export function GenerationProgress({
           </button>
         )}
       </div>
-      {stopError && <p className="error">{stopError}</p>}
+      {stopError && (
+        <p className="error" role="alert">
+          {stopError}
+        </p>
+      )}
       {currentJob.status === 'failed' && currentJob.error && (
         <p className="error">{currentJob.error}</p>
       )}
@@ -81,7 +87,14 @@ export function GenerationProgress({
           Первый вариант без жёстких конфликтов найден. Продолжаем улучшать качество.
         </div>
       )}
-      <div className="progress-track">
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-label="Прогресс расчёта по выбранному времени"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={indeterminate ? undefined : currentJob.progress}
+      >
         <div
           className={`progress-value ${indeterminate ? 'indeterminate' : ''}`}
           style={indeterminate ? undefined : { width: `${currentJob.progress}%` }}
@@ -111,6 +124,12 @@ export function GenerationProgress({
         <Metric value={Math.round(currentJob.soft_penalty)} label="штраф качества" />
         <Metric value={currentJob.steps.toLocaleString('ru-RU')} label="шагов поиска" />
       </div>
+      {Boolean(currentJob.result?.surplus_hours) && (
+        <p className="warning">
+          Избыточно назначено: {currentJob.result?.surplus_hours} ак. ч. Сохранение черновика не
+          утверждает эти занятия.
+        </p>
+      )}
       {currentJob.result?.violations.length ? (
         <div className="job-violations">
           <strong>Ограничения, которые не удалось выполнить</strong>

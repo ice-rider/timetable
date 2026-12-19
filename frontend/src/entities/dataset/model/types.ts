@@ -4,6 +4,7 @@ export interface PortableDataset {
   name: string
   source_notes?: string[]
   semester_weeks: number
+  exact_weeks?: boolean
   time_grid: { days: number; periods_per_day: number }
   periods: { number: number; start: string; end: string }[]
   room_types: { code: string; name: string }[]
@@ -61,6 +62,7 @@ export interface PortableDataset {
     room_type?: string
     required_equipment?: string[]
     semester_hours: number
+    draft_reserve_occurrences?: number
     audience: { group: string; division?: string; part?: number }[]
   }[]
 }

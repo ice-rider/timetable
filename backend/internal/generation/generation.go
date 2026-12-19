@@ -41,14 +41,16 @@ var ErrEmptyCurriculum = errors.New("no lessons are configured")
 // Options configures one generation run.
 type Options struct {
 	// Semester explicitly selects exact-week generation. The environment is a fallback for existing launchers.
-	Semester     *engine.SemesterConfig
-	JobID        string
-	Restore      *SearchState
-	recorder     *searchRecorder
-	Name         string
-	Budget       time.Duration
-	UntilStopped bool
-	Seed         uint64
+	Semester *engine.SemesterConfig
+	JobID    string
+	Restore  *SearchState
+	// OnInitialInputs persists worker inputs to the recoverable job view.
+	OnInitialInputs func(map[string]float64, *int64)
+	recorder        *searchRecorder
+	Name            string
+	Budget          time.Duration
+	UntilStopped    bool
+	Seed            uint64
 	// Weights overrides soft-criterion weights; nil uses soft.DefaultWeights() or WeightProfileID.
 	Weights *soft.Weights
 	// HistoricalPreferences is populated from explicit, active-dataset confirmations.
@@ -64,6 +66,10 @@ type Options struct {
 	// Zero means SOLVER_PARALLELISM, else max(1, runtime.GOMAXPROCS(0)-1). One (N=1) reproduces
 	// the single-solver result on the same seed.
 	Parallelism int
+	// Non-nil only in the controlled, in-package synthetic performance harness.
+	semesterMetrics          *semesterPhaseMetrics
+	experimentalWideSemester bool
+
 	// MaxSteps bounds the number of attempted moves per solver; zero means no limit. With a step
 	// limit (and no time pressure) a run is reproducible on the same seed; steps are summed over
 	// all solvers in the result.
@@ -153,28 +159,30 @@ type SoftCriterion struct {
 
 // Result describes the saved best schedule.
 type Result struct {
-	Layer                 engine.StudyFormLayer `json:"layer,omitempty"`
-	RemainingLessonIDs    []int64               `json:"remaining_lesson_ids,omitempty"`
-	VUCDay                string                `json:"vuc_day,omitempty"`
-	ChangesFromPrevious   layered.Difference    `json:"changes_from_previous,omitempty"`
-	ChangesFromFirstLayer layered.Difference    `json:"changes_from_first_layer,omitempty"`
-	Ready                 bool                  `json:"ready"`
-	CalendarsConfirmed    bool                  `json:"calendars_confirmed"`
-	MissingHours          int                   `json:"missing_hours"`
-	MissingReasonCounts   map[string]int        `json:"missing_reason_counts,omitempty"`
-	Warnings              []string              `json:"warnings,omitempty"`
-	SaturdayPairs         int                   `json:"saturday_pairs"`
-	OptionalSaturdayPairs int                   `json:"optional_saturday_pairs"`
-	ScheduleID            int64                 `json:"schedule_id"`
-	Name                  string                `json:"name"`
-	Lessons               int                   `json:"lessons"`
-	Placed                int                   `json:"placed"`
-	HardViolations        int                   `json:"hard_violations"`
-	SoftPenalty           float64               `json:"soft_penalty"`
-	Steps                 int64                 `json:"steps"`
-	Duration              string                `json:"duration"`
-	Cancelled             bool                  `json:"cancelled"`
-	Violations            []Violation           `json:"violations"`
+	Layer                 engine.StudyFormLayer      `json:"layer,omitempty"`
+	RemainingLessonIDs    []int64                    `json:"remaining_lesson_ids,omitempty"`
+	VUCDay                string                     `json:"vuc_day,omitempty"`
+	ChangesFromPrevious   layered.Difference         `json:"changes_from_previous,omitempty"`
+	ChangesFromFirstLayer layered.Difference         `json:"changes_from_first_layer,omitempty"`
+	Ready                 bool                       `json:"ready"`
+	CalendarsConfirmed    bool                       `json:"calendars_confirmed"`
+	SurplusHours          int                        `json:"surplus_hours,omitempty"`
+	CourseTerms           []engine.CourseTermSummary `json:"course_terms,omitempty"`
+	MissingHours          int                        `json:"missing_hours"`
+	MissingReasonCounts   map[string]int             `json:"missing_reason_counts,omitempty"`
+	Warnings              []string                   `json:"warnings,omitempty"`
+	SaturdayPairs         int                        `json:"saturday_pairs"`
+	OptionalSaturdayPairs int                        `json:"optional_saturday_pairs"`
+	ScheduleID            int64                      `json:"schedule_id"`
+	Name                  string                     `json:"name"`
+	Lessons               int                        `json:"lessons"`
+	Placed                int                        `json:"placed"`
+	HardViolations        int                        `json:"hard_violations"`
+	SoftPenalty           float64                    `json:"soft_penalty"`
+	Steps                 int64                      `json:"steps"`
+	Duration              string                     `json:"duration"`
+	Cancelled             bool                       `json:"cancelled"`
+	Violations            []Violation                `json:"violations"`
 	// Soft lists every soft criterion with its value, effective weight and weighted contribution.
 	Soft []SoftCriterion `json:"soft,omitempty"`
 	// WeightsSnapshot is the effective soft-criterion weights used for this run.
@@ -238,7 +246,7 @@ func (s *Service) Generate(
 			}
 		}
 	}
-	confirmed, err := s.st.ListConfirmedHistoricalObservations(loadCtx)
+	confirmed, err := s.st.ListConfirmedHistoricalObservations(loadCtx, version.Int64)
 	if err != nil {
 		return Result{}, fmt.Errorf("load confirmed historical preferences: %w", err)
 	}
@@ -253,6 +261,7 @@ func (s *Service) Generate(
 		})
 	}
 	opt.HistoricalPreferences = preferences.Aggregate(observations)
+	addCorroboratedHistoricalRooms(p, opt.HistoricalPreferences)
 	var parent *engine.Schedule
 	if opt.ParentScheduleID > 0 {
 		parent, err = s.st.LoadSchedule(loadCtx, p, opt.ParentScheduleID)
@@ -307,13 +316,17 @@ func (s *Service) Generate(
 		weights = *opt.Weights
 	}
 	var weightProfileID *int64
+	var weightProfileName string
 	if opt.WeightProfileID != nil && *opt.WeightProfileID > 0 {
 		weightProfileID = opt.WeightProfileID
+		prof, profileErr := s.st.GetWeightProfile(loadCtx, *opt.WeightProfileID)
+		if profileErr == nil {
+			weightProfileName = prof.Name
+		}
 		if opt.Weights == nil {
-			prof, err := s.st.GetWeightProfile(loadCtx, *opt.WeightProfileID)
-			if err != nil {
+			if profileErr != nil {
 				// A missing profile falls back to defaults; the schedule stores no dangling reference.
-				slog.Warn("weight profile not found for generation, using defaults", "id", *opt.WeightProfileID, "error", err)
+				slog.Warn("weight profile not found for generation, using defaults", "id", *opt.WeightProfileID, "error", profileErr)
 				weightProfileID = nil
 			} else {
 				weights = weightsFromProfile(prof)
@@ -321,6 +334,17 @@ func (s *Service) Generate(
 		}
 	}
 	opt.Weights = &weights
+	if opt.JobID != "" && opt.OnInitialInputs != nil {
+		var datasetID *int64
+		if version.Valid {
+			datasetID = &version.Int64
+		}
+		effective := weightsSnapshot(weights)
+		if err := s.st.RecordRunInputs(loadCtx, opt.JobID, datasetID, effective, weightProfileID, weightProfileName); err != nil {
+			return Result{}, fmt.Errorf("record initial run inputs: %w", err)
+		}
+		opt.OnInitialInputs(effective, weightProfileID)
+	}
 	// Exact-week imports must select the semester solver in production even
 	// when the server was started without a private configuration file.
 	importedCalendar := false
@@ -384,19 +408,26 @@ func (s *Service) Generate(
 		}
 		if importedCalendar {
 			applyImportedCalendars(&cfg, p)
-		}
-		if cfg.RuleVersion == 0 {
-			cfg.RuleVersion = constraints.Current
-			if opt.Restore != nil {
-				legacy := cfg
-				legacy.RuleVersion = 0
-				if digest, err := inputDigest(p, &legacy, opt); err == nil && digest == opt.Restore.Input {
-					cfg = legacy
+			// A continuation or cumulative layer must keep the occurrence shape
+			// of its baseline (legacy calendars predate the two-week seed).
+			cfg.TwoWeekTemplate = parent == nil || parent.Semester != nil && parent.Semester.Config.TwoWeekTemplate
+			cfg.CourseTermsEnabled = parent == nil || parent.Semester != nil && parent.Semester.Config.CourseTermsEnabled
+			if opt.ScenarioID > 0 {
+				if err := s.applyPinnedCourseTerms(loadCtx, &cfg, opt.ScenarioID); err != nil {
+					return Result{}, err
 				}
 			}
 		}
+		cfg.ExactStudyPeriod = cfg.ExactStudyPeriod || parent == nil || parent.Semester != nil && parent.Semester.Config.ExactStudyPeriod
+		allowLegacyRules := cfg.RuleVersion == 0
+		if cfg.RuleVersion == 0 {
+			cfg.RuleVersion = constraints.Current
+		}
 		if opt.Layer != "" {
 			cfg = engine.FilterSemesterConfig(cfg, p)
+		}
+		if opt.Restore != nil {
+			cfg = checkpointCalendarConfig(p, cfg, opt, allowLegacyRules, importedCalendar)
 		}
 		if err := s.prepareSearch(ctx, actor, p, &cfg, &opt); err != nil {
 			return Result{}, err
@@ -422,14 +453,7 @@ func (s *Service) Generate(
 		if len(opt.ReferenceAssignments) > 0 {
 			solved.Result.ChangesFromFirstLayer = layered.Compare(p, opt.ReferenceAssignments, solved.Schedule.Assignments())
 		}
-		for i, assignment := range solved.Schedule.Assignments() {
-			if solved.Schedule.Semester != nil && solved.Schedule.Semester.Plans[i].Duration == 0 {
-				continue
-			}
-			if !assignment.Placed {
-				solved.Result.RemainingLessonIDs = append(solved.Result.RemainingLessonIDs, int64(p.Lessons[i].ID))
-			}
-		}
+		solved.Result.RemainingLessonIDs = hard.OutstandingLessonIDs(solved.Schedule)
 		if len(solved.Result.RemainingLessonIDs) != 0 || solved.Result.HardViolations != 0 {
 			solved.Result.Warnings = append(solved.Result.Warnings, "layer incomplete: remaining lessons or hard violations prevent approval")
 			solved.Result.Ready = false
@@ -439,7 +463,14 @@ func (s *Service) Generate(
 		elapsed, _ := time.ParseDuration(solved.Result.Duration)
 		solved.Result.Duration = (elapsed + opt.Restore.Elapsed).String()
 	}
+	var persistStart time.Time
+	if opt.semesterMetrics != nil {
+		persistStart = time.Now()
+	}
 	scheduleID, err := s.save(ctx, actor, p, solved.Schedule, solved.Result, weights, weightProfileID, opt.JobID, version, opt)
+	if opt.semesterMetrics != nil {
+		opt.semesterMetrics.persist = time.Since(persistStart)
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -456,6 +487,47 @@ func (s *Service) Generate(
 		})
 	}
 	return solved.Result, nil
+}
+
+// checkpointCalendarConfig preserves the stored occurrence shape; introducing
+// a calendar seed does not silently reinterpret checkpoints from earlier
+// engine versions. prepareSearch still rejects any unmatched fingerprint.
+func checkpointCalendarConfig(p *engine.Problem, cfg engine.SemesterConfig, opt Options, allowLegacyRules, imported bool) engine.SemesterConfig {
+	if digest, err := inputDigest(p, &cfg, opt); err == nil && digest == opt.Restore.Input {
+		return cfg
+	}
+	legacy := cfg
+	templates, modes, versions := []bool{cfg.TwoWeekTemplate}, []bool{cfg.CourseTermsEnabled}, []int{cfg.RuleVersion}
+	if imported && cfg.TwoWeekTemplate {
+		templates = append(templates, false)
+	}
+	if imported && cfg.CourseTermsEnabled && len(cfg.CourseTerms) == 0 {
+		modes = append(modes, false)
+	}
+	if allowLegacyRules && cfg.RuleVersion != 0 {
+		versions = append(versions, 0)
+	}
+	studyModes := []bool{cfg.ExactStudyPeriod}
+	if cfg.ExactStudyPeriod {
+		studyModes = append(studyModes, false)
+	}
+	for _, studyMode := range studyModes {
+		legacy.ExactStudyPeriod = studyMode
+		for _, template := range templates {
+			for _, mode := range modes {
+				for _, rules := range versions {
+					legacy.TwoWeekTemplate, legacy.CourseTermsEnabled, legacy.RuleVersion = template, mode, rules
+					if studyMode == cfg.ExactStudyPeriod && template == cfg.TwoWeekTemplate && mode == cfg.CourseTermsEnabled && rules == cfg.RuleVersion {
+						continue
+					}
+					if digest, err := inputDigest(p, &legacy, opt); err == nil && digest == opt.Restore.Input {
+						return legacy
+					}
+				}
+			}
+		}
+	}
+	return cfg
 }
 
 // applyImportedCalendars builds the common numbered week axis from the calendars
@@ -499,6 +571,9 @@ func applyImportedCalendars(cfg *engine.SemesterConfig, p *engine.Problem) {
 func Solve(ctx context.Context, p *engine.Problem, opt Options, report func(Progress)) (*Solved, error) {
 	if len(p.Lessons) == 0 {
 		return nil, ErrEmptyCurriculum
+	}
+	if slices.ContainsFunc(p.Lessons, func(l engine.Lesson) bool { return l.DraftReserve }) {
+		return nil, errors.New("draft reserve occurrences require exact-week generation")
 	}
 	if opt.Name == "" {
 		opt.Name = "Рабочее расписание"
@@ -942,13 +1017,16 @@ func (s *Service) save(
 		if err != nil {
 			return err
 		}
+		if err := store.SaveScheduleHistoryPreferences(persistCtx, tx, schedule.ID, opt.HistoricalPreferences); err != nil {
+			return err
+		}
 		if err := q.UpdateScheduleWeights(persistCtx, db.UpdateScheduleWeightsParams{
 			ID: schedule.ID, WeightProfileID: profileID, WeightsSnapshot: rawSnapshot,
 		}); err != nil {
 			return err
 		}
 		if sch.Semester != nil {
-			raw, err := json.Marshal(engine.SemesterSnapshot{Config: sch.Semester.Config, MoreDays: sch.Semester.MoreDays, MissingReasons: sch.MissingReasons})
+			raw, err := json.Marshal(engine.SemesterSnapshot{Config: sch.Semester.Config, MoreDays: sch.Semester.MoreDays, MissingReasons: sch.MissingReasons, PlannedSurplusHours: sch.Semester.PlannedSurplusHours})
 			if err != nil {
 				return err
 			}

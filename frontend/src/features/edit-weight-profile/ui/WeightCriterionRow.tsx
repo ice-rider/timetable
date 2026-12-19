@@ -95,8 +95,8 @@ export function WeightCriterionRow({
         <input
           type="number"
           min={0}
-          step={1}
-          inputMode="numeric"
+          step={row.key === 'historical_preferences' ? 0.01 : 1}
+          inputMode={row.key === 'historical_preferences' ? 'decimal' : 'numeric'}
           value={row.weight}
           disabled={disabled}
           aria-label={`Вес ${row.title}`}

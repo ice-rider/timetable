@@ -271,6 +271,18 @@ func (e *Evaluator) Measure(s *engine.Schedule, ss *ScopeSet) Breakdown {
 	for _, sc := range ss.list {
 		e.measure(s, sc, &b)
 	}
+	// Manual edits can free or occupy a historical alternative of an untouched lesson.
+	// Measure that criterion on the whole saved snapshot, independently of change scopes.
+	if len(s.HistoricalPreferences) > 0 && e.history == nil {
+		b[HistoricalPreferences] = 0
+		for key := range s.HistoricalPreferences {
+			if id, err := strconv.ParseInt(key, 10, 64); err == nil {
+				if l, ok := e.p.LessonIndex(domain.LessonID(id)); ok {
+					b[HistoricalPreferences] += e.historicalLesson(s, l)
+				}
+			}
+		}
+	}
 	return b
 }
 
@@ -618,12 +630,14 @@ func (e *Evaluator) measureLesson(s *engine.Schedule, l int32, b *Breakdown) {
 		b[EdgeSlots]++
 	}
 	for offset := range a.Length() {
-		b[StudyPeriod] += e.studyPeriodPenalty(l, a.Slot.Day, int(a.Slot.Period)+offset)
+		period := int(a.Slot.Period) + offset
+		if s.Semester != nil && s.Semester.Config.ExactStudyPeriod && a.Weeks != 0 {
+			b[StudyPeriod] += bits.OnesCount64(a.Weeks) * e.exactStudyPeriodPenalty(l, a.Slot.Day, period)
+		} else {
+			b[StudyPeriod] += e.studyPeriodPenalty(l, a.Slot.Day, period)
+		}
 	}
-	if frequency, ok := e.history[strconv.FormatInt(int64(les.ID), 10)]; ok {
-		roomIsEligible := hasEligibleHistoricalRoom(s, l, frequency.Rooms, a.AvailabilityCells(e.p.Grid))
-		b[HistoricalPreferences] += preferences.Penalty(frequency, a.Slot.Day, a.Slot.Period, roomName(e.p, a.Room), roomIsEligible)
-	}
+	b[HistoricalPreferences] += e.historicalLesson(s, l)
 	semesterEvent := s.Semester != nil && int(l) < len(s.Semester.Plans) && s.Semester.Plans[l].EventKind == "pe_online"
 	undesired := !semesterEvent && len(les.PreferredSlots) > 0 && !slices.ContainsFunc(les.PreferredSlots, func(slot domain.PreferredSlot) bool {
 		return slot.Day == a.Slot.Day.String() && slot.Period == a.Slot.Period
@@ -672,6 +686,26 @@ func (e *Evaluator) measureLesson(s *engine.Schedule, l int32, b *Breakdown) {
 	}
 }
 
+func (e *Evaluator) historicalLesson(s *engine.Schedule, l int32) int {
+	history := e.history
+	if history == nil {
+		history = s.HistoricalPreferences
+	}
+	if len(history) == 0 {
+		return 0
+	}
+	a := s.Assignment(l)
+	if !a.Placed {
+		return 0
+	}
+	frequency, ok := history[strconv.FormatInt(int64(e.p.Lessons[l].ID), 10)]
+	if !ok {
+		return 0
+	}
+	eligible := len(frequency.Rooms) > 0 && hasEligibleHistoricalRoom(s, l, frequency.Rooms, a.AvailabilityCells(e.p.Grid))
+	return preferences.Penalty(frequency, a.Slot.Day, a.Slot.Period, roomName(e.p, a.Room), eligible)
+}
+
 func roomName(p *engine.Problem, room int32) string {
 	if room < 0 || int(room) >= len(p.Rooms) {
 		return ""
@@ -687,7 +721,7 @@ func hasEligibleHistoricalRoom(s *engine.Schedule, lessonIndex int32, historical
 			continue
 		}
 		room := p.Rooms[roomIndex]
-		if room.Capacity < lesson.Size || !containsEquipment(room.Equipment, lesson.RequiredEquipment) {
+		if historical[normalizeRoom(room.Name)] == 0 || room.Capacity < lesson.Size || !containsEquipment(room.Equipment, lesson.RequiredEquipment) {
 			continue
 		}
 		if slices.ContainsFunc(cells, func(cell int) bool { return p.RoomAvail(roomIndex, cell) == engine.Unavailable }) {
@@ -695,14 +729,25 @@ func hasEligibleHistoricalRoom(s *engine.Schedule, lessonIndex int32, historical
 		}
 		ownLoad := 0
 		if assignment.Placed && assignment.Room == roomIndex {
-			ownLoad = bits.OnesCount64(assignment.Weeks)
+			ownLoad = 1
 		}
 		if slices.ContainsFunc(cells, func(cell int) bool { return s.RoomLoad(roomIndex, cell) > ownLoad }) {
-			continue
+			if s.Semester == nil {
+				continue
+			}
+			blocked := false
+			for i := range p.Lessons {
+				other := s.Assignment(int32(i))
+				if int32(i) != lessonIndex && other.Placed && other.Room == roomIndex && assignment.Overlaps(other) {
+					blocked = true
+					break
+				}
+			}
+			if blocked {
+				continue
+			}
 		}
-		if historical[normalizeRoom(room.Name)] > 0 {
-			return true
-		}
+		return true
 	}
 	return false
 }

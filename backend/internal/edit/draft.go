@@ -119,7 +119,7 @@ func (s *Service) ReadScenarioDraft(ctx context.Context, owner, scenarioID int64
 
 // MoveDraft appends one move operation after validating the complete proposed state against
 // the immutable base schedule with the same evaluator used by immediate schedule moves.
-func (s *Service) MoveDraft(ctx context.Context, owner, scheduleID, expectedRevision int64, changes []Change) (Draft, Evaluation, error) {
+func (s *Service) MoveDraft(ctx context.Context, owner, scheduleID, expectedRevision int64, changes []Change, actors ...store.Actor) (Draft, Evaluation, error) {
 	if len(changes) == 0 {
 		return Draft{}, Evaluation{}, ErrInvalidChange
 	}
@@ -169,8 +169,24 @@ func (s *Service) MoveDraft(ctx context.Context, owner, scheduleID, expectedRevi
 		if ev.Blocking > 0 {
 			return ErrHardViolations
 		}
+		affected := m.Lessons()
+		var previous []Placement
+		if record.materializedScheduleID > 0 {
+			working, err := store.LoadSchedule(ctx, q, p, record.materializedScheduleID)
+			if err != nil {
+				return err
+			}
+			previous = snapshot(p, working, affected)
+		} else if len(record.changes) == 0 {
+			previous = snapshot(p, baseSchedule, affected)
+		}
 		if _, err := move.Apply(baseSchedule, m); err != nil {
 			return err
+		}
+		details := map[string]any{"changes": changes, "previous_revision": expectedRevision}
+		if previous != nil {
+			diff, total := placementDiff(previous, snapshot(p, baseSchedule, affected))
+			details["placement_diff"], details["change_count"] = diff, total
 		}
 		baseRow, err := q.GetSchedule(ctx, scheduleID)
 		if err != nil {
@@ -201,19 +217,23 @@ func (s *Service) MoveDraft(ctx context.Context, owner, scheduleID, expectedRevi
 			return ErrDraftConflict
 		}
 		out = record.view(scenarioID)
-		return nil
+		return store.AppendRunEvent(ctx, tx, firstDraftActor(actors), store.RunEvent{
+			Kind: "draft_move", ScenarioID: scenarioID, BeforeScheduleID: scheduleID,
+			BeforeVersionID: currentVersion, DraftRevision: record.revision,
+			Details: details,
+		})
 	})
 	return out, ev, mapDraftError(err)
 }
 
-func (s *Service) UndoDraft(ctx context.Context, owner, scheduleID, expectedRevision int64) (Draft, error) {
-	return s.stepDraft(ctx, owner, scheduleID, expectedRevision, -1)
+func (s *Service) UndoDraft(ctx context.Context, owner, scheduleID, expectedRevision int64, actors ...store.Actor) (Draft, error) {
+	return s.stepDraft(ctx, owner, scheduleID, expectedRevision, -1, actors...)
 }
-func (s *Service) RedoDraft(ctx context.Context, owner, scheduleID, expectedRevision int64) (Draft, error) {
-	return s.stepDraft(ctx, owner, scheduleID, expectedRevision, 1)
+func (s *Service) RedoDraft(ctx context.Context, owner, scheduleID, expectedRevision int64, actors ...store.Actor) (Draft, error) {
+	return s.stepDraft(ctx, owner, scheduleID, expectedRevision, 1, actors...)
 }
 
-func (s *Service) stepDraft(ctx context.Context, owner, scheduleID, expectedRevision int64, direction int) (Draft, error) {
+func (s *Service) stepDraft(ctx context.Context, owner, scheduleID, expectedRevision int64, direction int, actors ...store.Actor) (Draft, error) {
 	p, _, err := s.st.LoadActiveProblem(ctx)
 	if err != nil {
 		return Draft{}, err
@@ -283,20 +303,33 @@ func (s *Service) stepDraft(ctx context.Context, owner, scheduleID, expectedRevi
 			return ErrDraftConflict
 		}
 		out = record.view(scenarioID)
-		return nil
+		kind := "draft_redo"
+		if direction < 0 {
+			kind = "draft_undo"
+		}
+		return store.AppendRunEvent(ctx, tx, firstDraftActor(actors), store.RunEvent{
+			Kind: kind, ScenarioID: scenarioID, BeforeScheduleID: scheduleID,
+			BeforeVersionID: currentVersion, DraftRevision: record.revision,
+			Details: map[string]any{"previous_revision": expectedRevision, "change_count": len(record.changes)},
+		})
 	})
 	return out, mapDraftError(err)
 }
 
-func (s *Service) RejectDraft(ctx context.Context, owner, scheduleID, expectedRevision int64) error {
+func (s *Service) RejectDraft(ctx context.Context, owner, scheduleID, expectedRevision int64, actors ...store.Actor) error {
 	return mapDraftError(s.st.InTx(ctx, func(_ *db.Queries, tx pgx.Tx) error {
 		var scenarioID, currentVersion, layerRevision int64
 		var stale bool
+		target := scopedDraft(ctx)
 		err := tx.QueryRow(ctx, `SELECT sc.id,st.current_version_id,st.revision,sc.dataset_version_id IS DISTINCT FROM ad.dataset_version_id
 			FROM planning_scenarios sc JOIN planning_layer_state st ON st.scenario_id=sc.id JOIN schedules sch ON sch.id=$2
 			LEFT JOIN active_dataset ad ON ad.singleton WHERE sc.owner_id=$1 AND sc.dataset_version_id=sch.dataset_version_id
-			AND st.parent_schedule_id=sch.id AND st.active_job_id IS NULL FOR UPDATE OF st`, owner, scheduleID).Scan(&scenarioID, &currentVersion, &layerRevision, &stale)
+			AND st.parent_schedule_id=sch.id AND st.active_job_id IS NULL AND ($3::bigint=0 OR sc.id=$3)
+			FOR UPDATE OF st`, owner, scheduleID, target.scenarioID).Scan(&scenarioID, &currentVersion, &layerRevision, &stale)
 		if err != nil {
+			return err
+		}
+		if err := target.check(layerRevision); err != nil {
 			return err
 		}
 		record, err := readDraft(ctx, tx, scenarioID)
@@ -322,12 +355,16 @@ func (s *Service) RejectDraft(ctx context.Context, owner, scheduleID, expectedRe
 		if tag.RowsAffected() != 1 {
 			return ErrDraftConflict
 		}
-		return nil
+		return store.AppendRunEvent(ctx, tx, firstDraftActor(actors), store.RunEvent{
+			Kind: "draft_reject", ScenarioID: scenarioID, BeforeScheduleID: record.baseScheduleID,
+			BeforeVersionID: record.baseVersionID, DraftRevision: record.revision,
+			Details: map[string]any{"change_count": len(record.changes)},
+		})
 	}))
 }
 
 // RejectScenarioDraft explicitly removes the owner's draft without requiring its dataset to remain active.
-func (s *Service) RejectScenarioDraft(ctx context.Context, owner, scenarioID, expectedRevision int64) error {
+func (s *Service) RejectScenarioDraft(ctx context.Context, owner, scenarioID, expectedRevision int64, actors ...store.Actor) error {
 	return mapDraftError(s.st.InTx(ctx, func(_ *db.Queries, tx pgx.Tx) error {
 		var currentVersion, layerRevision int64
 		var scheduleID pgtype.Int8
@@ -367,7 +404,11 @@ func (s *Service) RejectScenarioDraft(ctx context.Context, owner, scenarioID, ex
 		if tag.RowsAffected() != 1 {
 			return ErrDraftConflict
 		}
-		return nil
+		return store.AppendRunEvent(ctx, tx, firstDraftActor(actors), store.RunEvent{
+			Kind: "draft_reject", ScenarioID: scenarioID, BeforeScheduleID: record.baseScheduleID,
+			BeforeVersionID: record.baseVersionID, DraftRevision: record.revision,
+			Details: map[string]any{"change_count": len(record.changes)},
+		})
 	}))
 }
 
@@ -385,10 +426,14 @@ func (s *Service) CommitDraft(ctx context.Context, actor store.Actor, owner, sch
 		var active *string
 		var vucID pgtype.Int8
 		var scenarioDataset, currentDataset pgtype.Int8
+		target := scopedDraft(ctx)
 		if err := tx.QueryRow(ctx, `SELECT sc.id,st.current_version_id,st.revision,st.current_layer,st.active_job_id,st.vuc_version_id,sc.dataset_version_id,ad.dataset_version_id
 			FROM planning_scenarios sc JOIN planning_layer_state st ON st.scenario_id=sc.id JOIN schedules sch ON sch.id=$2 JOIN active_dataset ad ON ad.singleton AND ad.dataset_version_id=sc.dataset_version_id
-			WHERE sc.owner_id=$1 AND sc.dataset_version_id=sch.dataset_version_id AND st.parent_schedule_id=sch.id
-			FOR UPDATE OF st`, owner, scheduleID).Scan(&scenarioID, &currentVersion, &layerRevision, &currentLayer, &active, &vucID, &scenarioDataset, &currentDataset); err != nil {
+			WHERE sc.owner_id=$1 AND sc.dataset_version_id=sch.dataset_version_id AND st.parent_schedule_id=sch.id AND ($3::bigint=0 OR sc.id=$3)
+			FOR UPDATE OF st`, owner, scheduleID, target.scenarioID).Scan(&scenarioID, &currentVersion, &layerRevision, &currentLayer, &active, &vucID, &scenarioDataset, &currentDataset); err != nil {
+			return err
+		}
+		if err := target.check(layerRevision); err != nil {
 			return err
 		}
 		if !activeVersion.Valid || !scenarioDataset.Valid || !currentDataset.Valid || activeVersion.Int64 != currentDataset.Int64 || scenarioDataset.Int64 != currentDataset.Int64 {
@@ -453,6 +498,9 @@ func (s *Service) CommitDraft(ctx context.Context, actor store.Actor, owner, sch
 			}
 			committedScheduleID = record.materializedScheduleID
 			newScheduleID = record.materializedScheduleID
+			if err := store.CopyScheduleHistoryPreferences(ctx, tx, scheduleID, newScheduleID); err != nil {
+				return err
+			}
 		} else {
 			newSchedule, err := q.CreateSchedule(ctx, row.Name+" · ручная правка")
 			if err != nil {
@@ -460,6 +508,9 @@ func (s *Service) CommitDraft(ctx context.Context, actor store.Actor, owner, sch
 			}
 			committedScheduleID = newSchedule.ID
 			newScheduleID = newSchedule.ID
+			if err := store.CopyScheduleHistoryPreferences(ctx, tx, scheduleID, newSchedule.ID); err != nil {
+				return err
+			}
 			if err := q.UpdateScheduleWeights(ctx, db.UpdateScheduleWeightsParams{ID: newSchedule.ID, WeightProfileID: row.WeightProfileID, WeightsSnapshot: row.WeightsSnapshot}); err != nil {
 				return err
 			}
@@ -488,19 +539,8 @@ func (s *Service) CommitDraft(ctx context.Context, actor store.Actor, owner, sch
 		}
 		violations := hard.Check(layerSchedule, nil)
 		hardOnes, _ := hard.Split(violations)
-		placed := 0
-		for _, a := range layerSchedule.Assignments() {
-			if a.Placed {
-				placed++
-			}
-		}
-		complete := len(hardOnes) == 0 && placed == len(layerProblem.Lessons) && (layerSchedule.Semester == nil || layerSchedule.Semester.CalendarsConfirmed(layerProblem) && !layerSchedule.Semester.ReviewRequired)
-		remaining := make([]int64, 0)
-		for i, a := range layerSchedule.Assignments() {
-			if !a.Placed {
-				remaining = append(remaining, int64(layerProblem.Lessons[i].ID))
-			}
-		}
+		remaining := hard.OutstandingLessonIDs(layerSchedule)
+		complete := len(hardOnes) == 0 && len(remaining) == 0 && (layerSchedule.Semester == nil || layerSchedule.Semester.CalendarsConfirmed(layerProblem) && !layerSchedule.Semester.ReviewRequired)
 		warnings := []string{}
 		if !complete {
 			warnings = append(warnings, "manual draft is incomplete or has hard conflicts")
@@ -525,21 +565,27 @@ func (s *Service) CommitDraft(ctx context.Context, actor store.Actor, owner, sch
 		audit.EntityID = fmt.Sprint(newVersion)
 		audit.Before = before
 		audit.After = after
-		audit.Diff = map[string]any{"base_version_id": currentVersion, "schedule_id": newScheduleID, "blocking": ev.Blocking}
+		diff, total := placementDiff(before, after)
+		audit.Diff = map[string]any{"base_version_id": currentVersion, "base_schedule_id": scheduleID, "schedule_id": newScheduleID, "draft_revision": record.revision, "change_count": total, "placement_diff": diff, "blocking": ev.Blocking}
 		return nil
 	})
 	return newVersion, committedScheduleID, mapDraftError(err)
 }
 
 func draftOwner(ctx context.Context, tx pgx.Tx, owner, scheduleID int64, lock bool) (scenarioID, currentVersion, revision int64, err error) {
+	target := scopedDraft(ctx)
 	query := `SELECT sc.id,st.current_version_id,st.revision FROM planning_scenarios sc JOIN planning_layer_state st ON st.scenario_id=sc.id JOIN schedules sch ON sch.id=$2 JOIN active_dataset ad ON ad.singleton AND ad.dataset_version_id=sc.dataset_version_id
-		WHERE sc.owner_id=$1 AND sc.dataset_version_id=sch.dataset_version_id AND st.parent_schedule_id=sch.id AND st.active_job_id IS NULL`
+		WHERE sc.owner_id=$1 AND sc.dataset_version_id=sch.dataset_version_id AND st.parent_schedule_id=sch.id AND st.active_job_id IS NULL
+			AND ($3::bigint=0 OR sc.id=$3)`
 	if lock {
 		query += ` FOR UPDATE OF st`
 	}
-	err = tx.QueryRow(ctx, query, owner, scheduleID).Scan(&scenarioID, &currentVersion, &revision)
+	err = tx.QueryRow(ctx, query, owner, scheduleID, target.scenarioID).Scan(&scenarioID, &currentVersion, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrDraftNotFound
+	}
+	if err == nil {
+		err = target.check(revision)
 	}
 	return
 }
@@ -589,6 +635,9 @@ func persistDraftSchedule(ctx context.Context, q *db.Queries, tx pgx.Tx, base db
 			return 0, err
 		}
 		existingID = created.ID
+		if err := store.CopyScheduleHistoryPreferences(ctx, tx, base.ID, existingID); err != nil {
+			return 0, err
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE schedules SET hidden_draft=true,teaching_calendar=$2,dataset_version_id=$3,weight_profile_id=$4,weights_snapshot=$5 WHERE id=$1`,
 		existingID, base.TeachingCalendar, base.DatasetVersionID, base.WeightProfileID, base.WeightsSnapshot); err != nil {
@@ -622,3 +671,28 @@ func mergeChanges(current, incoming []Change) []Change {
 func cloneChanges(in []Change) []Change { return append([]Change(nil), in...) }
 func mustJSON(v any) []byte             { b, _ := json.Marshal(v); return b }
 func mapDraftError(err error) error     { return err }
+
+func firstDraftActor(actors []store.Actor) store.Actor {
+	if len(actors) > 0 {
+		return actors[0]
+	}
+	return store.Actor{}
+}
+
+// The two lists have exactly the same lesson order (snapshot of the same indices).
+// Cap journal copies independently from the existing complete audit before/after.
+func placementDiff(before, after []Placement) ([]map[string]Placement, int) {
+	const capEntries = 64
+	out := make([]map[string]Placement, 0)
+	total := 0
+	for i := range before {
+		if reflect.DeepEqual(before[i], after[i]) {
+			continue
+		}
+		total++
+		if len(out) < capEntries {
+			out = append(out, map[string]Placement{"before": before[i], "after": after[i]})
+		}
+	}
+	return out, total
+}

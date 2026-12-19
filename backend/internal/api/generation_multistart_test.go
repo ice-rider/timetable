@@ -36,6 +36,7 @@ func waitTerminal(t *testing.T, m *jobManager, id string) jobView {
 
 // One saved schedule per job, queue runs one job at a time, job-pool = 1.
 func TestJobPoolOneAndSingleSchedulePerJob(t *testing.T) {
+	t.Setenv("SOLVER_MAX_ACTIVE_JOBS", "")
 	st := storetest.New(t)
 	seedDemo(t, st)
 	m := newJobManager(st)

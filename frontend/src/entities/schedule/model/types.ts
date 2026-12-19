@@ -24,6 +24,18 @@ export interface ScheduleAudienceMember {
 export type ScheduleTeacherMode = 'single' | 'joint' | 'reserved_all'
 export type ScheduleLocationKind = 'physical_room' | 'shared_facility' | 'online' | 'external'
 
+export interface CourseTermSummary {
+  item_id: number
+  start_week?: number
+  teaching_weeks: number
+  confirmed: boolean
+  assumed: boolean
+  draft_surplus_hours?: number
+  available_weeks: number
+  required_hours: number
+  planned_hours: number
+}
+
 export interface Schedule {
   id: number
   name: string
@@ -37,6 +49,8 @@ export interface Schedule {
   ready?: boolean
   calendars_confirmed?: boolean
   missing_hours?: number
+  surplus_hours?: number
+  course_terms?: CourseTermSummary[]
   warnings?: string[]
   layer?: 'full_time' | 'full_time_part_time' | 'all_forms'
   included_forms?: ('full_time' | 'part_time' | 'correspondence')[]

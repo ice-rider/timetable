@@ -386,7 +386,9 @@ func TestScenarioForkBranchesAndConcurrentApprovalAreIndependent(t *testing.T) {
 			DatasetCompatible  bool  `json:"dataset_compatible"`
 			CalendarCompatible bool  `json:"calendar_compatible"`
 			Changes            struct {
-				Added, Removed, Changed int `json:"added"`
+				Added   int `json:"added"`
+				Removed int `json:"removed"`
+				Changed int `json:"changed"`
 			} `json:"changes"`
 		}
 		path := fmt.Sprintf("/api/scenarios/%d/comparison?left_version_id=%d&right_version_id=%d", first.ID, left, right)

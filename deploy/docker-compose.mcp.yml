@@ -1,0 +1,9 @@
+# Opt in explicitly. Port 8081 is separate from the public web reverse proxy.
+# Docker forwards from host loopback to the API container's separate listener.
+services:
+  api:
+    environment:
+      MCP_HTTP_ADDR: "0.0.0.0:8081"
+      MCP_ALLOW_CONTAINER_BIND: "true"
+    ports:
+      - "127.0.0.1:${MCP_PORT:-8081}:8081"

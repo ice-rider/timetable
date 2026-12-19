@@ -11,7 +11,11 @@ import (
 
 func TestRequiredLessonOccurrencesForResidualLabs(t *testing.T) {
 	for hours, want := range map[int]int{2: 1, 4: 1, 6: 2, 10: 3, 16: 1, 30: 8} {
-		got := RequiredLessonOccurrences(Item{Kind: db.LessonKindLab, SemesterHours: hours, Weekly: 1})
+		item := Item{Kind: db.LessonKindLab, SemesterHours: hours, Weekly: 1}
+		if got := RequiredLessonOccurrences(item, false); got != 1 {
+			t.Errorf("legacy hours %d: occurrences=%d, want 1", hours, got)
+		}
+		got := RequiredLessonOccurrences(item, true)
 		if got != want {
 			t.Errorf("hours %d: occurrences=%d, want %d", hours, got, want)
 		}

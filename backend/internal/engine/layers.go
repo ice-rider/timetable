@@ -119,7 +119,7 @@ func FilterStudyForms(p *Problem, forms ...string) (*Problem, error) {
 			ID: lesson.ID, Item: lesson.Item, PreferredSlots: slices.Clone(lesson.PreferredSlots), DisplayRoom: lesson.DisplayRoom,
 			DepartmentKey: lesson.DepartmentKey, Discipline: p.Disciplines[lesson.Discipline].ID, Kind: lesson.Kind,
 			Teacher: leadTeacher, TeacherIDs: teachers, TeacherMode: lesson.TeacherMode,
-			Audience: audience, SemesterHours: lesson.SemesterHours, Sequence: lesson.Sequence, Biweekly: lesson.Biweekly,
+			Audience: audience, SemesterHours: lesson.SemesterHours, Sequence: lesson.Sequence, Biweekly: lesson.Biweekly, DraftReserve: lesson.DraftReserve,
 			RequiredEquipment: slices.Clone(lesson.RequiredEquipment), LocationKind: lesson.LocationKind, RoomType: lesson.RoomType,
 		})
 	}
@@ -155,6 +155,8 @@ func FilterSemesterConfig(cfg SemesterConfig, p *Problem) SemesterConfig {
 	for _, group := range p.Groups {
 		groups[group.ID] = true
 	}
+	cfg.CourseTerms = maps.Clone(cfg.CourseTerms)
+	maps.DeleteFunc(cfg.CourseTerms, func(item int64, _ CourseTerm) bool { return !items[item] })
 	cfg.Fixed = slices.DeleteFunc(slices.Clone(cfg.Fixed), func(f FixedLesson) bool { return !lessonIDs[f.Lesson] })
 	cfg.Alternating = slices.DeleteFunc(slices.Clone(cfg.Alternating), func(pair [2]int64) bool {
 		return !lessonIDs[domain.LessonID(pair[0])] || !lessonIDs[domain.LessonID(pair[1])]

@@ -124,15 +124,12 @@ func verify(ctx context.Context, args []string) error {
 		return errors.New("semester preflight failed; see the local preflight report")
 	}
 	if *preflight {
-		status := "passed"
-		if len(compiled.EmptyDomains) > 0 {
-			status = "empty_domains"
-		}
-		if err := saveLocal(*input, "preflight.json", map[string]any{"status": status, "empty_domains": compiled.EmptyDomains}); err != nil {
+		report := semesterPreflightReport(compiled, p)
+		if err := saveLocal(*input, "preflight.json", report); err != nil {
 			return err
 		}
-		if status != "passed" {
-			return errors.New("some lessons have no legal candidate; see the local preflight report")
+		if report.Status != "passed" {
+			return errors.New("semester preflight cannot approve this input; see the local preflight report")
 		}
 		return nil
 	}
@@ -162,15 +159,46 @@ func verify(ctx context.Context, args []string) error {
 		return errors.New("semester generation failed; see the local preflight report")
 	}
 	metrics := map[string]any{
-		"workers": *workers, "ready": result.Ready, "missing_hours": result.MissingHours,
+		"workers": *workers, "ready": result.Ready && result.SurplusHours == 0, "missing_hours": result.MissingHours,
+		"surplus_hours": result.SurplusHours, "course_terms": result.CourseTerms,
+		"calendars_confirmed": result.CalendarsConfirmed, "warnings": result.Warnings,
 		"hard_violations": result.HardViolations, "missing_reason_counts": result.MissingReasonCounts, "saturday_pairs": result.SaturdayPairs, "optional_saturday_pairs": result.OptionalSaturdayPairs,
 		"duration": result.Duration, "peak_rss_kib": peakRSS(), "soft_penalty": result.SoftPenalty,
 	}
 	if err := saveLocal(*input, fmt.Sprintf("result-%d.json", *workers), metrics); err != nil {
 		return err
 	}
-	if !result.Ready {
+	if !result.Ready || result.SurplusHours > 0 {
 		return errors.New("semester verification did not produce an approvable schedule; see the local result report")
 	}
 	return nil
+}
+
+type preflightReport struct {
+	Status             string   `json:"status"`
+	Blocking           []string `json:"blocking,omitempty"`
+	Warnings           []string `json:"warnings,omitempty"`
+	EmptyDomains       []int64  `json:"empty_domains,omitempty"`
+	CalendarsConfirmed bool     `json:"calendars_confirmed"`
+}
+
+func semesterPreflightReport(compiled *compiler.CompiledProblem, problem *engine.Problem) preflightReport {
+	semester := compiled.Semester
+	report := preflightReport{Status: "passed", CalendarsConfirmed: semester.CalendarsConfirmed(problem), Warnings: semester.Warnings}
+	if !report.CalendarsConfirmed {
+		report.Blocking = append(report.Blocking, "unconfirmed_calendar")
+	}
+	if semester.ReviewRequired {
+		report.Blocking = append(report.Blocking, "semester_review_required")
+	}
+	if len(compiled.EmptyDomains) != 0 {
+		report.Blocking = append(report.Blocking, "empty_domains")
+		for _, id := range compiled.EmptyDomains {
+			report.EmptyDomains = append(report.EmptyDomains, int64(id))
+		}
+	}
+	if len(report.Blocking) != 0 {
+		report.Status = "blocked"
+	}
+	return report
 }

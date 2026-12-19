@@ -112,7 +112,7 @@ func (q *Queries) InsertScenario(ctx context.Context, arg InsertScenarioParams) 
 }
 
 const listScenarioVersions = `-- name: ListScenarioVersions :many
-SELECT v.id,v.scenario_id,v.kind,v.parent_id,v.vuc_day,v.layer,v.schedule_id,v.vuc_version_id,v.remaining_lesson_ids,v.warnings,v.complete FROM planning_versions v
+SELECT v.id,v.scenario_id,v.kind,v.parent_id,v.vuc_day,v.layer,v.schedule_id,v.vuc_version_id,v.remaining_lesson_ids,v.warnings,v.complete,v.restored_from_version_id FROM planning_versions v
 JOIN planning_scenarios s ON s.id=v.scenario_id
 WHERE s.id=$1 AND s.owner_id=$2 ORDER BY v.id
 `
@@ -123,17 +123,18 @@ type ListScenarioVersionsParams struct {
 }
 
 type ListScenarioVersionsRow struct {
-	ID                 int64
-	ScenarioID         int64
-	Kind               string
-	ParentID           pgtype.Int8
-	VucDay             pgtype.Text
-	Layer              pgtype.Text
-	ScheduleID         pgtype.Int8
-	VucVersionID       pgtype.Int8
-	RemainingLessonIds []byte
-	Warnings           []byte
-	Complete           bool
+	ID                    int64
+	ScenarioID            int64
+	Kind                  string
+	ParentID              pgtype.Int8
+	VucDay                pgtype.Text
+	Layer                 pgtype.Text
+	ScheduleID            pgtype.Int8
+	VucVersionID          pgtype.Int8
+	RemainingLessonIds    []byte
+	Warnings              []byte
+	Complete              bool
+	RestoredFromVersionID pgtype.Int8
 }
 
 func (q *Queries) ListScenarioVersions(ctx context.Context, arg ListScenarioVersionsParams) ([]ListScenarioVersionsRow, error) {
@@ -157,6 +158,7 @@ func (q *Queries) ListScenarioVersions(ctx context.Context, arg ListScenarioVers
 			&i.RemainingLessonIds,
 			&i.Warnings,
 			&i.Complete,
+			&i.RestoredFromVersionID,
 		); err != nil {
 			return nil, err
 		}

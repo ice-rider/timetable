@@ -1,6 +1,7 @@
 import {
   DEFAULT_WEIGHTS,
   SOFT_CRITERIA,
+  normalizeCriterionWeight,
   type CriterionKey,
   type Weights,
 } from '@/entities/weight-profile'
@@ -36,7 +37,7 @@ export function sortRows(rows: Row[]): Row[] {
 export function toWeights(rows: Row[]): Weights {
   const out = { ...DEFAULT_WEIGHTS }
   for (const c of SOFT_CRITERIA) out[c.key] = 0
-  for (const r of rows) out[r.key] = Math.max(0, Math.trunc(r.weight))
+  for (const r of rows) out[r.key] = normalizeCriterionWeight(r.key, r.weight)
   return out
 }
 

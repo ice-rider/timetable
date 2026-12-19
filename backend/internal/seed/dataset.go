@@ -29,6 +29,8 @@ const (
 // Dataset is the whole demo dataset. Entities refer to each other by slice index; the loader maps
 // indices to database IDs.
 type Dataset struct {
+	ExactWeeks            bool
+	SemesterWeeks         int
 	Days                  int
 	PeriodsPerDay         int
 	Periods               []Period
@@ -131,28 +133,30 @@ type Member struct {
 
 // Item is a curriculum item: Weekly lessons every week plus Biweekly lessons every other week.
 type Item struct {
-	PreferredSlots    []PreferredSlot
-	DisplayRoom       string
-	DepartmentKey     string
-	Discipline        int
-	Kind              db.LessonKind
-	Teacher           int
-	TeacherIDs        []int
-	TeacherMode       string
-	RequiredEquipment []string
-	LocationKind      string
-	RoomType          string
-	SemesterHours     int
-	Weekly            int
-	Biweekly          int
-	Audience          []Member
+	PreferredSlots          []PreferredSlot
+	DisplayRoom             string
+	DepartmentKey           string
+	Discipline              int
+	Kind                    db.LessonKind
+	Teacher                 int
+	TeacherIDs              []int
+	TeacherMode             string
+	RequiredEquipment       []string
+	LocationKind            string
+	RoomType                string
+	SemesterHours           int
+	DraftReserveOccurrences int
+	Weekly                  int
+	Biweekly                int
+	Audience                []Member
 }
 
 // RequiredLessonOccurrences returns the legacy projection count, extended with
-// stable rows for each exact double block and a possible single-pair residual.
-func RequiredLessonOccurrences(it Item) int {
+// stable rows for each exact double block and a possible single-pair residual
+// only when the dataset opts into exact semester weeks.
+func RequiredLessonOccurrences(it Item, exactWeeks bool) int {
 	n := it.Lessons()
-	if it.Kind != db.LessonKindLab || it.SemesterHours <= 2 || it.SemesterHours%4 == 0 || it.SemesterHours%2 != 0 {
+	if !exactWeeks || it.Kind != db.LessonKindLab || it.SemesterHours <= 2 || it.SemesterHours%4 == 0 || it.SemesterHours%2 != 0 {
 		return n
 	}
 	required := it.SemesterHours / 4
@@ -172,7 +176,7 @@ func (it Item) Lessons() int { return it.Weekly + it.Biweekly }
 func (d *Dataset) LessonCount() int {
 	n := 0
 	for _, it := range d.Items {
-		n += it.Lessons()
+		n += RequiredLessonOccurrences(it, d.ExactWeeks) + it.DraftReserveOccurrences
 	}
 	return n
 }

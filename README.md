@@ -53,3 +53,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 [MIT](LICENSE)
+
+[Принятая эвристика первого черновика: запуск и сравнение](docs/dev/semester-first-draft-ab.md)

@@ -1,6 +1,7 @@
 package soft
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
@@ -88,5 +89,29 @@ func TestExactStudyPeriodDoesNotDoubleCountOverlappingDivisions(t *testing.T) {
 	e := New(p)
 	if got := e.exactStudyPeriodPenalty(0, domain.Monday, 1); got != 13 {
 		t.Fatalf("expected 40*10/(10+20) with overlapping divisions, got %d", got)
+	}
+}
+
+func TestConstructionStudyPeriodBands(t *testing.T) {
+	for _, tc := range []struct {
+		name, form, level string
+		course, periods   int
+		want              []int
+	}{
+		{"junior", "full_time", "bachelor", 2, 7, []int{0, 0, 1, 2, 7, 11, 15, 19}},
+		{"fourth", "full_time", "specialist", 4, 7, []int{0, 3, 2, 1, 0, 0, 0, 0}},
+		{"master", "full_time", "master", 1, 7, []int{0, 40, 32, 24, 16, 8, 0, 0}},
+		{"master shorter grid", "full_time", "master", 1, 5, []int{0, 32, 24, 16, 8, 0}},
+		{"unknown", "full_time", "master", 0, 7, make([]int, 8)},
+		{"part time", "part_time", "master", 1, 7, make([]int, 8)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := fixture(t, lesson(1, 1, 1, "seminar"))
+			p.Grid.PeriodsPerDay = uint8(tc.periods)
+			p.Groups[0].StudyForm, p.Groups[0].EducationLevel, p.Groups[0].Course = tc.form, tc.level, tc.course
+			if got := New(p).ConstructionStudyPeriodPenalties(0); !slices.Equal(got, tc.want) {
+				t.Fatalf("construction costs=%v, want %v", got, tc.want)
+			}
+		})
 	}
 }

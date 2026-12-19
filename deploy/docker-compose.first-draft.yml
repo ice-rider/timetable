@@ -1,0 +1,7 @@
+# Opt-in for the local first-draft experiment; separate project + ports are
+# selected in docs/dev/semester-first-draft-ab.md.
+services:
+  api:
+    image: timetable-first-draft-api:local
+  web:
+    image: timetable-first-draft-web:local

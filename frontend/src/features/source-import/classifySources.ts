@@ -1,3 +1,7 @@
+import { readDataset } from '@/entities/dataset'
+import { workbookFitsBudget } from './workbookBudget'
+import { hasCompoundFileSignature, hasLegacyWorkbook } from './legacyExcel'
+
 export type ImportSource =
   | 'workload'
   | 'rooms'
@@ -18,38 +22,63 @@ const workbookSources: ImportSource[] = [
   'ofp',
 ]
 const jsonSources: ImportSource[] = ['external-windows', 'calendar']
-const nameHints: Record<string, RegExp> = {
-  workload: /нагрузк|workload/u,
-  rooms: /аудитори|rooms|cabinet/u,
-  councils: /совет|council/u,
-  employment: /занятост|совместител|employment|staff/u,
-  vuc: /вуц|\bvuc\b/u,
-  ofp: /офп|\bofp\b/u,
+export type Classification = {
+  options: ImportSource[]
+  matches: ImportSource[]
+  error?: string
+  format?: 'JSON' | 'Excel' | 'Excel XLS'
+  destination?: 'dataset' | 'history'
+  evidence?: string
+  manualHint?: string
+  showHistory?: boolean
 }
-
-export type Classification = { options: ImportSource[]; matches: ImportSource[]; error?: string }
 const normalize = (value: string) => value.toLocaleLowerCase('ru').replace(/ё/g, 'е').trim()
 const objectValue = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
+const isZip = (head: Uint8Array) =>
+  head[0] === 0x50 &&
+  head[1] === 0x4b &&
+  ((head[2] === 3 && head[3] === 4) || (head[2] === 5 && head[3] === 6))
 
 export async function classifySource(file: File): Promise<Classification> {
-  const name = normalize(file.name)
-  const options = /\.json$/.test(name)
-    ? jsonSources
-    : /\.xls[xm]$/.test(name)
-      ? workbookSources
-      : []
-  if (!options.length)
-    return { options, matches: [], error: 'Поддерживаются только XLSX, XLSM и JSON.' }
   if (file.size === 0 || file.size > 20 * 1024 * 1024)
     return {
       options: [],
       matches: [],
       error: 'Размер файла должен быть больше нуля и не превышать 20 МиБ.',
     }
-  if (options === jsonSources) {
+  const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer())
+  const first = new TextDecoder().decode(head).trimStart()[0]
+  if (first === '{' || first === '[' || (!first && head.length === 4096)) {
     try {
-      const data: unknown = JSON.parse(await file.text())
+      const data: unknown = JSON.parse((await file.text()).replace(/^\uFEFF/, ''))
+      if (objectValue(data) && data.format === 'timetable-dataset') {
+        if (data.version !== 2)
+          return {
+            options: [],
+            matches: [],
+            format: 'JSON',
+            error:
+              'Эта версия набора не поддерживается. Нужен JSON формата timetable-dataset, версия 2.',
+          }
+        try {
+          const dataset = readDataset(data)
+          return {
+            options: [],
+            matches: [],
+            format: 'JSON',
+            destination: 'dataset',
+            evidence: `Группы: ${dataset.groups.length} · Аудитории: ${dataset.rooms.length} · Строки нагрузки: ${dataset.curriculum_items.length}`,
+          }
+        } catch {
+          return {
+            options: [],
+            matches: [],
+            format: 'JSON',
+            error: 'В готовом наборе отсутствуют обязательные данные или поля заполнены неверно.',
+          }
+        }
+      }
       const entries: unknown[] = Array.isArray(data) ? data : [data]
       const matches: ImportSource[] = []
       if (
@@ -65,46 +94,124 @@ export async function classifySource(file: File): Promise<Classification> {
         )
       )
         matches.push('calendar')
-      return { options, matches }
+      return {
+        options: jsonSources,
+        matches,
+        format: 'JSON',
+        evidence:
+          matches.length === 1
+            ? matches[0] === 'calendar'
+              ? 'Ключ календаря и недели'
+              : 'Список внешних преподавателей и окна'
+            : undefined,
+      }
     } catch {
-      return { options: [], matches: [], error: 'Не удалось прочитать JSON.' }
+      return { options: [], matches: [], format: 'JSON', error: 'Не удалось прочитать JSON.' }
     }
   }
-  // Filename and worksheet headers only suggest a mapping; the chosen server
-  // adapter always performs the actual validation before any replacement.
-  const matched = new Set(workbookSources.filter((source) => nameHints[source]?.test(name)))
+  if (hasCompoundFileSignature(head)) {
+    if (!hasLegacyWorkbook(await file.arrayBuffer()))
+      return { options: [], matches: [], error: 'Не удалось подтвердить формат книги XLS.' }
+    return {
+      options: workbookSources,
+      matches: [],
+      format: 'Excel XLS',
+      showHistory: true,
+      manualHint: 'Книга XLS распознана. Выберите тип вручную; данные проверит выбранный импорт.',
+    }
+  }
+  if (!isZip(head))
+    return {
+      options: [],
+      matches: [],
+      error: 'Не удалось определить формат. Поддерживаются книги XLS, XLSX/XLSM и JSON.',
+    }
+  // Only workbook content provides positive hints; assignment is not validation.
+  const matched = new Set<ImportSource>()
+  let looksHistorical = false
   try {
+    const bytes = await file.arrayBuffer()
+    if (!workbookFitsBudget(bytes))
+      return {
+        options: [],
+        matches: [],
+        format: 'Excel',
+        error:
+          'Книга повреждена или слишком велика для проверки в браузере. Сохраните её заново или разделите на файлы.',
+      }
     const { default: ExcelJS } = await import('exceljs')
     const workbook = new ExcelJS.Workbook()
-    await workbook.xlsx.load(await file.arrayBuffer())
+    await workbook.xlsx.load(bytes)
+    if (!workbook.worksheets.length) throw new Error('Empty workbook')
     for (const sheet of workbook.worksheets.slice(0, 20)) {
-      for (const source of workbookSources)
-        if (nameHints[source]?.test(normalize(sheet.name))) matched.add(source)
       for (let index = 1; index <= Math.min(sheet.rowCount, 35); index++) {
         const row = sheet.getRow(index)
         const headers = Array.from({ length: Math.min(row.cellCount, 70) }, (_, col) =>
-          normalize(row.getCell(col + 1).text),
+          headerValue(row.getCell(col + 1)),
         )
         const has = (pattern: RegExp) => headers.some((cell) => pattern.test(cell))
-        if (has(/корпус|^building$/u) && has(/аудитори|^room|^номер$/u)) matched.add('rooms')
-        if (has(/ф\.?\s*и\.?\s*о\.?|преподаватель/u) && (has(/должност/u) || has(/ставк/u)))
-          matched.add('employment')
+        const group = has(/групп|^group$/u)
+        const time = has(/^(?:пара|номер пары|время|period)$/u)
+        const day = has(/^(?:день(?: недели)?|day)$/u)
         if (
-          (has(/^поток$/u) && has(/^строки$/u)) ||
-          (has(/дисциплина|предмет/u) && has(/группа|поток/u) && has(/лекци|лаборатор|практик/u))
+          has(/^(?:корпус|здание|номер корпуса|building)$/u) &&
+          has(/^(?:кабинет|аудитория|номер кабинета|номер аудитории|ауд|room|room number)$/u)
         )
-          matched.add('workload')
-        if (has(/ф\.?\s*и\.?\s*о\.?|преподаватель/u) && has(/совет/u)) matched.add('councils')
-        if (has(/групп|^group$/u) && has(/день|ву[кц]|^day$/u)) matched.add('vuc')
-        if (has(/групп|^group$/u) && has(/офп/u)) matched.add('ofp')
+          matched.add('rooms')
+        const teacher = has(/ф\.?\s*и\.?\s*о\.?|^преподаватель$/u)
+        const positions = headers.filter((cell) => /должност/u.test(cell))
+        if (teacher && positions.length === 2 && has(/ставк.*основн|основн.*ставк/u))
+          matched.add('employment')
+        // Match the native Tandem converter; a generic timetable can also
+        // list subjects, classes and lesson kinds but is not a workload export.
+        if (has(/^поток$/u) && has(/^строки$/u)) matched.add('workload')
+        if (teacher && has(/совет/u)) matched.add('councils')
+        if (group && has(/ву[кц]/u)) matched.add('vuc')
+        if (group && has(/офп/u)) matched.add('ofp')
+        if (group && time && day && has(/дисциплина|предмет/u)) looksHistorical = true
       }
     }
+    if (looksHistorical)
+      return {
+        options: workbookSources,
+        matches: [],
+        format: 'Excel',
+        destination: 'history',
+        evidence: 'Таблица расписания: группа, день, пара и дисциплина',
+      }
   } catch {
     return {
       options: [],
       matches: [],
+      format: 'Excel',
       error: 'Не удалось открыть книгу XLSX/XLSM. Проверьте формат и повторите загрузку.',
     }
   }
-  return { options, matches: [...matched] }
+  return {
+    options: workbookSources,
+    matches: [...matched],
+    format: 'Excel',
+    evidence: matched.size ? 'По заголовкам столбцов книги' : undefined,
+    showHistory: matched.size !== 1,
+  }
+}
+
+// A merged proxy with an empty master can throw from ExcelJS Cell.text.
+// Use typed scalar/formula values only; visual merge layout is not evidence.
+function headerValue(cell: import('exceljs').Cell) {
+  if (cell.isMerged && cell.master !== cell) return ''
+  const value = cell.value
+  if (typeof value === 'string' || typeof value === 'number') return normalize(String(value))
+  if (!objectValue(value)) return ''
+  if (typeof value.result === 'string') return normalize(value.result)
+  if (typeof value.text === 'string') return normalize(value.text)
+  if (Array.isArray(value.richText))
+    return normalize(
+      value.richText
+        .map((part: unknown) =>
+          objectValue(part) && typeof part.text === 'string' ? part.text : '',
+        )
+        .join(''),
+    )
+  return ''
 }

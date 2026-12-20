@@ -80,7 +80,7 @@ def run():
         launch = {"executable_path": executable} if executable else {}
         browser = playwright.chromium.launch(**launch)
         try:
-            page = browser.new_page(viewport={"width": 390, "height": 844}, accept_downloads=True)
+            page = browser.new_context(viewport={"width": 390, "height": 844}, accept_downloads=True).new_page()
             page.set_default_timeout(12000)
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
@@ -103,11 +103,12 @@ def run():
                 assert receipt.value.status == status
                 return body
 
-            page.get_by_label("Выбрать JSON-дамп").set_input_files({
+            page.get_by_label("Выбрать файлы источников", exact=True).set_input_files({
                 "name": "synthetic-pilot.json",
                 "mimeType": "application/json",
                 "buffer": json.dumps(DATASET).encode(),
             })
+            page.get_by_role("button", name="Открыть в редакторе набора", exact=True).click()
             page.get_by_label("Учебный период (необязательно)").fill("Synthetic two-week pilot")
             page.once("dialog", lambda dialog: dialog.accept())
             imported = post(r"^/api/dataset$", re.compile("Проверить и загрузить набор"), 200)
@@ -119,8 +120,8 @@ def run():
                 {"name": "synthetic-unsupported.txt", "mimeType": "text/plain", "buffer": b"not a source"},
             ])
             queue = page.get_by_role("list", name="Очередь файлов источников")
-            expect(queue.get_by_text("Распознан: Календари групп.", exact=True)).to_be_visible()
-            expect(queue.get_by_text(re.compile("Поддерживаются только XLSX"))).to_be_visible()
+            expect(queue.get_by_text(re.compile("Распознан: Календари групп"))).to_be_visible()
+            expect(queue.get_by_text(re.compile("Поддерживаются.*XLSX"))).to_be_visible()
             queue.get_by_role("button", name="Назначить файл", exact=True).click()
             calendar_url = f"{base}/api/group-calendars/{CALENDAR_KEY}"
             page.route(calendar_url, lambda route: route.abort(), times=1)

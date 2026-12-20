@@ -232,11 +232,13 @@ export function SourceImports({
   canManage,
   datasetEditorHref,
   historyHref,
+  onOpenDataset,
 }: {
   onImported: (counts: DatasetImportCounts) => void
   canManage: boolean
   datasetEditorHref?: string
   historyHref?: string
+  onOpenDataset?: (file: File) => void
 }) {
   const [files, setFiles] = useState<Partial<Record<Source, File>>>({})
   const [appliedSources, setAppliedSources] = useState<
@@ -732,6 +734,8 @@ export function SourceImports({
     onError: (error, source) => setMessages((current) => ({ ...current, [source]: error.message })),
   })
 
+  const [showOtherSources, setShowOtherSources] = useState(false)
+  const haveAssignedSources = Object.values(files).some(Boolean)
   const sourceBusy =
     preview.isPending ||
     previewRooms.isPending ||
@@ -745,33 +749,47 @@ export function SourceImports({
   return (
     <section className="panel source-imports" aria-labelledby="source-imports-title">
       <span className="eyebrow">ИМПОРТ И СВЕРКА</span>
-      <h2 id="source-imports-title">Источники данных</h2>
-      <p>
-        Операции выполняются отдельно. Ошибка одного файла не отменяет результаты остальных
-        источников.
-      </p>
+      <h2 id="source-imports-title">Файлы для расписания</h2>
+      <p>Загрузите всё сразу. Если один файл не откроется, остальные можно проверить отдельно.</p>
       {!canManage ? (
         <p role="status">Загрузка и замена источников доступны только администраторам.</p>
       ) : (
         <>
-          <label>
-            Учебный период{' '}
-            <input
-              value={period}
-              maxLength={120}
-              onChange={(event) => setPeriod(event.target.value)}
-              placeholder="2026/27 · осень"
-            />
-          </label>
           <BulkSourceUpload
             sources={SOURCES}
             currentFiles={files}
             sourceMessages={messages}
             appliedSources={appliedSources}
             onAssign={assignFile}
+            onOpenDataset={onOpenDataset}
+            historyHref={historyHref}
             disabled={sourceBusy}
           />
-          <div className="source-import-grid">
+          <details className="source-import-period">
+            <summary>Указать учебный период</summary>
+            <label>
+              Учебный период{' '}
+              <input
+                value={period}
+                maxLength={120}
+                onChange={(event) => setPeriod(event.target.value)}
+                placeholder="2026/27 · осень"
+              />
+            </label>
+          </details>
+          {haveAssignedSources && (
+            <h3 className="source-previews-title">Проверка назначенных файлов</h3>
+          )}
+          <button
+            type="button"
+            className="quiet-button"
+            aria-expanded={showOtherSources}
+            aria-controls="source-preview-cards"
+            onClick={() => setShowOtherSources(!showOtherSources)}
+          >
+            {showOtherSources ? 'Скрыть неназначенные источники' : 'Настроить источники вручную'}
+          </button>
+          <div className="source-import-grid" id="source-preview-cards">
             {SOURCES.map((source) => {
               const file = files[source.id]
               const base = bases[source.id]
@@ -782,11 +800,15 @@ export function SourceImports({
               return (
                 <article
                   className="source-import-card"
+                  hidden={!showOtherSources && !file && !base && !messages[source.id]}
                   key={source.id}
                   aria-labelledby={`source-${source.id}`}
                 >
                   <h3 id={`source-${source.id}`}>{source.title}</h3>
                   <p>{source.description}</p>
+                  {!file && source.mode !== 'existing' && (
+                    <p className="muted">Добавьте файл в список выше или выберите его отдельно.</p>
+                  )}
                   {['workload', 'ofp', 'rooms', 'employment', 'external-windows', 'vuc'].includes(
                     source.id,
                   ) && (
@@ -798,16 +820,19 @@ export function SourceImports({
                       >
                         Использовать активную версию
                       </button>
-                      <label>
-                        Базовый JSON набора{' '}
-                        <input
-                          type="file"
-                          accept=".json,application/json"
-                          aria-label={`${source.title}: базовый JSON набора`}
-                          disabled={busy}
-                          onChange={(event) => void chooseBase(source.id, event)}
-                        />
-                      </label>
+                      <details>
+                        <summary>Выбрать другой базовый набор</summary>
+                        <label>
+                          Базовый JSON набора{' '}
+                          <input
+                            type="file"
+                            accept=".json,application/json"
+                            aria-label={`${source.title}: базовый JSON набора`}
+                            disabled={busy}
+                            onChange={(event) => void chooseBase(source.id, event)}
+                          />
+                        </label>
+                      </details>
                       {source.id === 'external-windows' ? (
                         <details>
                           <summary>Выбрать отдельный файл</summary>
@@ -829,7 +854,7 @@ export function SourceImports({
                             Книга источника{' '}
                             <input
                               type="file"
-                              accept=".xlsx,.xlsm"
+                              accept=".xls,.xlsx,.xlsm"
                               aria-label={`${source.title}: книга источника`}
                               disabled={sourceBusy}
                               onChange={(event) => chooseFile(source.id, event)}
@@ -1219,7 +1244,7 @@ export function SourceImports({
                           Книга состава советов{' '}
                           <input
                             type="file"
-                            accept=".xlsx,.xlsm"
+                            accept=".xls,.xlsx,.xlsm"
                             aria-label="Книга состава советов"
                             disabled={sourceBusy}
                             onChange={(event) => chooseFile('councils', event)}
@@ -1373,11 +1398,11 @@ export function SourceImports({
                   {source.mode === 'existing' &&
                     (historyHref ? (
                       <Link className="quiet-button" to={historyHref}>
-                        Перейти к редактору
+                        Открыть проверку истории
                       </Link>
                     ) : (
                       <a className="quiet-button" href={`#${source.jump}`}>
-                        Перейти к редактору
+                        Открыть проверку истории
                       </a>
                     ))}
                   {source.mode === 'unavailable' && (

@@ -843,7 +843,7 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 		}
 		if report != nil {
 			_, active := hard.MissingSemesterHours(best.s)
-			preview := &Preview{Days: int(p.Grid.Days), PeriodsPerDay: int(p.Grid.PeriodsPerDay), TeachingWeeks: cfg.Weeks,
+			preview := &Preview{MissingDiagnostics: hard.ExplainMissingHours(best.s, opt.Layer, false), Days: int(p.Grid.Days), PeriodsPerDay: int(p.Grid.PeriodsPerDay), TeachingWeeks: cfg.Weeks,
 				Placed: placedCount(best.s.Assignments()), SoftPenalty: best.score}
 			for i, plan := range sem.Plans {
 				if plan.Duration != 0 {
@@ -912,7 +912,7 @@ func solveSemester(ctx context.Context, p *engine.Problem, cfg engine.SemesterCo
 	}
 	slices.Sort(warnings)
 	warnings = slices.Compact(warnings)
-	res := Result{Name: opt.Name, VUCDay: cfg.VUCDay, Lessons: active, Placed: placedCount(sch.Assignments()), HardViolations: hard.ConflictCount(violations),
+	res := Result{MissingDiagnostics: hard.ExplainMissingHours(sch, opt.Layer, true), Name: opt.Name, VUCDay: cfg.VUCDay, Lessons: active, Placed: placedCount(sch.Assignments()), HardViolations: hard.ConflictCount(violations),
 		CalendarsConfirmed: sch.Semester.CalendarsConfirmed(p), SurplusHours: surplus, CourseTerms: sch.Semester.CourseTerms,
 		SoftPenalty: best.score, Steps: totalSteps, Duration: time.Since(started).String(), Cancelled: ctx.Err() != nil,
 		Violations: convertViolations(p, violations), Ready: sch.Semester.CalendarsConfirmed(p) && missing == 0 && len(violations) == 0 && !sch.Semester.ReviewRequired, MissingHours: missing, MissingReasonCounts: reasonCounts, Warnings: warnings, OptionalSaturdayPairs: best.saturday, SaturdayPairs: best.totalSaturday}

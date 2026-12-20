@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { classifySource, type Classification, type ImportSource } from './classifySources'
 import {
   readSourceDraft,
@@ -26,12 +27,16 @@ export function BulkSourceUpload({
   appliedSources,
   disabled,
   onAssign,
+  onOpenDataset,
+  historyHref,
 }: {
   sources: SourceLabel[]
   currentFiles: Partial<Record<ImportSource, File>>
   sourceMessages: Partial<Record<ImportSource, string>>
   appliedSources: Partial<Record<ImportSource, { file: File; version: number }>>
   disabled: boolean
+  onOpenDataset?: (file: File) => void
+  historyHref?: string
   onAssign: (source: ImportSource, file: File, appliedVersion?: number) => void
 }) {
   const [queue, setQueue] = useState<QueueEntry[]>([])
@@ -143,15 +148,14 @@ export function BulkSourceUpload({
           item.fingerprint === entry.fingerprint,
       ),
   )
-  const missing = sources.filter(({ id }) => id !== 'history' && !currentFiles[id])
   return (
     <section className="bulk-source-upload" aria-labelledby={title}>
-      <h3 id={title}>Загрузить источники вместе</h3>
+      <h3 id={title}>Добавьте файлы одним списком</h3>
       <label
         className={`bulk-source-drop${dragging ? ' bulk-source-drop-active' : ''}`}
         onDragOver={(event) => {
           event.preventDefault()
-          setDragging(true)
+          if (!disabled && event.dataTransfer.types.includes('Files')) setDragging(true)
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={(event) => {
@@ -160,14 +164,23 @@ export function BulkSourceUpload({
           if (!disabled) enqueue(Array.from(event.dataTransfer.files))
         }}
       >
-        <strong>Перетащите файлы сюда или выберите несколько</strong>
+        <strong>Перетащите сюда исходные файлы</strong>
+        <span>Книги XLS, XLSX/XLSM и файлы JSON, до 20 МиБ на файл</span>
+        <span className="bulk-source-picker" aria-hidden="true">
+          Выбрать файлы
+        </span>
         <input
+          className="bulk-source-native-picker"
           aria-label="Выбрать файлы источников"
           aria-describedby={help}
           type="file"
           multiple
-          accept=".xlsx,.xlsm,.json"
           disabled={disabled}
+          onKeyDown={(event) => {
+            if (disabled || (event.key !== 'Enter' && event.key !== ' ')) return
+            event.preventDefault()
+            event.currentTarget.click()
+          }}
           onChange={(event) => {
             enqueue(Array.from(event.currentTarget.files ?? []))
             event.currentTarget.value = ''
@@ -175,9 +188,8 @@ export function BulkSourceUpload({
         />
       </label>
       <p id={help}>
-        XLSX, XLSM, JSON. Подтвердите назначение каждого файла, затем проверьте его в карточке
-        источника. Загрузка сама по себе не меняет активный набор. После обновления страницы файл
-        нужно выбрать снова: вкладка запоминает назначение по отпечатку, без имени и содержимого.
+        Тип определяем по содержимому. Выберите назначение, проверьте данные, затем подтвердите
+        применение. Добавление файлов не меняет действующий набор.
       </p>
       {storageFailed && (
         <p role="status">
@@ -204,6 +216,11 @@ export function BulkSourceUpload({
           </button>
         </div>
       )}
+      {queue.length === 0 && (
+        <p className="bulk-source-context">
+          Например: книга нагрузки, список аудиторий, календари групп или готовый JSON набора.
+        </p>
+      )}
       {queue.length > 0 && (
         <ul aria-label="Очередь файлов источников" className="bulk-source-queue">
           {queue.map((entry) => {
@@ -220,7 +237,16 @@ export function BulkSourceUpload({
               currentFiles[choice] !== file
             return (
               <li key={id}>
-                <strong>{file.name}</strong>
+                <div className="bulk-source-file">
+                  <strong>{file.name}</strong>
+                  <small>
+                    {classification?.format && `${classification.format} · `}
+                    {new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(
+                      file.size / 1024,
+                    )}{' '}
+                    КиБ
+                  </small>
+                </div>
                 <span role="status">
                   {attached
                     ? `Назначен: ${sourceTitle(assigned)}. ${sourceMessages[assigned] || 'Продолжите проверку в карточке.'}`
@@ -231,12 +257,41 @@ export function BulkSourceUpload({
                         : restored
                           ? `Сохранённое назначение: ${sourceTitle(restored.source)}. Подтвердите повторную привязку.`
                           : (classification?.error ??
-                            (classification?.matches.length === 1
-                              ? `Распознан: ${sourceTitle(classification.matches[0]!)}.`
-                              : classification?.matches.length
-                                ? `Неоднозначно: ${classification.matches.map(sourceTitle).join(', ')}.`
-                                : 'Назначение не распознано. Выберите источник вручную.'))}
+                            (classification?.destination === 'dataset'
+                              ? 'Готовый набор данных. Сначала откройте его в редакторе.'
+                              : classification?.destination === 'history'
+                                ? 'Похоже на историческое расписание. Его можно проверить отдельно.'
+                                : (classification?.manualHint ??
+                                  (classification?.matches.length === 1
+                                    ? `Распознан: ${sourceTitle(classification.matches[0]!)}.`
+                                    : classification?.matches.length
+                                      ? `Неоднозначно: ${classification.matches.map(sourceTitle).join(', ')}.`
+                                      : 'Назначение не распознано. Выберите источник вручную.'))))}
                 </span>
+                {classification?.evidence && !attached && <small>{classification.evidence}</small>}
+                {classification?.destination === 'dataset' &&
+                  (onOpenDataset ? (
+                    <button disabled={disabled} type="button" onClick={() => onOpenDataset(file)}>
+                      Открыть в редакторе набора
+                    </button>
+                  ) : (
+                    <a href="#dataset-editor">Перейти в редактор набора</a>
+                  ))}
+                {(classification?.destination === 'history' || classification?.showHistory) &&
+                  !attached &&
+                  (historyHref ? (
+                    <Link to={historyHref}>
+                      {classification.destination === 'history'
+                        ? 'Перейти к проверке истории'
+                        : 'Если это расписание: проверить историю'}
+                    </Link>
+                  ) : (
+                    <a href="#history-review">
+                      {classification.destination === 'history'
+                        ? 'Перейти к проверке истории'
+                        : 'Если это расписание: проверить историю'}
+                    </a>
+                  ))}
                 {attached ? (
                   <a href={`#source-${assigned}`}>Перейти к проверке</a>
                 ) : (
@@ -295,9 +350,6 @@ export function BulkSourceUpload({
             )
           })}
         </ul>
-      )}
-      {missing.length > 0 && (
-        <p>Файлы ещё не выбраны: {missing.map(({ title: source }) => source).join(', ')}.</p>
       )}
     </section>
   )

@@ -37,6 +37,8 @@ export function TimetablePage() {
         <TimetableWorkspace
           model={phase.model}
           errors={phase.errors}
+          draftEditorHref={saved.draftEditorHref}
+          nativeDraft={saved.nativeDraft}
           reset={resetView}
           viewPreferences={viewPreferences}
           setViewPreferences={setViewPreferences}

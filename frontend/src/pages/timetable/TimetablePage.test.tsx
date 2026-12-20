@@ -245,3 +245,57 @@ describe('TimetablePage', () => {
     expect(odd.getByText('Вторая пара в том же слоте')).toBeInTheDocument()
   })
 })
+
+it('links only a confirmed native saved version back to its matching open draft', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string) => {
+      if (path === '/api/schedules/3') return Response.json(schedule)
+      if (path === '/api/review') return Response.json(report)
+      if (path === '/api/scenarios/9/layers')
+        return Response.json({ scenario_id: 9, parent_schedule_id: 3, revision: 4 })
+      if (path === '/api/scenarios/9/draft')
+        return Response.json({ scenario_id: 9, base_schedule_id: 3, stale: false })
+      return Response.json({}, { status: 404 })
+    }),
+  )
+  render(
+    <MemoryRouter
+      initialEntries={[
+        {
+          pathname: '/vizualize-timetable',
+          search: '?schedule_id=3',
+          state: {
+            nativeDraft: {
+              scenarioID: 9,
+              scheduleID: 3,
+              layerRevision: 4,
+              step: 'review',
+              profileID: 2,
+            },
+          },
+        },
+      ]}
+    >
+      <TimetablePage />
+    </MemoryRouter>,
+  )
+  expect(await screen.findByRole('link', { name: 'Черновик в планировщике' })).toHaveAttribute(
+    'href',
+    '/make-timetable/review?scenario_id=9&schedule_id=3&profile_id=2#saved-schedules',
+  )
+  vi.unstubAllGlobals()
+})
+
+it('does not turn a file upload into an editable schedule', async () => {
+  const fetchMock = vi.fn(async () => Response.json(report))
+  vi.stubGlobal('fetch', fetchMock)
+  const { container } = renderTimetable()
+  fireEvent.change(container.querySelector('input[type=file]')!, {
+    target: { files: [new File(['ok'], 'from-disk.ttx')] },
+  })
+  expect(await screen.findByText(/Переносы доступны в черновике/)).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Черновик в планировщике' })).not.toBeInTheDocument()
+  expect(fetchMock.mock.calls).toHaveLength(1)
+  vi.unstubAllGlobals()
+})

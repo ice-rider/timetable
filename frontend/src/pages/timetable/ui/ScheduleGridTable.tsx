@@ -1,3 +1,4 @@
+import { OccupiedBlocks } from './OccupiedBlocks.tsx'
 import { useMemo, useState } from 'react'
 import type { Day, Lesson } from '@/entities/review-report'
 import { pluralPairs } from '../model/labels.ts'
@@ -85,6 +86,7 @@ export function GridTable({
     const { cell, gap } = getCell(day, period)
     return (
       <>
+        <OccupiedBlocks lessons={cell} period={period} />
         {alternatingCards(cell.filter((lesson) => lesson.period === period)).map((rows) => (
           <LessonCard
             key={rows[0]!.id}
@@ -99,9 +101,7 @@ export function GridTable({
             highlighted={rows.some((lesson) => highlightedIds?.has(lesson.id))}
           />
         ))}
-        {cell.some((lesson) => lesson.period < period) && (
-          <span className="slot-lesson-meta">Продолжение блока</span>
-        )}
+
         {gap?.isStart && (
           <span className="gap-badge">
             {gap.length} {pluralPairs(gap.length)}

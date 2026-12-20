@@ -1,0 +1,116 @@
+.missing-panel {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.missing-panel__header,
+.missing-entry__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.missing-panel__header h3,
+.missing-panel__header p,
+.missing-entry p {
+  margin: 0;
+}
+.missing-panel__header p,
+.missing-panel__count,
+.missing-panel__result,
+.missing-entry__kind,
+.missing-entry__source {
+  color: var(--schedule-secondary);
+  font-size: 0.86rem;
+}
+.missing-panel__notice {
+  padding: 10px 12px;
+  margin: 0;
+  border-inline-start: 3px solid currentColor;
+}
+.missing-panel__filters {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.missing-panel__filters label {
+  display: grid;
+  gap: 5px;
+  font-size: 0.86rem;
+  min-width: 0;
+}
+.missing-panel__filters input,
+.missing-panel__filters select {
+  width: 100%;
+  min-height: 42px;
+  min-width: 0;
+}
+.missing-panel__list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 10px;
+}
+.missing-entry {
+  min-width: 0;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--schedule-border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.missing-entry__subject {
+  font-weight: 650;
+}
+.missing-entry__hours {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.missing-entry__meta {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.86rem;
+}
+.missing-entry__meta div {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 2fr);
+  gap: 6px;
+}
+.missing-entry__meta dt {
+  color: var(--schedule-secondary);
+}
+.missing-entry__meta dd {
+  margin: 0;
+}
+.missing-entry__reason {
+  border-inline-start: 3px solid var(--schedule-border);
+  padding-inline-start: 8px;
+  font-size: 0.86rem;
+}
+.missing-entry__reason[data-kind='static'] {
+  border-inline-start-color: var(--schedule-error);
+}
+.missing-entry__reason[data-kind='observed'] {
+  border-inline-start-color: var(--schedule-brand);
+}
+.missing-panel__warnings {
+  overflow-wrap: anywhere;
+}
+.missing-panel > .quiet-button {
+  justify-self: start;
+  min-height: 42px;
+}
+@media (max-width: 590px) {
+  .missing-panel__filters {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .missing-entry {
+    padding: 10px;
+  }
+}

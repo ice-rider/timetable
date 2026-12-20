@@ -155,4 +155,12 @@ func TestSemesterCoverageDoesNotOffsetAnotherCourseWithSurplus(t *testing.T) {
 	if missing, surplus, active := SemesterWorkloadCoverage(s); missing != 4 || surplus != 2 || active != 2 || semester.PlannedSurplusHours != 2 {
 		t.Fatalf("missing=%d surplus=%d active=%d planned surplus=%d", missing, surplus, active, semester.PlannedSurplusHours)
 	}
+	d := ExplainMissingHours(s, engine.LayerFullTime, true)
+	if d.TotalHours != 4 || len(d.Items) != 1 || len(d.ByReason) != 1 || d.ByReason[0].MissingHours != 4 ||
+		d.Items[0].Scope != "series" || d.Items[0].ItemID != 2 || d.Items[0].LessonID != 0 ||
+		d.Items[0].Discipline != "Second" || d.Items[0].TeacherNames[0] != "Teacher" ||
+		d.Items[0].AudienceMembers[0].Group != "Group" || d.Items[0].SourceStatus != "unknown" {
+		t.Fatalf("unexpected diagnostic: %+v", d)
+	}
+
 }

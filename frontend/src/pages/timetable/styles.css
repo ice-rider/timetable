@@ -1581,3 +1581,35 @@
     min-height: 44px;
   }
 }
+
+/* Occupied bands retain the period grid and do not cover another card. */
+.schedule-occupied-band {
+  display: flex;
+  align-items: center;
+  min-height: 1rem;
+  margin: 0.15rem 0 0.35rem;
+  padding: 0.1rem 0.45rem;
+  border-left: 3px solid #64748b;
+  border-radius: 0.3rem;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-mobile-pair-content,
+.schedule-pair-content {
+  min-width: 0;
+}
+
+.schedule-mobile-pair-content .slot-lesson-subject,
+.schedule-pair-content .slot-lesson-subject {
+  overflow-wrap: anywhere;
+}
+
+.schedule-view-only {
+  margin: 0 0 0.6rem;
+  color: #475569;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}

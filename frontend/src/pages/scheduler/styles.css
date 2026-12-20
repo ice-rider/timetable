@@ -994,3 +994,125 @@ fieldset.field input[type='radio'] {
     gap: 0.75rem;
   }
 }
+
+.native-timetable-mobile {
+  display: none;
+}
+.native-schedule-card {
+  min-width: 0;
+  margin-bottom: 0.35rem;
+}
+.native-schedule-card .slot-lesson-subject {
+  overflow-wrap: anywhere;
+}
+.native-schedule-card[draggable='true'] {
+  cursor: grab;
+}
+.native-schedule-card.is-move-source {
+  outline: 2px solid #2563eb;
+  border-radius: 0.5rem;
+}
+.native-move-start,
+.native-drop-target {
+  min-height: 2.5rem;
+}
+.native-drop-target {
+  margin: 0.25rem;
+  border-style: dashed;
+}
+.native-move-help {
+  margin: 0 0 0.75rem;
+}
+.native-occupied-band {
+  display: block;
+  margin: 0.15rem 0 0.35rem;
+  padding: 0.1rem 0.45rem;
+  color: #334155;
+  background: #e2e8f0;
+  border-left: 3px solid #64748b;
+  border-radius: 0.3rem;
+  font-size: 0.75rem;
+}
+.timetable-grid .is-drop-target,
+.native-mobile-slot.is-drop-target {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+.move-evaluation {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+}
+.move-evaluation p,
+.move-evaluation ul {
+  margin-top: 0.35rem;
+  overflow-wrap: anywhere;
+}
+.move-evaluation-conflicts {
+  color: #9f1239;
+}
+
+@media (max-width: 640px) {
+  .native-timetable-desktop {
+    display: none;
+  }
+  .native-timetable-mobile {
+    display: block;
+    min-width: 0;
+  }
+  .native-day-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-bottom: 0.75rem;
+  }
+  .native-day-tabs button {
+    min-height: 2.75rem;
+  }
+  .native-day-tabs button[aria-pressed='true'] {
+    outline: 2px solid #2563eb;
+    outline-offset: -2px;
+  }
+  .native-mobile-slot {
+    display: grid;
+    grid-template-columns: 3.75rem minmax(0, 1fr);
+    gap: 0.6rem;
+    padding: 0.45rem 0;
+    border-top: 1px solid #e2e8f0;
+  }
+  .native-slot-axis {
+    display: grid;
+    align-content: start;
+    min-width: 0;
+    font-size: 0.75rem;
+  }
+  .native-slot-axis span {
+    overflow-wrap: anywhere;
+  }
+}
+
+@media print {
+  .native-timetable-mobile,
+  .native-move-help,
+  .native-move-start,
+  .native-drop-target {
+    display: none;
+  }
+  .native-timetable-desktop {
+    display: block;
+  }
+}
+
+.native-filter-notice {
+  display: grid;
+  gap: 0.3rem;
+  padding: 1.25rem clamp(0.9rem, 2vw, 1.5rem);
+  border-block: 1px solid var(--schedule-border, #d9e1ec);
+  background: var(--schedule-surface-alt, #f8fafc);
+}
+
+.native-filter-notice p {
+  margin: 0;
+}

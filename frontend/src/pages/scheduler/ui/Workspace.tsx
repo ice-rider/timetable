@@ -73,6 +73,8 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
       : undefined
   const canManage = user.role === 'admin'
   const activeStep: WorkflowStepID = isWorkflowStep(routeStep) ? routeStep : 'upload'
+  const [queuedDatasetFile, setQueuedDatasetFile] = useState<File>()
+  const datasetDisclosureRef = useRef<HTMLDetailsElement>(null)
   const selectedScheduleParam = Number(searchParams.get('schedule_id'))
   const selectedScheduleID =
     Number.isSafeInteger(selectedScheduleParam) && selectedScheduleParam > 0
@@ -377,7 +379,6 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
     layerStateQuery.data,
     layerStateQuery.error,
     layerStateQuery.isError,
-    layerStateQuery.isPending,
     profilesQuery.data,
     profilesQuery.error,
     profilesQuery.isError,
@@ -531,17 +532,27 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
       '#history-review',
       '#generation-settings',
       '#saved-schedules',
+      '#missing-hours-panel',
     ]
     const target = anchors.includes(location.hash)
       ? document.getElementById(location.hash.slice(1))
       : null
     if (target && !target.closest('[hidden]')) {
+      if (location.hash === '#dataset-editor' && datasetDisclosureRef.current)
+        datasetDisclosureRef.current.open = true
       if (!target.hasAttribute('tabindex')) target.tabIndex = -1
       target.focus({ preventScroll: true })
       target.scrollIntoView?.({ block: 'start' })
     } else if (previousStep.current !== activeStep) headingRef.current?.focus()
     previousStep.current = activeStep
-  }, [activeStep, generationFormVisible, hasPinnedPreview, historyQuery.isSuccess, location.hash])
+  }, [
+    activeStep,
+    generationFormVisible,
+    hasPinnedPreview,
+    historyQuery.isSuccess,
+    location.hash,
+    saved.schedule.data?.id,
+  ])
   const generationStartLabel = !scenarioID
     ? 'Создать сценарий и начать V1'
     : `Начать слой · ${activeStepInfo.label}`
@@ -823,31 +834,46 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
           stopPending={advancing || generation.stop.isPending}
           stopError={generation.stop.error?.message}
           onStop={generation.stopAndSave}
-        />
-      )}
-      {busy && !hasPinnedPreview && visibleScenarioJob?.preview && (
-        <SchedulePreview
-          preview={visibleScenarioJob.preview}
-          filters={filters}
-          actions={
-            visibleScenarioJob.scenario_id && visibleScenarioJob.best_revision ? (
-              <button
-                type="button"
-                className="quiet-button"
-                disabled={pinPreview.isPending}
-                onClick={() =>
-                  pinPreview.mutate({
-                    id: visibleScenarioJob.id,
-                    revision: visibleScenarioJob.best_revision!,
-                  })
-                }
-              >
-                {pinPreview.isPending ? 'Закрепляем…' : 'Открыть фиксированный предпросмотр'}
-              </button>
-            ) : undefined
+          diagnosticsHref={
+            visibleScenarioJob.schedule_id
+              ? `/make-timetable/review?${new URLSearchParams({
+                  ...(scenarioID ? { scenario_id: String(scenarioID) } : {}),
+                  ...(requestedProfileIDValue
+                    ? { profile_id: String(requestedProfileIDValue) }
+                    : {}),
+                  schedule_id: String(visibleScenarioJob.schedule_id),
+                })}#missing-hours-panel`
+              : undefined
           }
         />
       )}
+      {busy &&
+        activeLayerForStep &&
+        (!visibleScenarioJob?.layer || visibleScenarioJob.layer === activeLayerForStep) &&
+        !hasPinnedPreview &&
+        visibleScenarioJob?.preview && (
+          <SchedulePreview
+            preview={visibleScenarioJob.preview}
+            filters={filters}
+            actions={
+              visibleScenarioJob.scenario_id && visibleScenarioJob.best_revision ? (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={pinPreview.isPending}
+                  onClick={() =>
+                    pinPreview.mutate({
+                      id: visibleScenarioJob.id,
+                      revision: visibleScenarioJob.best_revision!,
+                    })
+                  }
+                >
+                  {pinPreview.isPending ? 'Закрепляем…' : 'Открыть фиксированный предпросмотр'}
+                </button>
+              ) : undefined
+            }
+          />
+        )}
       {pinPreview.error && (
         <p className="error" role="alert">
           Не удалось закрепить предпросмотр: {pinPreview.error.message}
@@ -877,6 +903,25 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
             )}
           </header>
 
+          <div hidden={activeStep !== 'upload' && activeStep !== 'reconcile'}>
+            <SourceImports
+              onImported={handleImported}
+              canManage={canManage}
+              datasetEditorHref={datasetEditorHref}
+              historyHref={`/make-timetable/reconcile${location.search}#history-review`}
+              onOpenDataset={(file) => {
+                setQueuedDatasetFile(file)
+                if (activeStep !== 'upload' || location.hash !== '#dataset-editor') {
+                  navigate(datasetEditorHref)
+                } else if (datasetDisclosureRef.current) {
+                  datasetDisclosureRef.current.open = true
+                  datasetDisclosureRef.current.focus({ preventScroll: true })
+                  datasetDisclosureRef.current.scrollIntoView?.({ block: 'start' })
+                }
+              }}
+            />
+          </div>
+
           <section className="workflow-stage" hidden={activeStep !== 'upload'}>
             <section className="generation-layout">
               <DatasetSummaryPanel
@@ -886,26 +931,19 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
                 busy={busy}
               />
             </section>
-            <div id="dataset-editor" tabIndex={-1}>
-              <DatasetEditor onImported={handleImported} />
-            </div>
+            <details id="dataset-editor" tabIndex={-1} ref={datasetDisclosureRef}>
+              <summary>Редактировать набор вручную</summary>
+              <DatasetEditor onImported={handleImported} queuedFile={queuedDatasetFile} />
+            </details>
           </section>
 
-          <div hidden={activeStep !== 'upload' && activeStep !== 'reconcile'}>
-            <SourceImports
-              onImported={handleImported}
-              canManage={canManage}
-              datasetEditorHref={datasetEditorHref}
-              historyHref={`/make-timetable/reconcile${location.search}#history-review`}
-            />
-          </div>
           <div hidden={activeStep !== 'reconcile'}>
             <HistoryReview canManage={user.role === 'admin'} />
           </div>
 
           <div hidden={activeStep !== 'settings'}>
-            <RoomDepartments key={roomCatalogRevision} />
-            <TeacherAvailability key={roomCatalogRevision} />
+            <RoomDepartments key={`rooms-${roomCatalogRevision}`} />
+            <TeacherAvailability key={`teachers-${roomCatalogRevision}`} />
             {canManage && (
               <CourseTermsEditor
                 key={user.id}
@@ -1182,9 +1220,11 @@ export function Workspace({ user, onLogout }: { user: User; onLogout: () => void
                   onSelect={setSelectedScheduleID}
                   canEdit={canManage}
                   scenarioID={scenarioID ?? undefined}
+                  layerRevision={layerState?.revision}
                   draftEnabled={Boolean(
                     scenarioID &&
                     saved.scheduleID &&
+                    !layerState?.active_job_id &&
                     saved.scheduleID === layerState?.parent_schedule_id,
                   )}
                 />

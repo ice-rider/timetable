@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { summarizeHours, type DatasetImportCounts } from '@/entities/dataset'
 import { SECTIONS } from '../model/sections.ts'
 import { useDatasetEditor } from '../model/useDatasetEditor.ts'
@@ -17,10 +17,19 @@ import { DatasetSummaryPanel } from './DatasetSummaryPanel.tsx'
 
 export function DatasetEditor({
   onImported,
+  queuedFile,
 }: {
   onImported: (counts: DatasetImportCounts) => void
+  queuedFile?: File
 }) {
   const editor = useDatasetEditor(onImported)
+  const lastLoaded = useRef<File>(undefined)
+  const loadFile = editor.loadFile
+  useEffect(() => {
+    if (!queuedFile || queuedFile === lastLoaded.current) return
+    lastLoaded.current = queuedFile
+    void loadFile(queuedFile)
+  }, [queuedFile, loadFile])
   const { dataset, section } = editor
   const selectedSection = SECTIONS.find((entry) => entry.id === section)
   const totals = useMemo(
@@ -80,7 +89,11 @@ export function DatasetEditor({
         </div>
 
         {section === 'load' && dataset.curriculum_items.length > 0 && (
-          <CurriculumList dataset={dataset} onRemove={editor.removeCurriculumItem} />
+          <CurriculumList
+            key={editor.sourceRevision}
+            dataset={dataset}
+            onRemove={editor.removeCurriculumItem}
+          />
         )}
         {editor.error && (
           <p className="error dataset-error" role="alert">

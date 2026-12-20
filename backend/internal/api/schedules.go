@@ -25,6 +25,7 @@ type scheduleSummary struct {
 }
 
 type scheduleDetail struct {
+	MissingDiagnostics    *hard.MissingDiagnostic    `json:"missing_diagnostics,omitempty"`
 	DatasetVersionID      int64                      `json:"dataset_version_id,omitempty"`
 	Archived              bool                       `json:"archived"`
 	TeachingWeeks         []int                      `json:"teaching_weeks,omitempty"`
@@ -127,9 +128,11 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var resultRaw []byte
+		observedDiagnostics := false
 		if err := s.store.Pool().QueryRow(ctx, `SELECT result FROM schedule_jobs WHERE schedule_id=$1 AND layer IS NOT NULL ORDER BY updated_at DESC LIMIT 1`, id).Scan(&resultRaw); err == nil {
 			var result generation.Result
 			if json.Unmarshal(resultRaw, &result) == nil {
+				observedDiagnostics = true
 				if result.Layer != "" {
 					previous := generationLayerDifference(result.ChangesFromPrevious)
 					changesFromPrevious = &previous
@@ -193,6 +196,7 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 			ChangesFromPrevious: changesFromPrevious, ChangesFromFirstLayer: changesFromFirstLayer,
 			TeachingWeeks: teachingWeeks, Ready: ready, Layer: layer, IncludedForms: includedForms, RemainingLessonIDs: remainingLessonIDs, LayerComplete: layerComplete,
 			CalendarsConfirmed: calendarsConfirmed,
+			MissingDiagnostics: hard.ExplainMissingHours(sch, layer, observedDiagnostics),
 			MissingHours:       missingHours, SurplusHours: surplusHours, CourseTerms: courseTerms, Warnings: warnings, Violations: edit.ConvertViolations(p, hardViolations),
 			ID: row.ID, Name: row.Name, CreatedAt: row.CreatedAt.Time,
 			Days: int(grid.Days), PeriodsPerDay: int(grid.PeriodsPerDay),

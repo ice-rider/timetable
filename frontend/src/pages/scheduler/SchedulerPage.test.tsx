@@ -212,10 +212,9 @@ describe('SchedulerPage', () => {
     expect(document.getElementById('dataset-editor')).toHaveFocus()
     expect(router.state.location.search).toContain('scenario_id=1')
 
-    fireEvent.click(screen.getByRole('link', { name: 'Перейти к редактору' }))
+    fireEvent.click(screen.getByRole('button', { name: /Сверка/ }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/make-timetable/reconcile'))
-    expect(router.state.location.hash).toBe('#history-review')
-    expect(document.getElementById('history-review')).toHaveFocus()
+    expect(screen.getByRole('heading', { name: 'Сверка' })).toHaveFocus()
   })
 
   it('retries a lost scenario creation with the same request ID', async () => {
@@ -469,7 +468,7 @@ describe('SchedulerPage', () => {
     expect(window.confirm).toHaveBeenCalledOnce()
   })
 
-  it('shows the remaining-time estimate and live best schedule preview', async () => {
+  it('shows live preview in its layer but not beside a saved schedule', async () => {
     const jobID = 'a'.repeat(32)
     localStorage.setItem('timetable-generation-job', jobID)
     vi.stubGlobal(
@@ -529,7 +528,7 @@ describe('SchedulerPage', () => {
         return Promise.resolve(workspaceResponse(path))
       }),
     )
-    renderPage('/make-timetable/full-time?profile_id=1')
+    const router = renderPage('/make-timetable/full-time?profile_id=1')
 
     expect(await screen.findByText(/осталось около 23 сек/)).toBeInTheDocument()
     expect(
@@ -540,6 +539,17 @@ describe('SchedulerPage', () => {
     expect(screen.getByRole('heading', { name: 'Промежуточное расписание' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'ГР-3' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /п\/г/ })).not.toBeInTheDocument()
+
+    const navigation = screen.getByRole('navigation', { name: 'Этапы планирования' })
+    fireEvent.click(within(navigation).getByRole('button', { name: /Проверка/ }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/make-timetable/review'))
+    expect(
+      await screen.findByRole('combobox', { name: 'Выбрать сохранённое расписание' }),
+    ).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Состояние расчёта' })).toBeVisible()
+    expect(
+      screen.queryByRole('heading', { name: 'Промежуточное расписание' }),
+    ).not.toBeInTheDocument()
   })
   it('pins only on explicit opening and restores the same preview from the review URL', async () => {
     const jobID = 'a'.repeat(32)

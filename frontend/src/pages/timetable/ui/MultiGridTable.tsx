@@ -1,3 +1,4 @@
+import { OccupiedBlocks } from './OccupiedBlocks.tsx'
 import { useMemo } from 'react'
 import type { Day, Lesson } from '@/entities/review-report'
 import { dayLong } from '../model/labels.ts'
@@ -126,9 +127,7 @@ export function MultiGridTable({
                               key={`${entity}-${entityIndex}`}
                             >
                               <span className="multi-grid-vertical-entity-name">{entity}</span>
-                              {lessons.some((lesson) => lesson.period < period.n) && (
-                                <span className="slot-lesson-meta">Продолжение блока</span>
-                              )}
+                              <OccupiedBlocks lessons={lessons} period={period.n} />
                               {alternatingCards(
                                 lessons.filter((lesson) => lesson.period === period.n),
                               ).map((rows) => (
@@ -217,9 +216,7 @@ export function MultiGridTable({
 
                     return (
                       <td key={entityIndex} className={className}>
-                        {cell.some((lesson) => lesson.period < period.n) && (
-                          <span className="slot-lesson-meta">Продолжение блока</span>
-                        )}
+                        <OccupiedBlocks lessons={cell} period={period.n} />
                         {alternatingCards(cell.filter((lesson) => lesson.period === period.n)).map(
                           (rows) => (
                             <LessonCard

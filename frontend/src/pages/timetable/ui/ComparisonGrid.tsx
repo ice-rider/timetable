@@ -1,3 +1,4 @@
+import { OccupiedBlocks } from './OccupiedBlocks.tsx'
 import { useState } from 'react'
 import type { Day, Period } from '@/entities/review-report'
 import { dayLong } from '../model/labels.ts'
@@ -149,9 +150,7 @@ function ComparisonWeek({
                     ) : (
                       sides.map((side, index) => (
                         <td key={index} className="comparison-side">
-                          {lessons[index]?.some((lesson) => lesson.period < period.n) && (
-                            <span className="slot-lesson-meta">Продолжение блока</span>
-                          )}
+                          <OccupiedBlocks lessons={lessons[index] ?? []} period={period.n} />
                           {lessons[index]?.length ? (
                             alternatingCards(
                               lessons[index].filter((lesson) => lesson.period === period.n),

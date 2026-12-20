@@ -1,17 +1,18 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import type { Schedule } from '@/entities/schedule'
 import { downloadSchedule, downloadScheduleExcel } from '@/features/export-schedule'
 import type { useSavedSchedule } from '../model/useSavedSchedule.ts'
 import type { useScheduleFilters } from '../model/useScheduleFilters.ts'
-import { MoveLesson } from './MoveLesson.tsx'
-import { Timetable } from './Timetable.tsx'
+import { NativeScheduleEditor } from './NativeScheduleEditor.tsx'
+import { MissingHoursPanel } from './MissingHoursPanel.tsx'
 
 type Props = ReturnType<typeof useSavedSchedule> & {
   filters: ReturnType<typeof useScheduleFilters>
   onSelect: (id: number) => void
   scenarioID?: number
   draftEnabled?: boolean
+  layerRevision?: number
   canEdit?: boolean
 }
 
@@ -23,16 +24,29 @@ export function SavedSchedule({
   onSelect,
   scenarioID,
   draftEnabled = false,
+  layerRevision,
   canEdit = true,
 }: Props) {
   const navigate = useNavigate()
+  const location = useLocation()
   const [exportError, setExportError] = useState('')
   const [excelExporting, setExcelExporting] = useState(false)
 
   async function exportSchedule(selected: Schedule, format: 'ttx' | 'excel' | 'visualize') {
     try {
       if (format === 'visualize') {
-        navigate(`/vizualize-timetable?schedule_id=${selected.id}`)
+        const profileID = Number(new URLSearchParams(location.search).get('profile_id'))
+        const step = location.pathname.split('/').at(-1)
+        const nativeDraft =
+          canEdit &&
+          draftEnabled &&
+          scenarioID &&
+          layerRevision !== undefined &&
+          selected.teaching_weeks &&
+          !selected.archived
+            ? { scenarioID, scheduleID: selected.id, layerRevision, step, profileID }
+            : undefined
+        navigate(`/vizualize-timetable?schedule_id=${selected.id}`, { state: { nativeDraft } })
       } else if (format === 'ttx') {
         downloadSchedule(selected)
       } else {
@@ -49,7 +63,6 @@ export function SavedSchedule({
 
   const selected = schedule.data
   const isIncomplete = Boolean(selected?.lessons.some((lesson) => !lesson.placed))
-  const [move, setMove] = useState<{ scheduleId: number; lesson: Schedule['lessons'][number] }>()
 
   return (
     <section className="schedule-section" id="saved-schedules">
@@ -139,7 +152,7 @@ export function SavedSchedule({
                 {' · '}
                 {term.planned_hours} из {term.required_hours} требуемых ак. ч.
                 {term.assumed ? ' · рабочая гипотеза' : !term.confirmed ? ' · не подтверждено' : ''}
-                {Boolean(term.draft_surplus_hours)
+                {term.draft_surplus_hours
                   ? ` · запрос чернового избытка: ${term.draft_surplus_hours} ак. ч.`
                   : ''}
               </li>
@@ -147,27 +160,16 @@ export function SavedSchedule({
           </ul>
         </details>
       )}
-      {selected?.teaching_weeks && selected.ready === false && (
-        <details className="panel">
-          <summary>Диагностика · не размещено {selected.missing_hours ?? 0} ак. ч.</summary>
-          {selected.calendars_confirmed === false && (
-            <p>
-              Календари групп не подтверждены. Расписание можно просматривать как черновик, но
-              нельзя утверждать.
-            </p>
-          )}
-          {selected.warnings?.map((warning, index) => (
-            <p className="warning" key={`warning-${index}`}>
-              {warning}
-            </p>
-          ))}
-          <p>Визуализатор покажет размещённые занятия. Неразмещённые остаются в диагностике.</p>
-          <ul>
-            {selected.violations?.map((v, index) => (
-              <li key={index}>{v.message}</li>
-            ))}
-          </ul>
-        </details>
+      {selected && (
+        <MissingHoursPanel
+          key={selected.id}
+          breakdown={selected.missing_diagnostics}
+          missingHours={selected.missing_hours}
+          layer={selected.layer}
+          calendarsConfirmed={selected.calendars_confirmed}
+          warnings={selected.warnings}
+          violations={selected.violations}
+        />
       )}
       {exportError && <p className="error">{exportError}</p>}
       {schedules.isError && (
@@ -233,31 +235,19 @@ export function SavedSchedule({
               )}
             </section>
           )}
-          {move?.scheduleId === selected.id && (
-            <MoveLesson
-              key={move.lesson.id}
-              schedule={selected}
-              lesson={move.lesson}
-              onSaved={async (nextScheduleID) => {
-                if (nextScheduleID) onSelect(nextScheduleID)
-                await schedules.refetch()
-                if (!nextScheduleID) await schedule.refetch()
-              }}
-              draftEnabled={Boolean(scenarioID && draftEnabled)}
-              onClose={() => setMove(undefined)}
-            />
-          )}
-          <Timetable
+          <NativeScheduleEditor
+            key={selected.id}
             schedule={selected}
             filters={filters}
-            onMove={
-              canEdit &&
-              selected.teaching_weeks &&
-              !selected.archived &&
-              (!scenarioID || draftEnabled)
-                ? (lesson) => setMove({ scheduleId: selected.id, lesson })
-                : undefined
-            }
+            onSaved={async (nextScheduleID) => {
+              if (nextScheduleID) onSelect(nextScheduleID)
+              await schedules.refetch()
+              if (!nextScheduleID) await schedule.refetch()
+            }}
+            canEdit={canEdit}
+            draftEnabled={draftEnabled}
+            scenarioID={scenarioID}
+            layerRevision={layerRevision}
           />
         </>
       ) : null}

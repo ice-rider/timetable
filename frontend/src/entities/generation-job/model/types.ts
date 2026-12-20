@@ -5,6 +5,7 @@ export interface GenerationResult {
   ready?: boolean
   calendars_confirmed?: boolean
   missing_hours?: number
+  missing_diagnostics?: Schedule['missing_diagnostics']
   surplus_hours?: number
   course_terms?: Schedule['course_terms']
   warnings?: string[]
@@ -49,6 +50,8 @@ export interface GenerationJob {
 }
 
 export interface GenerationPreview {
+  missing_hours?: Schedule['missing_hours']
+  missing_diagnostics?: Schedule['missing_diagnostics']
   teaching_weeks?: number[]
   days: number
   periods_per_day: number

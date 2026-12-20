@@ -36,6 +36,39 @@ export interface CourseTermSummary {
   planned_hours: number
 }
 
+export type MissingReasonCode =
+  | 'room_domain_empty'
+  | 'slot_domain_empty'
+  | 'blocked_observed'
+  | 'search_cutoff'
+  | 'missing_room'
+  | 'series_shortfall'
+  | 'unknown'
+
+export interface MissingDiagnosticItem {
+  scope: 'lesson' | 'series'
+  lesson_id?: number
+  item_id: number
+  missing_hours: number
+  discipline: string
+  kind: string
+  teacher_names: string[]
+  audience_members: ScheduleAudienceMember[]
+  reason_code: MissingReasonCode
+  reason: string
+  source_status: 'unknown' | 'recorded'
+  source_file?: string
+  source_row?: number
+}
+
+export interface MissingDiagnostics {
+  total_hours: number
+  layer?: Schedule['layer']
+  items: MissingDiagnosticItem[]
+  by_reason: { reason_code: MissingReasonCode; missing_hours: number }[]
+  undistributed_hours?: number
+}
+
 export interface Schedule {
   id: number
   name: string
@@ -49,6 +82,7 @@ export interface Schedule {
   ready?: boolean
   calendars_confirmed?: boolean
   missing_hours?: number
+  missing_diagnostics?: MissingDiagnostics
   surplus_hours?: number
   course_terms?: CourseTermSummary[]
   warnings?: string[]
@@ -58,7 +92,7 @@ export interface Schedule {
   layer_complete?: boolean
   changes_from_previous?: ScheduleLayerDifference
   changes_from_first_layer?: ScheduleLayerDifference
-  violations?: { message: string; lesson_ids: number[] }[]
+  violations?: { rule?: string; strictness?: string; message: string; lesson_ids: number[] }[]
   lessons: {
     id: number
     placed: boolean

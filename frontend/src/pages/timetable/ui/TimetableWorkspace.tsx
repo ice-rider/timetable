@@ -1,4 +1,5 @@
 import { useState, type Dispatch, type SetStateAction } from 'react'
+import { Link } from 'react-router'
 import type { MergedModel } from '../model/types.ts'
 import type { UploadError } from '../model/useTimetableUpload.ts'
 import { useTimetableView } from '../model/useTimetableView.ts'
@@ -8,11 +9,15 @@ import { TimetableContent } from './TimetableContent.tsx'
 import { TimetableNavigation } from './TimetableNavigation.tsx'
 import { TimetableSummary } from './TimetableSummary.tsx'
 import { TimetableToolbar } from './TimetableToolbar.tsx'
+import type { NativeDraftHandoff } from '../model/useGeneratedTimetable.ts'
+import { VisualizerDraft } from './VisualizerDraft.tsx'
 import { UploadWarning } from './UploadScreen.tsx'
 
 interface Props {
   model: MergedModel
   errors: UploadError[]
+  draftEditorHref?: string
+  nativeDraft?: NativeDraftHandoff
   reset: () => void
   viewPreferences: ScheduleViewPreferences
   setViewPreferences: Dispatch<SetStateAction<ScheduleViewPreferences>>
@@ -23,6 +28,8 @@ interface Props {
 export function TimetableWorkspace({
   model,
   errors,
+  draftEditorHref,
+  nativeDraft,
   reset,
   viewPreferences,
   setViewPreferences,
@@ -31,6 +38,7 @@ export function TimetableWorkspace({
 }: Props) {
   const view = useTimetableView(model)
   const [actualWeek, setActualWeek] = useState(0)
+  const [editingDraft, setEditingDraft] = useState(false)
   const teachingWeeks = [
     ...new Set(model.sources.flatMap((source) => source.teaching_weeks ?? [])),
   ].sort((a, b) => a - b)
@@ -54,8 +62,25 @@ export function TimetableWorkspace({
     : model
   const weekView = actualWeek ? { ...view, tab: 'odd' as const } : view
 
+  if (editingDraft && nativeDraft)
+    return <VisualizerDraft handoff={nativeDraft} onExit={() => setEditingDraft(false)} />
+
   return (
     <div className="timetable-workspace">
+      <p className="schedule-view-only no-print">
+        {draftEditorHref ? (
+          <>
+            {nativeDraft && (
+              <button type="button" className="quiet-button" onClick={() => setEditingDraft(true)}>
+                Перенос в черновике
+              </button>
+            )}{' '}
+            <Link to={draftEditorHref}>Черновик в планировщике</Link>
+          </>
+        ) : (
+          'Просмотр расписания. Переносы доступны в черновике соответствующего сценария, не в просмотре файла.'
+        )}
+      </p>
       {errors.length > 0 && <UploadWarning errors={errors} />}
       <TimetableSummary
         model={model}

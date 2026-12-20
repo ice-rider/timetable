@@ -95,25 +95,6 @@
   font-size: 11px;
 }
 
-.dataset-load-list > strong {
-  display: block;
-  margin-bottom: 8px;
-  color: #2b4036;
-}
-
-.dataset-load-list > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 0;
-  border-top: 1px solid #edf1ee;
-}
-
-.dataset-load-list > div span:last-child {
-  color: #77877e;
-  text-align: right;
-}
-
 .dataset-editor-footer {
   justify-content: space-between;
   margin-bottom: 0;

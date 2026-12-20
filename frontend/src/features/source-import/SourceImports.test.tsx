@@ -45,7 +45,7 @@ describe('SourceImports', () => {
     const queue = await screen.findByRole('list', { name: 'Очередь файлов источников' })
     expect(await within(queue).findByText('Не удалось прочитать JSON.')).toBeInTheDocument()
     expect(await within(queue).findByText('Распознан: Календари групп.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Загрузить календари' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Загрузить календари' })).not.toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
 
     fireEvent.click(within(queue).getByRole('button', { name: 'Назначить файл' }))
@@ -77,6 +77,27 @@ describe('SourceImports', () => {
     ).toBeInTheDocument()
     expect(await within(queue).findByText('Повтор: этот файл уже в очереди.')).toBeInTheDocument()
     expect(within(queue).getByRole('button', { name: 'Назначить файл' })).toBeDisabled()
+  })
+
+  it('opens a portable dump only by explicit choice and does not contact the API', async () => {
+    const fetchMock = vi.fn()
+    const onOpenDataset = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SourceImports onImported={vi.fn()} onOpenDataset={onOpenDataset} canManage />
+      </QueryClientProvider>,
+    )
+    const dataset = new File([JSON.stringify(blankDataset('Portable preview'))], 'renamed.bin')
+    fireEvent.change(screen.getByLabelText('Выбрать файлы источников'), {
+      target: { files: [dataset] },
+    })
+    const button = await screen.findByRole('button', { name: 'Открыть в редакторе набора' })
+    expect(onOpenDataset).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    expect(onOpenDataset).toHaveBeenCalledWith(dataset)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('restores a confirmed mapping by content after remount and can forget it', async () => {
@@ -116,7 +137,7 @@ describe('SourceImports', () => {
     expect(screen.queryByText(/Сохранённое назначение:/)).not.toBeInTheDocument()
     pick(new File([source], 'renamed.json'))
     expect(await screen.findByText(/Сохранённое назначение: Календари групп/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Загрузить календари' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Загрузить календари' })).not.toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Забыть сохранённые назначения' }))
@@ -574,6 +595,7 @@ describe('SourceImports', () => {
         <SourceImports onImported={onImported} canManage />
       </QueryClientProvider>,
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Настроить источники вручную' }))
     const card = screen.getByRole('article', { name: 'Совместители и доступность' })
     fireEvent.click(within(card).getByRole('button', { name: 'Использовать активную версию' }))
     await within(card).findByText('Активная версия 17 выбрана как базовый набор.')

@@ -99,6 +99,85 @@ describe('DatasetEditor', () => {
     expect(screen.getByText('36', { selector: '.dataset-summary-card strong' })).toBeInTheDocument()
   })
 
+  it('loads a queued portable file as an editable draft without activating it', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const onImported = vi.fn()
+    const dataset = blankDataset('Queued draft')
+    dataset.groups = [{ key: 'QUEUE-01', course: 2, size: 11 }]
+    render(
+      <DatasetEditor
+        onImported={onImported}
+        queuedFile={new File([JSON.stringify(dataset)], 'opaque-data')}
+      />,
+    )
+    const card = screen.getByText('учебных групп').parentElement!
+    await waitFor(() => expect(within(card).getByText('1')).toBeInTheDocument())
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(onImported).not.toHaveBeenCalled()
+  })
+
+  it('bounds a large preview, finds rows off-page, and imports all untouched rows', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ dataset_version_id: 4, groups: 2, teachers: 1, rooms: 1, lessons: 52 }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    )
+    const dataset = blankDataset('Synthetic paged workload')
+    dataset.groups = [
+      { key: 'Cohort-A', course: 1, size: 15 },
+      { key: 'Cohort-Z', course: 1, size: 15 },
+    ]
+    dataset.buildings = [{ key: 'b', name: 'Synthetic building' }]
+    dataset.rooms = [
+      { key: 'r', name: 'Synthetic room', building: 'b', type: 'lecture', capacity: 60 },
+    ]
+    dataset.disciplines = [{ key: 'd', name: 'Synthetic subject' }]
+    dataset.teachers = [{ key: 't', full_name: 'Synthetic teacher' }]
+    dataset.curriculum_items = Array.from({ length: 53 }, (_, index) => ({
+      discipline: 'd',
+      teacher: 't',
+      kind: 'lecture',
+      room_type: 'lecture',
+      semester_hours: index + 10,
+      audience: [{ group: index >= 50 ? 'Cohort-Z' : 'Cohort-A' }],
+    }))
+    const { container } = render(
+      <DatasetEditor
+        onImported={vi.fn()}
+        queuedFile={new File([JSON.stringify(dataset)], 'synthetic-set.json')}
+      />,
+    )
+
+    expect(await screen.findByText('1–24 из 53')).toBeInTheDocument()
+    expect(container.querySelectorAll('.load-row')).toHaveLength(24)
+    fireEvent.click(screen.getByRole('button', { name: 'Следующая' }))
+    expect(screen.getByText('25–48 из 53')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Страница'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Перейти' }))
+    expect(screen.getByText('49–53 из 53')).toBeInTheDocument()
+    expect(container.querySelectorAll('.load-row')).toHaveLength(5)
+    fireEvent.change(screen.getByLabelText('Найти строку нагрузки'), {
+      target: { value: 'cohort-z synthetic' },
+    })
+    expect(screen.getByText('1–3 из 3')).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Удалить нагрузку Synthetic subject' })[1]!,
+    )
+    expect(screen.getByText('1–2 из 2')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить и загрузить набор' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).dataset
+    expect(payload.curriculum_items).toEqual(dataset.curriculum_items.filter((_, i) => i !== 51))
+    expect(payload.groups).toEqual(dataset.groups)
+  })
+
   it('retains unfinished form values when moving between steps', () => {
     render(<DatasetEditor onImported={vi.fn()} />)
 

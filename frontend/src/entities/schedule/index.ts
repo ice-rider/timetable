@@ -1,5 +1,6 @@
 export {
   commitScheduleDraft,
+  evaluateScheduleDraft,
   getSchedule,
   getScheduleDraft,
   getScenarioDraft,
@@ -9,7 +10,11 @@ export {
   rejectScenarioDraft,
   updateScheduleDraft,
 } from './api/schedules.ts'
-export type { ScheduleDraft, ScheduleDraftChange } from './api/schedules.ts'
+export type {
+  ScheduleDraft,
+  ScheduleDraftChange,
+  ScheduleDraftEvaluation,
+} from './api/schedules.ts'
 export { lessonAudience } from './lib/lessonAudience.ts'
 export type {
   Schedule,
@@ -17,3 +22,5 @@ export type {
   ScheduleSummary,
   ScheduleTeacherMode,
 } from './model/types.ts'
+
+export type { MissingDiagnostics, MissingDiagnosticItem, MissingReasonCode } from './model/types'

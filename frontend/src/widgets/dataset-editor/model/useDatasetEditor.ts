@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import {
   blankDataset,
   importDataset,
@@ -20,6 +20,7 @@ import type { SectionID } from './sections.ts'
 
 export function useDatasetEditor(onImported: (counts: DatasetImportCounts) => void) {
   const [dataset, setDataset] = useState(() => blankDataset('Новое расписание'))
+  const [sourceRevision, setSourceRevision] = useState(0)
   const [section, setSection] = useState<SectionID>('groups')
   const [group, setGroup] = useState<GroupDraft>({ key: '', course: 1, size: 25 })
   const [teacher, setTeacher] = useState<TeacherDraft>({ full_name: '', short_name: '' })
@@ -42,6 +43,7 @@ export function useDatasetEditor(onImported: (counts: DatasetImportCounts) => vo
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [academicPeriod, setAcademicPeriod] = useState('')
+  const pendingFileID = useRef(0)
 
   function updateDataset(change: (current: PortableDataset) => PortableDataset) {
     setDataset(change)
@@ -136,12 +138,16 @@ export function useDatasetEditor(onImported: (counts: DatasetImportCounts) => vo
 
   async function loadFile(file?: File) {
     if (!file) return
+    const id = ++pendingFileID.current
     try {
       const imported = readDataset(JSON.parse(await file.text()))
+      if (id !== pendingFileID.current) return
       setDataset(imported)
+      setSourceRevision((revision) => revision + 1)
       setSection('load')
       setError('')
     } catch (reason) {
+      if (id !== pendingFileID.current) return
       setError(reason instanceof Error ? reason.message : 'Не удалось прочитать JSON-файл.')
     }
   }
@@ -195,6 +201,7 @@ export function useDatasetEditor(onImported: (counts: DatasetImportCounts) => vo
 
   return {
     dataset,
+    sourceRevision,
     academicPeriod,
     setAcademicPeriod,
     section,

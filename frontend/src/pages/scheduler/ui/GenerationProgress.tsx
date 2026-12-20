@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import type { GenerationJob } from '@/entities/generation-job'
 import { formatDuration } from '../model/duration.ts'
 import { useJobClock } from '../model/useJobClock.ts'
@@ -24,6 +25,7 @@ type Props = {
   stopPending: boolean
   stopError?: string
   onStop: () => void
+  diagnosticsHref?: string
 }
 
 export function GenerationProgress({
@@ -33,6 +35,7 @@ export function GenerationProgress({
   stopPending,
   stopError,
   onStop,
+  diagnosticsHref,
 }: Props) {
   const { elapsedSeconds, remainingSeconds } = useJobClock(
     currentJob,
@@ -48,7 +51,11 @@ export function GenerationProgress({
     currentJob.preview.placed === currentJob.lessons &&
     currentJob.preview.hard_violations === 0,
   )
-  const diagnostic = currentJob.status === 'completed' && currentJob.result?.ready === false
+  const diagnostic =
+    (currentJob.status === 'completed' || currentJob.status === 'cancelled') &&
+    currentJob.result?.ready === false
+  const missingHours =
+    currentJob.result?.missing_diagnostics?.total_hours ?? currentJob.result?.missing_hours
   return (
     <section className="panel progress-panel" aria-label="Состояние расчёта">
       <div className="progress-heading">
@@ -59,13 +66,25 @@ export function GenerationProgress({
           </h2>
           <p className="muted">
             {diagnostic
-              ? currentJob.result?.calendars_confirmed === false
-                ? `Календари групп не подтверждены · непроставленные часы: ${currentJob.result?.missing_hours ?? 0}`
-                : `Непроставленные часы · ${currentJob.result?.missing_hours ?? 0}`
+              ? [
+                  currentJob.result?.calendars_confirmed === false
+                    ? 'Календари групп не подтверждены'
+                    : '',
+                  missingHours === undefined
+                    ? 'Объём недобора не сохранён'
+                    : missingHours > 0
+                      ? `Не удалось разместить ${missingHours.toLocaleString('ru-RU')} ак. ч.`
+                      : 'Недобора часов нет',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
               : currentJob.status === 'queued'
                 ? STAGE_LABELS.queued
                 : (STAGE_LABELS[currentJob.stage] ?? currentJob.stage)}
           </p>
+          {diagnostic && diagnosticsHref && (missingHours ?? 0) > 0 && (
+            <Link to={diagnosticsHref}>К причинам недобора в сохранённом варианте</Link>
+          )}
         </div>
         {busy && (
           <button className="danger-button" onClick={onStop} disabled={stopPending}>
@@ -131,8 +150,10 @@ export function GenerationProgress({
         </p>
       )}
       {currentJob.result?.violations.length ? (
-        <div className="job-violations">
-          <strong>Ограничения, которые не удалось выполнить</strong>
+        <details className="job-violations" open={currentJob.result.violations.length <= 5}>
+          <summary>
+            Ограничения, которые не удалось выполнить: {currentJob.result.violations.length}
+          </summary>
           <ul>
             {currentJob.result.violations.map((violation, index) => (
               <li key={`${violation.rule}-${index}`}>
@@ -140,7 +161,7 @@ export function GenerationProgress({
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       ) : null}
     </section>
   )

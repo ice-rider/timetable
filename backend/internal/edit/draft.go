@@ -27,14 +27,15 @@ var (
 // Draft is a mutable branch-local working copy. Changes are relative to BaseScheduleID;
 // revision changes on every operation so stale tabs cannot overwrite the draft.
 type Draft struct {
-	ScenarioID     int64    `json:"scenario_id"`
-	BaseVersionID  int64    `json:"base_version_id"`
-	BaseScheduleID int64    `json:"base_schedule_id"`
-	Revision       int64    `json:"revision"`
-	Changes        []Change `json:"changes"`
-	CanUndo        bool     `json:"can_undo"`
-	CanRedo        bool     `json:"can_redo"`
-	Stale          bool     `json:"stale"`
+	MissingDiagnostics *hard.MissingDiagnostic `json:"missing_diagnostics,omitempty"`
+	ScenarioID         int64                   `json:"scenario_id"`
+	BaseVersionID      int64                   `json:"base_version_id"`
+	BaseScheduleID     int64                   `json:"base_schedule_id"`
+	Revision           int64                   `json:"revision"`
+	Changes            []Change                `json:"changes"`
+	CanUndo            bool                    `json:"can_undo"`
+	CanRedo            bool                    `json:"can_redo"`
+	Stale              bool                    `json:"stale"`
 }
 
 type draftRecord struct {
@@ -50,6 +51,9 @@ type draftRecord struct {
 func (s *Service) ReadDraft(ctx context.Context, owner, scheduleID int64) (Draft, error) {
 	var out Draft
 	err := s.st.InTx(ctx, func(q *db.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"); err != nil {
+			return err
+		}
 		var scenarioID, currentVersion int64
 		var stale bool
 		err := tx.QueryRow(ctx, `SELECT sc.id,st.current_version_id,sc.dataset_version_id IS DISTINCT FROM ad.dataset_version_id
@@ -59,17 +63,17 @@ func (s *Service) ReadDraft(ctx context.Context, owner, scheduleID int64) (Draft
 		if err != nil {
 			return err
 		}
-		record, err := readDraft(ctx, tx, scenarioID)
+		record, err := readDraft(ctx, tx, scenarioID, false)
 		if errors.Is(err, pgx.ErrNoRows) {
 			out = Draft{ScenarioID: scenarioID, BaseVersionID: currentVersion, BaseScheduleID: scheduleID, Changes: []Change{}, Stale: stale}
-			return nil
+			return s.attachDraftMissing(ctx, q, tx, &out, 0)
 		}
 		if err != nil {
 			return err
 		}
 		out = record.view(scenarioID)
 		out.Stale = stale
-		return nil
+		return s.attachDraftMissing(ctx, q, tx, &out, record.materializedScheduleID)
 	})
 	return out, mapDraftError(err)
 }
@@ -77,7 +81,10 @@ func (s *Service) ReadDraft(ctx context.Context, owner, scheduleID int64) (Draft
 // ReadScenarioDraft exposes the owner's current draft, including a draft whose dataset is no longer active.
 func (s *Service) ReadScenarioDraft(ctx context.Context, owner, scenarioID int64) (Draft, error) {
 	var out Draft
-	err := s.st.InTx(ctx, func(_ *db.Queries, tx pgx.Tx) error {
+	err := s.st.InTx(ctx, func(q *db.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"); err != nil {
+			return err
+		}
 		var parentScheduleID pgtype.Int8
 		var scenarioDataset pgtype.Int8
 		var activeDataset pgtype.Int8
@@ -95,10 +102,10 @@ func (s *Service) ReadScenarioDraft(ctx context.Context, owner, scenarioID int64
 		if parentScheduleID.Valid {
 			baseScheduleID = parentScheduleID.Int64
 		}
-		record, err := readDraft(ctx, tx, scenarioID)
+		record, err := readDraft(ctx, tx, scenarioID, false)
 		if errors.Is(err, pgx.ErrNoRows) {
 			out = Draft{ScenarioID: scenarioID, BaseVersionID: versionID, BaseScheduleID: baseScheduleID, Changes: []Change{}, Stale: !scenarioDataset.Valid || !activeDataset.Valid || scenarioDataset.Int64 != activeDataset.Int64}
-			return nil
+			return s.attachDraftMissing(ctx, q, tx, &out, 0)
 		}
 		if err != nil {
 			return err
@@ -112,9 +119,67 @@ func (s *Service) ReadScenarioDraft(ctx context.Context, owner, scenarioID int64
 		}
 		out = record.view(scenarioID)
 		out.Stale = !activeDataset.Valid || scenarioDataset.Int64 != activeDataset.Int64 || record.baseVersionID != versionID || !parentScheduleID.Valid || record.baseScheduleID != parentScheduleID.Int64
-		return nil
+		return s.attachDraftMissing(ctx, q, tx, &out, record.materializedScheduleID)
 	})
 	return out, mapDraftError(err)
+}
+
+// Computes against the version bound to this authorized draft read, never
+// the current run or a different scenario's schedule. Old unbound/nonsemester
+// drafts retain their existing metadata response without a diagnostic.
+func (s *Service) attachDraftMissing(ctx context.Context, q *db.Queries, tx pgx.Tx, out *Draft, materialized int64) error {
+	if out.BaseScheduleID <= 0 {
+		return nil
+	}
+	row, err := q.GetSchedule(ctx, out.BaseScheduleID)
+	if err != nil || !row.DatasetVersionID.Valid || len(row.TeachingCalendar) == 0 {
+		return err
+	}
+	var active pgtype.Int8
+	if e := tx.QueryRow(ctx, "SELECT dataset_version_id FROM active_dataset WHERE singleton").Scan(&active); e != nil {
+		return e
+	}
+	_, snap, _, err := store.ReadScheduleSnapshot(ctx, q, active, out.BaseScheduleID)
+	if errors.Is(err, store.ErrDatasetChanged) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if materialized > 0 {
+		snap, err = store.LoadSchedule(ctx, q, snap.P, materialized)
+		if err != nil {
+			return err
+		}
+	} else if len(out.Changes) > 0 {
+		_, m, e := s.evaluate(snap.P, snap, out.Changes)
+		if e != nil {
+			return e
+		}
+		if _, e = move.Apply(snap, m); e != nil {
+			return e
+		}
+	}
+	var layer engine.StudyFormLayer
+	if out.BaseVersionID > 0 {
+		var l pgtype.Text
+		e := tx.QueryRow(ctx, "SELECT layer FROM planning_versions WHERE id=$1", out.BaseVersionID).Scan(&l)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return e
+		}
+		if l.Valid {
+			layer = engine.StudyFormLayer(l.String)
+		}
+	}
+	if forms, e := layer.Forms(); e == nil {
+		snap, err = engine.FilterScheduleStudyForms(snap, forms...)
+		if err != nil {
+			return err
+		}
+	}
+	// The saved solver's reason says nothing about a manually modified state.
+	out.MissingDiagnostics = hard.ExplainMissingHours(snap, layer, false)
+	return nil
 }
 
 // MoveDraft appends one move operation after validating the complete proposed state against
@@ -141,7 +206,7 @@ func (s *Service) MoveDraft(ctx context.Context, owner, scheduleID, expectedRevi
 		if err != nil {
 			return err
 		}
-		record, readErr := readDraft(ctx, tx, scenarioID)
+		record, readErr := readDraft(ctx, tx, scenarioID, true)
 		if errors.Is(readErr, pgx.ErrNoRows) {
 			if expectedRevision != 0 {
 				return ErrDraftConflict
@@ -244,7 +309,7 @@ func (s *Service) stepDraft(ctx context.Context, owner, scheduleID, expectedRevi
 		if err != nil {
 			return err
 		}
-		record, err := readDraft(ctx, tx, scenarioID)
+		record, err := readDraft(ctx, tx, scenarioID, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrDraftNotFound
 		}
@@ -332,7 +397,7 @@ func (s *Service) RejectDraft(ctx context.Context, owner, scheduleID, expectedRe
 		if err := target.check(layerRevision); err != nil {
 			return err
 		}
-		record, err := readDraft(ctx, tx, scenarioID)
+		record, err := readDraft(ctx, tx, scenarioID, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -377,7 +442,7 @@ func (s *Service) RejectScenarioDraft(ctx context.Context, owner, scenarioID, ex
 		if err != nil {
 			return err
 		}
-		record, err := readDraft(ctx, tx, scenarioID)
+		record, err := readDraft(ctx, tx, scenarioID, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -442,7 +507,7 @@ func (s *Service) CommitDraft(ctx context.Context, actor store.Actor, owner, sch
 		if active != nil {
 			return ErrDraftConflict
 		}
-		record, err := readDraft(ctx, tx, scenarioID)
+		record, err := readDraft(ctx, tx, scenarioID, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrDraftNotFound
 		}
@@ -589,11 +654,15 @@ func draftOwner(ctx context.Context, tx pgx.Tx, owner, scheduleID int64, lock bo
 	}
 	return
 }
-func readDraft(ctx context.Context, tx pgx.Tx, scenarioID int64) (draftRecord, error) {
+func readDraft(ctx context.Context, tx pgx.Tx, scenarioID int64, lock bool) (draftRecord, error) {
 	var r draftRecord
 	var changes, ops []byte
 	var materializedID pgtype.Int8
-	err := tx.QueryRow(ctx, `SELECT base_version_id,base_schedule_id,revision,changes,operations,cursor,materialized_schedule_id FROM planning_drafts WHERE scenario_id=$1 FOR UPDATE`, scenarioID).Scan(&r.baseVersionID, &r.baseScheduleID, &r.revision, &changes, &ops, &r.cursor, &materializedID)
+	query := `SELECT base_version_id,base_schedule_id,revision,changes,operations,cursor,materialized_schedule_id FROM planning_drafts WHERE scenario_id=$1`
+	if lock {
+		query += " FOR UPDATE"
+	}
+	err := tx.QueryRow(ctx, query, scenarioID).Scan(&r.baseVersionID, &r.baseScheduleID, &r.revision, &changes, &ops, &r.cursor, &materializedID)
 	if err != nil {
 		return r, err
 	}

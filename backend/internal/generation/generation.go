@@ -97,13 +97,14 @@ type Progress struct {
 
 // Preview is the current best in-memory timetable. It is not persisted until generation ends.
 type Preview struct {
-	TeachingWeeks  []int           `json:"teaching_weeks,omitempty"`
-	Days           int             `json:"days"`
-	PeriodsPerDay  int             `json:"periods_per_day"`
-	Lessons        []PreviewLesson `json:"lessons"`
-	Placed         int             `json:"placed"`
-	HardViolations int             `json:"hard_violations"`
-	SoftPenalty    float64         `json:"soft_penalty"`
+	MissingDiagnostics *hard.MissingDiagnostic `json:"missing_diagnostics,omitempty"`
+	TeachingWeeks      []int                   `json:"teaching_weeks,omitempty"`
+	Days               int                     `json:"days"`
+	PeriodsPerDay      int                     `json:"periods_per_day"`
+	Lessons            []PreviewLesson         `json:"lessons"`
+	Placed             int                     `json:"placed"`
+	HardViolations     int                     `json:"hard_violations"`
+	SoftPenalty        float64                 `json:"soft_penalty"`
 }
 
 // PreviewLesson is one lesson and its current solver assignment.
@@ -159,6 +160,7 @@ type SoftCriterion struct {
 
 // Result describes the saved best schedule.
 type Result struct {
+	MissingDiagnostics    *hard.MissingDiagnostic    `json:"missing_diagnostics,omitempty"`
 	Layer                 engine.StudyFormLayer      `json:"layer,omitempty"`
 	RemainingLessonIDs    []int64                    `json:"remaining_lesson_ids,omitempty"`
 	VUCDay                string                     `json:"vuc_day,omitempty"`

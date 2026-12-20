@@ -1,6 +1,7 @@
 import type { GenerationPreview } from '@/entities/generation-job'
 import type { useScheduleFilters } from '../model/useScheduleFilters.ts'
 import { Timetable } from './Timetable.tsx'
+import { MissingHoursPanel } from './MissingHoursPanel.tsx'
 
 export function SchedulePreview({
   preview,
@@ -28,6 +29,8 @@ export function SchedulePreview({
         </div>
         {actions}
       </div>
+
+      <MissingHoursPanel breakdown={preview.missing_diagnostics} missingHours={preview.missing_hours} preview />
 
       <Timetable
         schedule={{

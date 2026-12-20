@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -14,17 +15,44 @@ import (
 )
 
 type draftMoveInput struct {
+	draftTargetInput
 	Revision int64         `json:"revision"`
 	Changes  []edit.Change `json:"changes"`
 }
 
 type draftRevisionInput struct {
+	draftTargetInput
 	Revision int64 `json:"revision"`
+}
+
+// Older clients can still omit the pair; the UI always binds its write to its
+// authenticated scenario and the same layer revision that was previewed.
+type draftTargetInput struct {
+	ScenarioID    *int64 `json:"scenario_id"`
+	LayerRevision *int64 `json:"layer_revision"`
+}
+
+func (in draftTargetInput) validateTarget(v *validator) {
+	switch {
+	case in.ScenarioID != nil && in.LayerRevision != nil:
+		v.positive("scenario_id", *in.ScenarioID)
+		v.between("layer_revision", *in.LayerRevision, 0, 1<<53-1)
+	case in.ScenarioID != nil || in.LayerRevision != nil:
+		v.addf("scenario_id/layer_revision", "must be supplied together")
+	}
+}
+
+func (in draftTargetInput) ctx(ctx context.Context) context.Context {
+	if in.ScenarioID == nil || in.LayerRevision == nil {
+		return ctx
+	}
+	return edit.WithDraftTarget(ctx, *in.ScenarioID, *in.LayerRevision)
 }
 
 func (in *draftRevisionInput) validate() error {
 	var v validator
 	v.between("revision", in.Revision, 0, 1<<53-1)
+	in.validateTarget(&v)
 	return v.err()
 }
 
@@ -101,6 +129,7 @@ func (s *server) postScheduleDraftMove(w http.ResponseWriter, r *http.Request) {
 	}
 	var v validator
 	v.between("revision", in.Revision, 0, 1<<53-1)
+	in.validateTarget(&v)
 	v.between("changes count", int64(len(in.Changes)), 1, 64)
 	for _, c := range in.Changes {
 		v.positive("lesson_id", int64(c.Lesson))
@@ -125,7 +154,7 @@ func (s *server) postScheduleDraftMove(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, orNotFound(err, "schedule"), opWrite)
 		return
 	}
-	draft, ev, err := edit.New(s.store, nil, weightsForSchedule(row)).MoveDraft(r.Context(), p.UserID, id, in.Revision, in.Changes, p.Actor())
+	draft, ev, err := edit.New(s.store, nil, weightsForSchedule(row)).MoveDraft(in.ctx(r.Context()), p.UserID, id, in.Revision, in.Changes, p.Actor())
 	if err != nil {
 		s.writeDraftError(w, err, &ev)
 		return
@@ -157,9 +186,9 @@ func (s *server) stepScheduleDraft(w http.ResponseWriter, r *http.Request, direc
 	service := edit.New(s.store, nil, soft.DefaultWeights())
 	var draft edit.Draft
 	if direction < 0 {
-		draft, err = service.UndoDraft(r.Context(), p.UserID, id, in.Revision, p.Actor())
+		draft, err = service.UndoDraft(in.ctx(r.Context()), p.UserID, id, in.Revision, p.Actor())
 	} else {
-		draft, err = service.RedoDraft(r.Context(), p.UserID, id, in.Revision, p.Actor())
+		draft, err = service.RedoDraft(in.ctx(r.Context()), p.UserID, id, in.Revision, p.Actor())
 	}
 	if err != nil {
 		s.writeDraftError(w, err, nil)
@@ -183,7 +212,7 @@ func (s *server) postScheduleDraftReject(w http.ResponseWriter, r *http.Request)
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	if err := edit.New(s.store, nil, soft.DefaultWeights()).RejectDraft(r.Context(), p.UserID, id, in.Revision, p.Actor()); err != nil {
+	if err := edit.New(s.store, nil, soft.DefaultWeights()).RejectDraft(in.ctx(r.Context()), p.UserID, id, in.Revision, p.Actor()); err != nil {
 		s.writeDraftError(w, err, nil)
 		return
 	}
@@ -205,7 +234,7 @@ func (s *server) postScheduleDraftCommit(w http.ResponseWriter, r *http.Request)
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	versionID, scheduleID, err := edit.New(s.store, nil, soft.DefaultWeights()).CommitDraft(r.Context(), p.Actor(), p.UserID, id, in.Revision)
+	versionID, scheduleID, err := edit.New(s.store, nil, soft.DefaultWeights()).CommitDraft(in.ctx(r.Context()), p.Actor(), p.UserID, id, in.Revision)
 	if err != nil {
 		s.writeDraftError(w, err, nil)
 		return

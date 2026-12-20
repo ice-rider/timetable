@@ -73,10 +73,10 @@ func TestParseIgnoresUnknownSheetAndNormalizesStatus(t *testing.T) {
 	if len(got.Rooms) != 0 {
 		t.Fatalf("unrecognized sheet produced rooms: %+v", got.Rooms)
 	}
-	if statusCode(" В РЕМОНТЕ ") != "repair" {
+	if NormalizeStatus(" В РЕМОНТЕ ") != "repair" {
 		t.Fatal("repair status should normalize")
 	}
-	if statusCode("ИСПРАВНАЯ") != "available" {
+	if NormalizeStatus("ИСПРАВНАЯ") != "available" {
 		t.Fatal("available status spelling should normalize")
 	}
 }
@@ -94,4 +94,34 @@ func workbook(rows [][]string) *sheet.Workbook {
 		}
 	}
 	return &sheet.Workbook{Sheets: []*sheet.Sheet{s}}
+}
+
+func TestInstitutionalCatalogueOperationalAndMissingFields(t *testing.T) {
+	got := Parse(workbook([][]string{
+		{"Название", "Этаж", "Здание", "Ответственное подразделение", "Назначение", "Тип учебного помещения", "Состояние", "Вместимость", "Обеспечение"},
+		{"101", "1", "А", "Кафедра", "Учебное", "Лекционная", " Эксплуатируется ", "42", "Проектор"},
+		{"102", "1", "А", "Кафедра", "Учебное", "Лекционная", "Эксплуатируется", "", ""},
+		{"103", "1", "А", "Кафедра", "Зал", "", "Эксплуатируется", "543", ""},
+		{"104", "1", "А", "Кафедра", "Учебное", "Лекционная", "", "100", ""},
+	}))
+	if len(got.Rooms) != 4 || !got.Rooms[0].Eligible || got.Rooms[0].Equipment != "Проектор" {
+		t.Fatalf("institutional catalogue columns not read: %+v", got)
+	}
+	codes := map[string]int{}
+	for _, r := range got.Rooms[1:] {
+		if r.Eligible {
+			t.Fatalf("incomplete or unknown row accepted: %+v", r)
+		}
+	}
+	for _, issue := range got.Issues {
+		codes[issue.Code]++
+	}
+	for _, code := range []string{"invalid_capacity", "incomplete_room", "unavailable_room"} {
+		if codes[code] != 1 {
+			t.Fatalf("%s count: %v", code, codes)
+		}
+	}
+	if res := Parse(workbook([][]string{{"Название", "Здание", "Состояние", "Вместимость"}, {"Не аудитория", "1", "Эксплуатируется", "42"}})); len(res.Rooms) != 0 {
+		t.Fatalf("generic name incorrectly recognized as a room number")
+	}
 }

@@ -181,6 +181,15 @@ func (s *server) previewVUCWorkbook(w http.ResponseWriter, r *http.Request) {
 			findings = append(findings, sourceImportFinding{Sheet: correction.Sheet, Row: correction.Row, Code: "row_excluded", Message: "Строка исключена вручную.", Status: "ready"})
 		}
 	}
+	// A source-row diagnostic already explains a missing/invalid day.
+	// Do not duplicate it with a generic missing-group warning.
+	sourceGroups := make(map[string]bool, len(parsed.Records))
+	correctedKeys := make(map[vucdays.RowRef]string, len(in.Corrections))
+	for _, correction := range in.Corrections {
+		if key := strings.TrimSpace(correction.Group); key != "" {
+			correctedKeys[correction.RowRef] = key
+		}
+	}
 	for _, issue := range parsed.Issues {
 		message := "Строка не содержит идентификатор группы или день; требуется сверка."
 		if issue.Code == "day_unknown" {
@@ -189,12 +198,21 @@ func (s *server) previewVUCWorkbook(w http.ResponseWriter, r *http.Request) {
 			message = "Для строки группы не указан день ВУЦ."
 		}
 		findings = append(findings, sourceImportFinding{Sheet: issue.Sheet, Row: issue.Row, Code: issue.Code, Message: message, Status: "unresolved"})
+		if key := correctedKeys[vucdays.RowRef{Sheet: issue.Sheet, Row: issue.Row}]; key != "" {
+			sourceGroups[key] = true
+		} else {
+			for _, ws := range book.Sheets {
+				if ws.Name == issue.Sheet {
+					if key := strings.TrimSpace(ws.At(sheet.Pos{Row: issue.Row - 1, Col: 0})); key != "" {
+						sourceGroups[key] = true
+					}
+					break
+				}
+			}
+		}
 	}
 	groupIndex := make(map[string]int, len(in.Base.Groups))
-	sourceGroups := make(map[string]bool, len(parsed.Records))
 	for i, group := range in.Base.Groups {
-		in.Base.Groups[i].VUCDay = ""
-		in.Base.Groups[i].VUCDayNote = ""
 		groupIndex[strings.TrimSpace(group.Key)] = i
 	}
 	daysByGroup := make(map[string]map[string][]vucdays.Record)
@@ -221,30 +239,17 @@ func (s *server) previewVUCWorkbook(w http.ResponseWriter, r *http.Request) {
 			delete(daysByGroup, group)
 		}
 	}
-	vucDisciplines := make(map[string]bool)
-	for _, discipline := range in.Base.Disciplines {
-		if strings.EqualFold(strings.TrimSpace(discipline.Name), "Основы военной подготовки") {
-			vucDisciplines[discipline.Key] = true
-		}
-	}
-	vucGroups := make(map[string]bool)
-	for _, item := range in.Base.CurriculumItems {
-		if vucDisciplines[item.Discipline] {
-			for _, audience := range item.Audience {
-				vucGroups[audience.Group] = true
-			}
-		}
-	}
+	requiredDays := requiredVUCWorkbookDays(in.Base)
 	for i := range in.Base.Groups {
 		group := &in.Base.Groups[i]
 		byDay := daysByGroup[strings.TrimSpace(group.Key)]
 		if len(byDay) == 0 {
-			if !sourceGroups[strings.TrimSpace(group.Key)] {
-				status := "warning"
-				if vucGroups[group.Key] {
-					status = "unresolved"
-				}
-				findings = append(findings, sourceImportFinding{Code: "group_day_missing", Message: "Для группы в книге нет строки назначения дня ВУЦ; требуется сверка.", SourceGroup: group.Key, Status: status})
+			key := strings.TrimSpace(group.Key)
+			// A partial book is not an instruction to erase an already
+			// assigned day. Do not demand a row for unrelated groups or
+			// a homogeneous non-full-time item with no external day.
+			if group.VUCDay == "" && requiredDays[key] && !sourceGroups[key] {
+				findings = append(findings, sourceImportFinding{Code: "group_day_missing", Message: "Для группы в книге нет строки назначения дня ВУЦ; требуется сверка.", SourceGroup: key, Status: "unresolved"})
 			}
 			continue
 		}
@@ -309,6 +314,39 @@ func (s *server) previewVUCWorkbook(w http.ResponseWriter, r *http.Request) {
 		}(),
 		"findings": findings, "can_replace": canReplace, "replacement_impact": impact,
 	})
+}
+
+// requiredVUCWorkbookDays reports which missing rows are relevant to this
+// import. The generator separately reviews unconfirmed policies and can
+// still keep curriculum hours visible in a draft.
+func requiredVUCWorkbookDays(base seed.PortableDataset) map[string]bool {
+	vucDisciplines := make(map[string]bool)
+	for _, discipline := range base.Disciplines {
+		if domain.IsVUCDiscipline(discipline.Name) {
+			vucDisciplines[discipline.Key] = true
+		}
+	}
+	forms := make(map[string]string, len(base.Groups))
+	for _, group := range base.Groups {
+		forms[strings.TrimSpace(group.Key)], _ = domain.NormalizeStudyForm(group.StudyForm)
+	}
+	required := make(map[string]bool)
+	for _, item := range base.CurriculumItems {
+		if !vucDisciplines[item.Discipline] {
+			continue
+		}
+		audienceForms := make(map[string]bool)
+		for _, audience := range item.Audience {
+			audienceForms[forms[strings.TrimSpace(audience.Group)]] = true
+		}
+		if len(audienceForms) == 1 && (audienceForms["part_time"] || audienceForms["correspondence"]) {
+			continue
+		}
+		for _, audience := range item.Audience {
+			required[strings.TrimSpace(audience.Group)] = true
+		}
+	}
+	return required
 }
 
 func (s *server) getReplacementImpact(w http.ResponseWriter, r *http.Request) {

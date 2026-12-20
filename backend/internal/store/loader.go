@@ -12,6 +12,7 @@ import (
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
+	roomingest "github.com/istu-pro-dev/timetable/backend/internal/ingest/rooms"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
@@ -116,12 +117,7 @@ func (s *Store) loadRooms(ctx context.Context, in *engine.Input) error {
 // engine candidate domain. Empty status remains valid for rooms created through the manual
 // catalog, which has no source-status field.
 func roomSourceStatusAllowsScheduling(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "", "available", "active", "operational":
-		return true
-	default:
-		return false
-	}
+	return strings.TrimSpace(status) == "" || roomingest.NormalizeStatus(status) == "available"
 }
 
 func (s *Store) loadTeachers(ctx context.Context, in *engine.Input) error {

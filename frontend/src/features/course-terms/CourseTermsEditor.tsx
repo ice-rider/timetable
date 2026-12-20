@@ -120,7 +120,15 @@ export function CourseTermsEditor({
   }
 
   useEffect(() => {
-    setDraftsStored(writeDrafts(ownerID, drafts))
+    // Persist immediately; report the external storage result after the effect.
+    const stored = writeDrafts(ownerID, drafts)
+    let current = true
+    queueMicrotask(() => {
+      if (current) setDraftsStored(stored)
+    })
+    return () => {
+      current = false
+    }
   }, [ownerID, drafts])
 
   useEffect(() => {

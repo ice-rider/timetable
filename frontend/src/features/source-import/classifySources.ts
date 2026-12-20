@@ -155,7 +155,10 @@ export async function classifySource(file: File): Promise<Classification> {
         const day = has(/^(?:день(?: недели)?|day)$/u)
         if (
           has(/^(?:корпус|здание|номер корпуса|building)$/u) &&
-          has(/^(?:кабинет|аудитория|номер кабинета|номер аудитории|ауд|room|room number)$/u)
+          (has(/^(?:кабинет|аудитория|номер кабинета|номер аудитории|ауд|room|room number)$/u) ||
+            (has(/^название$/u) &&
+              has(/^тип учебного помещения$/u) &&
+              has(/^(?:вместимость|состояние)$/u)))
         )
           matched.add('rooms')
         const teacher = has(/ф\.?\s*и\.?\s*о\.?|^преподаватель$/u)
@@ -167,7 +170,7 @@ export async function classifySource(file: File): Promise<Classification> {
         if (has(/^поток$/u) && has(/^строки$/u)) matched.add('workload')
         if (teacher && has(/совет/u)) matched.add('councils')
         if (group && has(/ву[кц]/u)) matched.add('vuc')
-        if (group && has(/офп/u)) matched.add('ofp')
+        if (group && has(/офп|общая\s+физическая\s+подготовка/u)) matched.add('ofp')
         if (group && time && day && has(/дисциплина|предмет/u)) looksHistorical = true
       }
     }

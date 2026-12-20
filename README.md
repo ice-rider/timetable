@@ -1,4 +1,4 @@
-# Timetable
+# Timetable 0.2
 
 Self-hosted system for **automatic generation and editing of university timetables**.
 
@@ -21,6 +21,7 @@ bash scripts/start-local.sh
 Демоданные загружаются отдельно, только в пустой тестовый стенд.
 
 - [Доработки, предыдущие результаты и план совместной приёмки](docs/dev/release-notes-pilot.md)
+- [Загрузка, перенос занятий и диагностика недобора в 0.2](docs/dev/dispatcher-ui-polish.md)
 - [Руководство диспетчера: проверка, резервная копия и восстановление](docs/dev/dispatcher-pilot.md)
 - [Воспроизводимые измерения производительности](docs/dev/semester-performance.md)
 - [Изолированная приёмка полной нагрузки](docs/dev/full-load-acceptance.md)

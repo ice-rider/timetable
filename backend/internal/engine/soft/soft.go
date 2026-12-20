@@ -838,7 +838,7 @@ func (e *Evaluator) studyPeriodPenalty(lesson int32, day domain.Day, period int)
 }
 
 func isVUCLesson(p *engine.Problem, lesson *engine.Lesson) bool {
-	return strings.EqualFold(strings.TrimSpace(p.Disciplines[lesson.Discipline].Name), "Основы военной подготовки")
+	return domain.IsVUCDiscipline(p.Disciplines[lesson.Discipline].Name)
 }
 
 func (e *Evaluator) roomUsed(s *engine.Schedule, r int32) bool {

@@ -23,6 +23,24 @@ describe('bulk source classification', () => {
     expect((await classifySource(staff)).matches).toEqual(['employment'])
   })
 
+  it('recognizes institutional room and spelled-out OFP headings', async () => {
+    const catalogue = await workbook('renamed.xlsx', 'Лист', [
+      'Название',
+      'Здание',
+      'Тип учебного помещения',
+      'Состояние',
+      'Вместимость',
+    ])
+    const unrelated = await workbook('renamed.xlsx', 'Лист', ['Название', 'Здание'])
+    const ofp = await workbook('renamed.xlsx', 'Лист', [
+      'Группа',
+      'Расписание на «Общая физическая подготовка»',
+    ])
+    expect((await classifySource(catalogue)).matches).toEqual(['rooms'])
+    expect((await classifySource(unrelated)).matches).toEqual([])
+    expect((await classifySource(ofp)).matches).toEqual(['ofp'])
+  })
+
   it('does not let the filename override the workbook structure', async () => {
     const file = await workbook('нагрузка.xlsx', 'Лист 1', ['Корпус', 'Номер аудитории'])
     expect((await classifySource(file)).matches).toEqual(['rooms'])

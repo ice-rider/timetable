@@ -30,7 +30,11 @@ export function SchedulePreview({
         {actions}
       </div>
 
-      <MissingHoursPanel breakdown={preview.missing_diagnostics} missingHours={preview.missing_hours} preview />
+      <MissingHoursPanel
+        breakdown={preview.missing_diagnostics}
+        missingHours={preview.missing_hours}
+        preview
+      />
 
       <Timetable
         schedule={{

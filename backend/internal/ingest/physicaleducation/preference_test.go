@@ -56,3 +56,28 @@ func TestApplyReplacesPreferencesWithoutTouchingOnlineOrPhysicalRooms(t *testing
 		t.Fatal(err)
 	}
 }
+
+func TestParseRecognizesFullOFPHeaderAndPreservesDeclaredPeriod(t *testing.T) {
+	s := &sheet.Sheet{Name: "Synthetic", MaxRow: 4, MaxCol: 5, Cells: map[sheet.Pos]string{
+		{Row: 3, Col: 2}: "Группа",
+		{Row: 3, Col: 5}: "Расписание на «Общая\u00a0физическая\nподготовка»",
+		{Row: 4, Col: 2}: "A",
+		{Row: 4, Col: 5}: "Среда, 9:10 - 10:40 (2 пара)",
+	}}
+	prefs, issues := Parse(&sheet.Workbook{Sheets: []*sheet.Sheet{s}})
+	if len(issues) != 0 || len(prefs) != 1 || prefs[0].Period != 2 || prefs[0].Start != "09:10" || prefs[0].End != "10:40" {
+		t.Fatalf("could not read the declared slot and clock interval: prefs=%+v issues=%+v", prefs, issues)
+	}
+	d := seed.PortableFromDataset(seed.Build(), "Synthetic")
+	d.CurriculumItems[0].Audience[0].Group = "A"
+	d.Periods = []seed.PortablePeriod{
+		{Number: 1, Start: "09:10", End: "10:40"},
+		{Number: 2, Start: "10:10", End: "11:40"},
+	}
+	out, issues := Apply(d, []string{d.CurriculumItems[0].Discipline}, prefs)
+	first := out.CurriculumItems[0].PreferredSlots
+	if len(issues) != 1 || issues[0].Code != "clock_differs_from_grid" ||
+		len(first) != 1 || first[0].Period != 2 {
+		t.Fatalf("clock mismatch should warn and retain the indicated pair, not silently substitute a different pair: result=%+v issues=%+v", first, issues)
+	}
+}

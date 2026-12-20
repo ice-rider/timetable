@@ -1,5 +1,10 @@
 import { useState } from 'react'
-import { DEFAULT_WEIGHTS, normalizeCriterionWeight, type CriterionKey, type Weights } from '@/entities/weight-profile'
+import {
+  DEFAULT_WEIGHTS,
+  normalizeCriterionWeight,
+  type CriterionKey,
+  type Weights,
+} from '@/entities/weight-profile'
 import { readLastPositive, writeLastPositive } from './lastPositive.ts'
 import { makeRows, moveCriterion, sortRows, toWeights, type Row } from './rows.ts'
 
@@ -46,7 +51,10 @@ export function useWeightRows(weights: Weights, onChange: (weights: Weights) => 
     if (!row) return
     if (checked) {
       const restored = lastPositive[key] ?? DEFAULT_WEIGHTS[key] ?? 1
-      const restoredWeight = Math.max(key === 'historical_preferences' ? 0.01 : 1, normalizeCriterionWeight(key, restored))
+      const restoredWeight = Math.max(
+        key === 'historical_preferences' ? 0.01 : 1,
+        normalizeCriterionWeight(key, restored),
+      )
       const lp = { ...lastPositive, [key]: restoredWeight }
       setLastPositive(lp)
       writeLastPositive(lp)

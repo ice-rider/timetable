@@ -219,9 +219,20 @@ func BadOrder(s *engine.Schedule, l int32, a engine.Assignment, o int32, b engin
 	return false
 }
 
+const (
+	studentDailyPairs        = 6
+	studentSubjectDailyPairs = 3
+)
+
 // DailyLimit finds a set of classes a single student could attend. A student belongs
 // to one part per division. Memberships in different divisions may intersect.
 func DailyLimit(s *engine.Schedule, l int32, a engine.Assignment, group int32, sameDay []int32) []int32 {
+	return dailyLimitWith(s.P, s.Assignment, l, a, group, sameDay)
+}
+
+// dailyLimitWith is shared by the full checker and the read-only early gate.
+// The scope and thresholds stay identical; only the assignment view differs.
+func dailyLimitWith(p *engine.Problem, assignment func(int32) engine.Assignment, l int32, a engine.Assignment, group int32, sameDay []int32) []int32 {
 	if len(sameDay) == 0 {
 		return nil
 	}
@@ -229,37 +240,37 @@ func DailyLimit(s *engine.Schedule, l int32, a engine.Assignment, group int32, s
 		week := weeks & -weeks
 		var entries []int32
 		pairs, subject := a.Length(), a.Length()
-		discipline := s.P.Lessons[l].Discipline
+		discipline := p.Lessons[l].Discipline
 		for _, o := range sameDay {
-			b := s.Assignment(o)
+			b := assignment(o)
 			if b.Weeks&week == 0 {
 				continue
 			}
 			entries = append(entries, o)
 			pairs += b.Length()
-			if s.P.Lessons[o].Discipline == discipline {
+			if p.Lessons[o].Discipline == discipline {
 				subject += b.Length()
 			}
 		}
-		if pairs <= 6 && subject <= 3 {
+		if pairs <= studentDailyPairs && subject <= studentSubjectDailyPairs {
 			continue
 		}
 		selected := []int32{l}
-		membership := make([]uint8, s.P.Divisions)
+		membership := make([]uint8, p.Divisions)
 		var find func(int, int, int) bool
 		find = func(idx, total, subject int) bool {
-			if total > 6 || subject > 3 {
+			if total > studentDailyPairs || subject > studentSubjectDailyPairs {
 				return true
 			}
 			for j := idx; j < len(entries); j++ {
 				o := entries[j]
-				length := s.Assignment(o).Length()
+				length := assignment(o).Length()
 				next := subject
-				if s.P.Lessons[o].Discipline == discipline {
+				if p.Lessons[o].Discipline == discipline {
 					next += length
 				}
-				for _, u := range s.P.Lessons[o].Units {
-					unit := s.P.Units[u]
+				for _, u := range p.Lessons[o].Units {
+					unit := p.Units[u]
 					if unit.Group != group {
 						continue
 					}
@@ -283,8 +294,8 @@ func DailyLimit(s *engine.Schedule, l int32, a engine.Assignment, group int32, s
 			}
 			return false
 		}
-		for _, u := range s.P.Lessons[l].Units {
-			unit := s.P.Units[u]
+		for _, u := range p.Lessons[l].Units {
+			unit := p.Units[u]
 			if unit.Group != group {
 				continue
 			}

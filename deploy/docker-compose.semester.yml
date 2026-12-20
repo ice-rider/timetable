@@ -1,0 +1,13 @@
+# Optional local pilot override. Set an absolute path to the reviewed private
+# semester JSON. Missing paths fail rather than creating a directory.
+services:
+  api:
+    environment:
+      TIMETABLE_SEMESTER_CONFIG: /run/timetable/semester.json
+    volumes:
+      - type: bind
+        source: ${TIMETABLE_SEMESTER_JSON:?Укажите абсолютный путь к локальному calendar.json}
+        target: /run/timetable/semester.json
+        read_only: true
+        bind:
+          create_host_path: false

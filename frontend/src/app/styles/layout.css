@@ -1,0 +1,116 @@
+.app {
+  min-height: 100vh;
+  --app-gutter: clamp(16px, 2.8vw, 44px);
+  --app-width: 1680px;
+  --app-header-height: 60px;
+}
+
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  border-bottom: 1px solid var(--schedule-border);
+  background: var(--schedule-surface);
+}
+
+.app-header-inner,
+.app-main {
+  width: 100%;
+  max-width: var(--app-width);
+  margin-inline: auto;
+  padding-inline: var(--app-gutter);
+}
+
+.app-header-inner {
+  display: flex;
+  align-items: center;
+  min-height: var(--app-header-height);
+  gap: clamp(16px, 3vw, 42px);
+}
+
+.app-title {
+  color: var(--schedule-text);
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  text-decoration: none;
+}
+
+.app-header nav {
+  display: flex;
+  align-items: stretch;
+  gap: clamp(12px, 2vw, 24px);
+  align-self: stretch;
+}
+
+.app-header nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--schedule-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: color 150ms ease;
+}
+
+.app-header nav a:hover,
+.app-header nav a[aria-current='page'] {
+  color: var(--schedule-brand);
+}
+
+.app-header nav a[aria-current='page'] {
+  box-shadow: inset 0 -2px var(--schedule-brand);
+}
+
+.app-main {
+  min-width: 0;
+  padding-block: 24px 48px;
+  scroll-margin-top: var(--app-header-height);
+}
+
+.app-skip-link {
+  position: fixed;
+  top: 6px;
+  left: var(--app-gutter);
+  z-index: 41;
+  padding: 10px 14px;
+  transform: translateY(-150%);
+  border-radius: 6px;
+  background: var(--schedule-brand);
+  color: white;
+}
+
+.app-skip-link:focus {
+  transform: none;
+}
+
+@media (max-width: 420px) {
+  .app {
+    --app-header-height: 52px;
+  }
+
+  .app-header-inner {
+    gap: 12px;
+  }
+
+  .app-title {
+    font-size: 15px;
+  }
+
+  .app-header nav a {
+    font-size: 12px;
+  }
+}
+
+@media print {
+  .app-header,
+  .app-skip-link {
+    display: none;
+  }
+
+  .app-main {
+    max-width: none;
+    padding: 0;
+  }
+}

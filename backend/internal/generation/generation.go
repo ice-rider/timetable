@@ -418,6 +418,11 @@ func (s *Service) Generate(
 				}
 			}
 		}
+		if parent != nil && parent.Semester != nil {
+			cfg.VUCUnassignedPolicy = parent.Semester.Config.VUCUnassignedPolicy
+		} else if cfg.VUCUnassignedPolicy == "" {
+			cfg.VUCUnassignedPolicy = engine.VUCReviewUnassigned
+		}
 		cfg.ExactStudyPeriod = cfg.ExactStudyPeriod || parent == nil || parent.Semester != nil && parent.Semester.Config.ExactStudyPeriod
 		allowLegacyRules := cfg.RuleVersion == 0
 		if cfg.RuleVersion == 0 {
@@ -493,6 +498,22 @@ func (s *Service) Generate(
 // a calendar seed does not silently reinterpret checkpoints from earlier
 // engine versions. prepareSearch still rejects any unmatched fingerprint.
 func checkpointCalendarConfig(p *engine.Problem, cfg engine.SemesterConfig, opt Options, allowLegacyRules, imported bool) engine.SemesterConfig {
+	reconciled := matchCheckpointCalendarConfig(p, cfg, opt, allowLegacyRules, imported)
+	if digest, err := inputDigest(p, &reconciled, opt); err == nil && digest == opt.Restore.Input {
+		return reconciled
+	}
+	if cfg.VUCUnassignedPolicy == engine.VUCReviewUnassigned {
+		legacy := cfg
+		legacy.VUCUnassignedPolicy = ""
+		candidate := matchCheckpointCalendarConfig(p, legacy, opt, allowLegacyRules, imported)
+		if digest, err := inputDigest(p, &candidate, opt); err == nil && digest == opt.Restore.Input {
+			return candidate
+		}
+	}
+	return cfg
+}
+
+func matchCheckpointCalendarConfig(p *engine.Problem, cfg engine.SemesterConfig, opt Options, allowLegacyRules, imported bool) engine.SemesterConfig {
 	if digest, err := inputDigest(p, &cfg, opt); err == nil && digest == opt.Restore.Input {
 		return cfg
 	}

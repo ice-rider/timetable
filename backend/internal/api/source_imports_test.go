@@ -78,6 +78,8 @@ func TestVUCDayPreviewRequiresExactGroupMatchAndVersionsRawNote(t *testing.T) {
 	a := newTestAPI(t)
 	base := seed.PortableFromDataset(seed.Build(), "Synthetic VUC")
 	first, second := base.Groups[0].Key, base.Groups[1].Key
+	// An existing explicit day stays assigned even when absent from a partial workbook.
+	base.Groups[2].VUCDay, base.Groups[2].VUCDayNote = "WE", "manually set"
 	book := syntheticEmploymentWorkbook(t, [][]string{
 		{"Группа", "День ВУЦ"},
 		{first, "Пн (первая смена)"},
@@ -91,6 +93,9 @@ func TestVUCDayPreviewRequiresExactGroupMatchAndVersionsRawNote(t *testing.T) {
 	a.must(200, "POST", "/api/dataset/vuc-days/preview", map[string]any{"workbook": book, "base": base}).decode(t, &result)
 	if !result.CanReplace || result.Dataset.Groups[0].VUCDay != "MO" || result.Dataset.Groups[0].VUCDayNote != "Пн (первая смена)" || result.Dataset.Groups[1].VUCDay != "TH" {
 		t.Fatalf("unexpected exact group day preview: can_replace=%v", result.CanReplace)
+	}
+	if result.Dataset.Groups[2].VUCDay != "WE" || result.Dataset.Groups[2].VUCDayNote != "manually set" {
+		t.Fatal("absence from a partial workbook erased an explicit base assignment")
 	}
 	if !slices.ContainsFunc(result.Dataset.SourceNotes, func(note string) bool { return strings.Contains(note, "SHA-256 источника:") }) {
 		t.Fatal("source workbook version digest was not preserved")

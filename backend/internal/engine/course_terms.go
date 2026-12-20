@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"slices"
 )
 
@@ -32,7 +33,7 @@ type CourseTermSummary struct {
 // has no draft surplus path, and 16-hour labs may form an alternating pair.
 func CourseTermEditable(kind, discipline string, semesterHours int) bool {
 	if semesterHours <= 0 || semesterHours%2 != 0 || kind == "curator" ||
-		isVUCDiscipline(discipline) || isPhysicalEducation(discipline) {
+		domain.IsVUCDiscipline(discipline) || isPhysicalEducation(discipline) {
 		return false
 	}
 	switch kind {

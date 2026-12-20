@@ -18,6 +18,7 @@ type SemesterConfig struct {
 	RuleVersion         int                               `json:"rule_version,omitempty"`
 	Weeks               []int                             `json:"weeks"`
 	FirstCycle          string                            `json:"first_cycle"`
+	VUCUnassignedPolicy string                            `json:"vuc_unassigned_policy,omitempty"`
 	VUCDay              string                            `json:"vuc_day,omitempty"`
 	SecondHalf          bool                              `json:"second_half,omitempty"`
 	GroupCalendars      map[string]calendar.GroupCalendar `json:"group_calendars,omitempty"`
@@ -111,9 +112,10 @@ func weekMask(weeks []int) (uint64, error) {
 	return mask, nil
 }
 
-func isVUCDiscipline(name string) bool {
-	return strings.EqualFold(strings.TrimSpace(name), "Основы военной подготовки")
-}
+const (
+	VUCReviewUnassigned          = "review"
+	VUCTreatNonFullTimeAsRegular = "non_full_time_regular"
+)
 
 func isPhysicalEducation(name string) bool {
 	return strings.EqualFold(strings.TrimSpace(name), "Физическая культура и спорт")
@@ -153,6 +155,9 @@ func spreadWeeks(weeks []int, count, offset int) Recurrence {
 
 func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 	groupVUCDays := hasGroupVUCDays(p)
+	if cfg.VUCUnassignedPolicy != "" && cfg.VUCUnassignedPolicy != VUCReviewUnassigned && cfg.VUCUnassignedPolicy != VUCTreatNonFullTimeAsRegular {
+		return nil, fmt.Errorf("unsupported VUC unassigned policy %q", cfg.VUCUnassignedPolicy)
+	}
 	if groupVUCDays {
 		// New dataset versions replace the former semester-wide VUC choice.
 		cfg.VUCDay = ""
@@ -243,6 +248,7 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 	type labParts struct{ one, two []int32 }
 	labs := map[labKey]labParts{}
 	var labOrder []labKey
+	vucWarned := map[domain.GroupID]bool{}
 	for _, item := range itemOrder {
 		list := byItem[item]
 		var reserve []int32
@@ -257,7 +263,59 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 			return nil, fmt.Errorf("curriculum item %d has draft reserves but no base occurrence", item)
 		}
 		first := &p.Lessons[list[0]]
-		if groupVUCDays && isVUCDiscipline(p.Disciplines[first.Discipline].Name) {
+		vuc := domain.IsVUCDiscipline(p.Disciplines[first.Discipline].Name)
+		if cfg.VUCUnassignedPolicy == "" { // Keep the historical saved occurrence definition.
+			vuc = strings.EqualFold(strings.TrimSpace(p.Disciplines[first.Discipline].Name), "Основы военной подготовки")
+		}
+		externalVUC := vuc && groupVUCDays
+		ordinaryNonFullTime := false
+		if vuc && cfg.VUCUnassignedPolicy != "" {
+			// Only whole, unambiguous audiences can be projected outside the solver.
+			// A declared day must not cause a shared curriculum item to disappear.
+			allGroups := map[domain.GroupID]Group{}
+			var groups []Group
+			for _, index := range list {
+				for _, unit := range p.Lessons[index].Units {
+					g := p.Groups[p.Units[unit].Group]
+					if _, seen := allGroups[g.ID]; !seen {
+						allGroups[g.ID] = g
+						groups = append(groups, g)
+					}
+				}
+			}
+			explicit := 0
+			day := ""
+			conflict, mixedForms := false, false
+			ordinaryNonFullTime = len(groups) > 0
+			for _, g := range groups {
+				mixedForms = mixedForms || g.StudyForm != groups[0].StudyForm
+				ordinaryNonFullTime = ordinaryNonFullTime && (g.StudyForm == "part_time" || g.StudyForm == "correspondence")
+				if g.VUCDay != "" {
+					explicit++
+					conflict = conflict || day != "" && g.VUCDay != day
+					day = g.VUCDay
+				}
+			}
+			ordinaryNonFullTime = ordinaryNonFullTime && explicit == 0 && !mixedForms
+			externalVUC = len(groups) > 0 && explicit == len(groups) && !conflict
+			if !externalVUC {
+				for _, g := range groups {
+					needsReview := conflict || mixedForms || explicit > 0 || !ordinaryNonFullTime || cfg.VUCUnassignedPolicy != VUCTreatNonFullTimeAsRegular
+					if needsReview && !vucWarned[g.ID] {
+						s.ReviewRequired = true
+						vucWarned[g.ID] = true
+						if conflict || mixedForms || explicit > 0 {
+							s.Warnings = append(s.Warnings, fmt.Sprintf("Группа %s: неоднозначный поток по ВУЦ; нагрузка сохранена, требуется сверка.", g.Name))
+						} else if ordinaryNonFullTime {
+							s.Warnings = append(s.Warnings, fmt.Sprintf("Группа %s: нет индивидуального дня ВУЦ; обычное размещение в черновике требует подтверждения.", g.Name))
+						} else {
+							s.Warnings = append(s.Warnings, fmt.Sprintf("Группа %s: не указан индивидуальный день ВУЦ; требуется ручная сверка.", g.Name))
+						}
+					}
+				}
+			}
+		}
+		if externalVUC {
 			if _, explicit := cfg.CourseTerms[item]; explicit {
 				return nil, fmt.Errorf("course term cannot modify external VUC item %d", item)
 			}
@@ -451,7 +509,7 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 			if groupVUCDays {
 				plan.Rules = append(plan.Rules, groupVUCDayRules(p, cfg, l)...)
 			}
-			if cfg.VUCDay != "" && isVUCDiscipline(p.Disciplines[l.Discipline].Name) &&
+			if cfg.VUCDay != "" && vuc && !ordinaryNonFullTime &&
 				!slices.ContainsFunc(plan.Rules, func(rule SlotRule) bool {
 					return rule.Item == l.Item && rule.Allow && slices.Contains(rule.Days, cfg.VUCDay)
 				}) {

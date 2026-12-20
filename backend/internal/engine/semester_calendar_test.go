@@ -255,3 +255,53 @@ func TestCalendarHolidayKeepsLoadWithoutInvalidDates(t *testing.T) {
 		}
 	}
 }
+
+func TestVUCPolicyPreservesUnresolvedAndMixedWorkload(t *testing.T) {
+	for _, tc := range []struct {
+		name, form1, day1, form2, day2, policy string
+		mixed, external, review                bool
+	}{
+		{"named day on correspondence", "correspondence", "TH", "", "", VUCReviewUnassigned, false, true, false},
+		{"ordinary unconfirmed", "part_time", "", "", "", VUCReviewUnassigned, false, false, true},
+		{"ordinary explicit policy", "correspondence", "", "", "", VUCTreatNonFullTimeAsRegular, false, false, false},
+		{"unknown full-time", "full_time", "", "", "", VUCTreatNonFullTimeAsRegular, false, false, true},
+		{"mixed day missing", "full_time", "MO", "correspondence", "", VUCTreatNonFullTimeAsRegular, true, false, true},
+		{"mixed contradictory days", "full_time", "MO", "correspondence", "TH", VUCTreatNonFullTimeAsRegular, true, false, true},
+		{"mixed same explicit day", "full_time", "MO", "correspondence", "MO", VUCReviewUnassigned, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := smallInput()
+			in.Groups[0].StudyForm, in.Groups[0].VUCDay = tc.form1, tc.day1
+			in.Groups[1].StudyForm, in.Groups[1].VUCDay = tc.form2, tc.day2
+			for i := range in.Lessons {
+				in.Lessons[i].SemesterHours = 2
+			}
+			in.Disciplines = append(in.Disciplines, Discipline{ID: 3, Name: " ОСНОВЫ\u00a0военной   подготовки "})
+			audience := domain.Audience{domain.WholeGroup(in.Groups[0].ID)}
+			if tc.mixed {
+				audience = append(audience, domain.WholeGroup(in.Groups[1].ID))
+			}
+			for _, id := range []domain.LessonID{5, 6} {
+				in.Lessons = append(in.Lessons, LessonInput{ID: id, Item: int64(id), Discipline: 3, Kind: "lecture", Teacher: 1, RoomType: "lecture", SemesterHours: 2, Audience: audience})
+			}
+			p := mustProblem(t, in)
+			s, err := BuildSemester(p, SemesterConfig{Weeks: []int{1, 2}, FirstCycle: "A", VUCUnassignedPolicy: tc.policy})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, i := range []int{4, 5} {
+				pl := s.Plans[i]
+				if tc.external != (pl.Duration == 0 && pl.EventKind == "external_vuc") || !tc.external && pl.Hours != 2 {
+					t.Fatalf("unexpected plan %+v", pl)
+				}
+			}
+			wantWarnings := 0
+			if tc.review {
+				wantWarnings = len(audience)
+			}
+			if s.ReviewRequired != tc.review || len(s.Warnings) != wantWarnings {
+				t.Fatalf("review=%v; warnings=%v", s.ReviewRequired, s.Warnings)
+			}
+		})
+	}
+}

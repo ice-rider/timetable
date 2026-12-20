@@ -52,12 +52,12 @@ var aliases = map[string][]string{
 	"floor":      {"этаж", "floor"},
 	"building":   {"корпус", "здание", "номер корпуса", "building"},
 	"number":     {"кабинет", "аудитория", "номер кабинета", "номер аудитории", "ауд", "room", "room number"},
-	"type":       {"тип", "тип аудитории", "тип кабинета", "type"},
+	"type":       {"тип", "тип аудитории", "тип кабинета", "тип учебного помещения", "type"},
 	"purpose":    {"назначение", "назначение аудитории", "purpose"},
 	"status":     {"состояние", "статус", "состояние аудитории", "status"},
 	"capacity":   {"вместимость", "количество мест", "мест", "capacity"},
 	"department": {"ответственное подразделение", "подразделение", "ответственная кафедра", "кафедра", "department"},
-	"equipment":  {"оснащение", "оборудование", "оборудованность", "equipment"},
+	"equipment":  {"оснащение", "оборудование", "оборудованность", "обеспечение", "equipment"},
 }
 
 // Parse scans each worksheet for the first row containing building and room-number headers,
@@ -101,7 +101,17 @@ func Parse(wb *sheet.Workbook) Result {
 		}
 		r.Eligible = r.Building != "" && r.Number != "" && r.Type != "" && r.Capacity != nil && r.StatusCode == "available"
 		if r.Building == "" || r.Number == "" || r.Type == "" {
-			out.Issues = append(out.Issues, Issue{r.Sheet, r.Row, "incomplete_room", "Не заполнен корпус, номер или тип аудитории"})
+			missing := make([]string, 0, 3)
+			if r.Building == "" {
+				missing = append(missing, "корпус")
+			}
+			if r.Number == "" {
+				missing = append(missing, "номер")
+			}
+			if r.Type == "" {
+				missing = append(missing, "тип аудитории")
+			}
+			out.Issues = append(out.Issues, Issue{r.Sheet, r.Row, "incomplete_room", "Не заполнено: " + strings.Join(missing, ", ")})
 		}
 		if r.Purpose == "" || r.Department == "" {
 			out.Issues = append(out.Issues, Issue{r.Sheet, r.Row, "incomplete_metadata", "Не заполнено назначение или ответственное подразделение"})
@@ -123,8 +133,15 @@ func Parse(wb *sheet.Workbook) Result {
 func findHeader(s *sheet.Sheet) (int, columns, bool) {
 	for row := 0; row <= s.MaxRow; row++ {
 		found := map[string]int{}
+		name, teachingType := -1, false
 		for col := 0; col <= s.MaxCol; col++ {
 			v := normalize(s.At(sheet.Pos{Row: row, Col: col}))
+			if v == "название" && name < 0 {
+				name = col
+			}
+			if v == "тип учебного помещения" {
+				teachingType = true
+			}
 			for field, names := range aliases {
 				for _, name := range names {
 					if v == normalize(name) {
@@ -137,6 +154,10 @@ func findHeader(s *sheet.Sheet) (int, columns, bool) {
 		}
 		building, hasBuilding := found["building"]
 		number, hasNumber := found["number"]
+		// "Название" is a room number only in the institutional catalogue schema.
+		if !hasNumber && name >= 0 && teachingType && column(found, "capacity") >= 0 && column(found, "status") >= 0 {
+			number, hasNumber = name, true
+		}
 		if hasBuilding && hasNumber {
 			return row, columns{
 				building: building, number: number, typ: column(found, "type"), purpose: column(found, "purpose"),
@@ -162,7 +183,7 @@ func parseRow(s *sheet.Sheet, row int, c columns) Room {
 	r.Type = at(s, row, c.typ)
 	r.Purpose = at(s, row, c.purpose)
 	r.Status = at(s, row, c.status)
-	r.StatusCode = statusCode(r.Status)
+	r.StatusCode = NormalizeStatus(r.Status)
 	r.CapacityRaw = at(s, row, c.capacity)
 	if n, err := strconv.Atoi(strings.TrimSpace(r.CapacityRaw)); err == nil && n > 0 {
 		r.Capacity = &n
@@ -185,13 +206,14 @@ func empty(r Room) bool {
 		r.CapacityRaw == "" && r.Department == "" && r.Equipment == ""
 }
 
-func statusCode(v string) string {
+// NormalizeStatus interprets both canonical and source room statuses.
+func NormalizeStatus(v string) string {
 	switch normalize(v) {
 	case "", "неизвестно", "неизвестен", "неизвестна", "не указано", "unknown":
 		return "unknown"
 	case "ремонт", "на ремонте", "в ремонте", "капитальный ремонт", "закрыта на ремонт", "repair":
 		return "repair"
-	case "доступна", "доступен", "рабочее", "рабочая", "исправна", "исправный", "исправная", "в эксплуатации", "эксплуатация", "available", "active":
+	case "доступна", "доступен", "рабочее", "рабочая", "исправна", "исправный", "исправная", "в эксплуатации", "эксплуатация", "эксплуатируется", "available", "active", "operational":
 		return "available"
 	case "недоступна", "недоступен", "не рабочая", "не работает", "закрыта", "закрыт", "не используется", "выведена из эксплуатации", "unavailable", "closed":
 		return "unavailable"

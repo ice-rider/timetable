@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -180,7 +181,10 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 			hardCount = hard.ConflictCount(hardViolations)
 			missingHours, surplusHours, _ = hard.SemesterWorkloadCoverage(sch)
 			courseTerms = sch.Semester.CourseTerms
-			warnings = append(warnings, sch.Semester.Warnings...)
+			warnings = distinctScheduleWarnings(p.Groups, warnings, sch.Semester.Warnings)
+		}
+		if sch.Semester == nil {
+			warnings = distinctScheduleWarnings(p.Groups, warnings)
 		}
 		if layerComplete != nil {
 			hardCount = hard.ConflictCount(hardViolations)
@@ -248,6 +252,40 @@ func weightsSnapshot(w soft.Weights) map[string]float64 {
 	out := make(map[string]float64, soft.NumCriteria)
 	for c := soft.Criterion(0); c < soft.NumCriteria; c++ {
 		out[c.Key()] = w[c]
+	}
+	return out
+}
+
+// A saved result and the rebuilt snapshot can both supply the same
+// diagnostic. Collapse duplicates without rewriting history in storage.
+func distinctScheduleWarnings(groups []engine.Group, warningLists ...[]string) []string {
+	names := make(map[int64]string, len(groups))
+	for _, group := range groups {
+		names[int64(group.ID)] = group.Name
+	}
+	seen := make(map[string]bool)
+	seenLegacyGroup := make(map[int64]bool)
+	var out []string
+	for _, warnings := range warningLists {
+		for _, warning := range warnings {
+			var groupID, itemID int64
+			const legacy = "VUC day missing for group %d in curriculum item %d"
+			if n, err := fmt.Sscanf(warning, legacy, &groupID, &itemID); err == nil && n == 2 && warning == fmt.Sprintf(legacy, groupID, itemID) {
+				if seenLegacyGroup[groupID] {
+					continue
+				}
+				seenLegacyGroup[groupID] = true
+				name := names[groupID]
+				if name == "" {
+					name = fmt.Sprint(groupID)
+				}
+				warning = fmt.Sprintf("ВУЦ: у группы %s в сохранённой версии не указан день; требуется сверка.", name)
+			}
+			if !seen[warning] {
+				seen[warning] = true
+				out = append(out, warning)
+			}
+		}
 	}
 	return out
 }

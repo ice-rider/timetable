@@ -1074,5 +1074,5 @@ func betterVUCCandidate(a, b VUCDayCandidate) bool {
 }
 
 func isVUCLessonName(name string) bool {
-	return strings.EqualFold(strings.TrimSpace(name), "Основы военной подготовки")
+	return domain.IsVUCDiscipline(name)
 }

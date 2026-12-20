@@ -43,11 +43,11 @@ func Parse(wb *sheet.Workbook) ([]Preference, []Issue) {
 		for row := 0; row <= min(s.MaxRow, 29); row++ {
 			group, when := -1, -1
 			for col := 0; col <= s.MaxCol; col++ {
-				label := strings.ToLower(strings.TrimSpace(s.At(sheet.Pos{Row: row, Col: col})))
+				label := strings.Join(strings.Fields(strings.ToLower(s.At(sheet.Pos{Row: row, Col: col}))), " ")
 				if strings.Contains(label, "групп") {
 					group = col
 				}
-				if strings.Contains(label, "офп") {
+				if strings.Contains(label, "офп") || strings.Contains(label, "общая физическая подготовка") {
 					when = col
 				}
 			}

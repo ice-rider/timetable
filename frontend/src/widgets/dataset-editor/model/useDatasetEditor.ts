@@ -30,7 +30,8 @@ export function useDatasetEditor(onImported: (counts: DatasetImportCounts) => vo
     building: '',
     name: '',
     type: 'lecture',
-    capacity: 60,
+    capacity: 0,
+    source_status: 'unknown',
   })
   const [item, setItem] = useState<CurriculumDraft>({
     discipline: '',
@@ -99,12 +100,16 @@ export function useDatasetEditor(onImported: (counts: DatasetImportCounts) => vo
 
   function addRoom(event: FormEvent) {
     event.preventDefault()
+    if (!Number.isSafeInteger(room.capacity) || room.capacity < 1) {
+      setError('Укажите подтверждённую вместимость аудитории целым положительным числом.')
+      return
+    }
     const key = `room-${dataset.rooms.length + 1}`
     updateDataset((current) => ({
       ...current,
       rooms: [...current.rooms, { ...room, key }],
     }))
-    setRoom((current) => ({ ...current, name: '' }))
+    setRoom((current) => ({ ...current, name: '', capacity: 0, source_status: 'unknown' }))
     setError('')
   }
 

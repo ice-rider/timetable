@@ -2,8 +2,9 @@ package engine
 
 import (
 	"fmt"
-	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"slices"
+
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 )
 
 const assumedCourseWeeks = 12

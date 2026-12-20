@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	roomingest "github.com/istu-pro-dev/timetable/backend/internal/ingest/rooms"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
@@ -226,18 +227,21 @@ func (s *server) deleteRoomType(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------- rooms
 
 type room struct {
-	ID         int64  `json:"id"`
-	BuildingID int64  `json:"building_id"`
-	Name       string `json:"name"`
-	RoomType   string `json:"room_type"`
-	Capacity   int32  `json:"capacity"`
+	ID                 int64  `json:"id"`
+	BuildingID         int64  `json:"building_id"`
+	Name               string `json:"name"`
+	RoomType           string `json:"room_type"`
+	Capacity           int32  `json:"capacity"`
+	SourceStatus       string `json:"source_status"`
+	SchedulingEligible bool   `json:"scheduling_eligible"`
 }
 
 type roomInput struct {
-	BuildingID int64  `json:"building_id"`
-	Name       string `json:"name"`
-	RoomType   string `json:"room_type"`
-	Capacity   int32  `json:"capacity"`
+	SourceStatus *string `json:"source_status"`
+	BuildingID   int64   `json:"building_id"`
+	Name         string  `json:"name"`
+	RoomType     string  `json:"room_type"`
+	Capacity     int32   `json:"capacity"`
 }
 
 func (in *roomInput) validate() error {
@@ -246,11 +250,18 @@ func (in *roomInput) validate() error {
 	v.text("name", &in.Name, 1, maxNameLen)
 	v.code("room_type", in.RoomType)
 	v.between("capacity", int64(in.Capacity), 1, maxCapacity)
+	if in.SourceStatus != nil {
+		normalized := roomingest.NormalizeStatus(*in.SourceStatus)
+		if normalized == "unknown" && strings.TrimSpace(*in.SourceStatus) != "" && !strings.EqualFold(strings.TrimSpace(*in.SourceStatus), "unknown") {
+			v.addf("source_status", "must be available, unavailable, repair, or unknown")
+		}
+		*in.SourceStatus = normalized
+	}
 	return v.err()
 }
 
 func toRoom(r db.Room) room {
-	return room{ID: r.ID, BuildingID: r.BuildingID, Name: r.Name, RoomType: r.RoomType, Capacity: r.Capacity}
+	return room{ID: r.ID, BuildingID: r.BuildingID, Name: r.Name, RoomType: r.RoomType, Capacity: r.Capacity, SourceStatus: roomingest.NormalizeStatus(r.SourceStatus), SchedulingEligible: roomingest.IsSchedulable(r.SourceStatus, int(r.Capacity))}
 }
 
 func (s *server) listRooms(w http.ResponseWriter, r *http.Request) {
@@ -294,6 +305,12 @@ func (s *server) createRoom(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
+			if in.SourceStatus != nil {
+				if err := q.SetRoomSource(ctx, db.SetRoomSourceParams{ID: rm.ID, SourceDepartment: rm.SourceDepartment, SourceFloor: rm.SourceFloor, SourceStatus: *in.SourceStatus}); err != nil {
+					return nil, err
+				}
+				rm.SourceStatus = *in.SourceStatus
+			}
 			out := toRoom(rm)
 			c.EntityID, c.After = idString(rm.ID), out
 			return out, nil
@@ -321,6 +338,12 @@ func (s *server) updateRoom(w http.ResponseWriter, r *http.Request) {
 			})
 			if err != nil {
 				return nil, err
+			}
+			if in.SourceStatus != nil {
+				if err := q.SetRoomSource(ctx, db.SetRoomSourceParams{ID: rm.ID, SourceDepartment: rm.SourceDepartment, SourceFloor: rm.SourceFloor, SourceStatus: *in.SourceStatus}); err != nil {
+					return nil, err
+				}
+				rm.SourceStatus = *in.SourceStatus
 			}
 			out := toRoom(rm)
 			c.Before, c.After = toRoom(before), out

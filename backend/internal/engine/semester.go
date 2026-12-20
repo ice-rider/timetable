@@ -15,6 +15,8 @@ import (
 // SemesterConfig is the reviewed local input for exact-week generation.
 // Rules can describe a teacher, a group, a curriculum item, or an intersection of them.
 type SemesterConfig struct {
+	ExternalPE          []ExternalPEInput                 `json:"external_pe,omitempty"`
+	PeriodTimes         []PeriodTime                      `json:"period_times,omitempty"`
 	RuleVersion         int                               `json:"rule_version,omitempty"`
 	Weeks               []int                             `json:"weeks"`
 	FirstCycle          string                            `json:"first_cycle"`
@@ -39,15 +41,17 @@ type SemesterConfig struct {
 type SlotRule struct {
 	Room      domain.RoomID `json:"room_id,omitempty"`
 	roomIndex int32
-	Teacher   domain.TeacherID `json:"teacher_id,omitempty"`
-	Group     domain.GroupID   `json:"group_id,omitempty"`
-	Item      int64            `json:"item_id,omitempty"`
-	Days      []string         `json:"days,omitempty"`
-	Periods   []uint8          `json:"periods,omitempty"`
-	Weeks     []int            `json:"weeks,omitempty"`
-	Policy    string           `json:"policy,omitempty"`
-	Exception bool             `json:"exception,omitempty"`
-	Allow     bool             `json:"allow"`
+	// groupVUCLock marks a dataset-wide reservation, not a configurable policy exception.
+	groupVUCLock bool
+	Teacher      domain.TeacherID `json:"teacher_id,omitempty"`
+	Group        domain.GroupID   `json:"group_id,omitempty"`
+	Item         int64            `json:"item_id,omitempty"`
+	Days         []string         `json:"days,omitempty"`
+	Periods      []uint8          `json:"periods,omitempty"`
+	Weeks        []int            `json:"weeks,omitempty"`
+	Policy       string           `json:"policy,omitempty"`
+	Exception    bool             `json:"exception,omitempty"`
+	Allow        bool             `json:"allow"`
 }
 
 type FixedLesson struct {
@@ -65,18 +69,19 @@ type Recurrence struct {
 }
 
 type LessonPlan struct {
-	DatedBlocks  map[[2]uint8]uint64
-	OccurrenceID domain.LessonID
-	SeriesID     int64
-	EventKind    string
-	Duration     uint8
-	Hours        int
-	Recurrence   []Recurrence
-	Partner      domain.LessonID
-	Fixed        *Assignment
-	LocationKind domain.LocationKind
-	Rules        []SlotRule
-	Rooms        []int32
+	ExternalPEOnHold bool
+	DatedBlocks      map[[2]uint8]uint64
+	OccurrenceID     domain.LessonID
+	SeriesID         int64
+	EventKind        string
+	Duration         uint8
+	Hours            int
+	Recurrence       []Recurrence
+	Partner          domain.LessonID
+	Fixed            *Assignment
+	LocationKind     domain.LocationKind
+	Rules            []SlotRule
+	Rooms            []int32
 }
 
 // LessonSeries groups stable lesson occurrence IDs under one source curriculum item.
@@ -89,6 +94,7 @@ type LessonSeries struct {
 }
 
 type Semester struct {
+	externalPE          map[int32]*externalPEPeriods
 	Config              SemesterConfig
 	Mask                uint64
 	Plans               []LessonPlan
@@ -112,6 +118,7 @@ func weekMask(weeks []int) (uint64, error) {
 	return mask, nil
 }
 
+// Policies for VUC workload without an explicit individual day.
 const (
 	VUCReviewUnassigned          = "review"
 	VUCTreatNonFullTimeAsRegular = "non_full_time_regular"
@@ -304,11 +311,12 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 					if needsReview && !vucWarned[g.ID] {
 						s.ReviewRequired = true
 						vucWarned[g.ID] = true
-						if conflict || mixedForms || explicit > 0 {
+						switch {
+						case conflict || mixedForms || explicit > 0:
 							s.Warnings = append(s.Warnings, fmt.Sprintf("Группа %s: неоднозначный поток по ВУЦ; нагрузка сохранена, требуется сверка.", g.Name))
-						} else if ordinaryNonFullTime {
+						case ordinaryNonFullTime:
 							s.Warnings = append(s.Warnings, fmt.Sprintf("Группа %s: нет индивидуального дня ВУЦ; обычное размещение в черновике требует подтверждения.", g.Name))
-						} else {
+						default:
 							s.Warnings = append(s.Warnings, fmt.Sprintf("Группа %s: не указан индивидуальный день ВУЦ; требуется ручная сверка.", g.Name))
 						}
 					}
@@ -629,6 +637,9 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 	if cfg.CalendarWeekSubsets && len(cfg.GroupCalendars) != 0 {
 		addCalendarRecurrences(p, s)
 	}
+	if err := s.buildExternalPE(p); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -649,7 +660,7 @@ func groupVUCDayRules(p *Problem, cfg SemesterConfig, lesson Lesson) []SlotRule 
 		if calendar, ok := cfg.GroupCalendars[group.CalendarKey]; ok {
 			weeks = calendar.Weeks
 		}
-		rules = append(rules, SlotRule{Group: group.ID, Days: []string{group.VUCDay}, Weeks: slices.Clone(weeks), Policy: "group-vuc-day"})
+		rules = append(rules, SlotRule{Group: group.ID, Days: []string{group.VUCDay}, Weeks: slices.Clone(weeks), Policy: "group-vuc-day", groupVUCLock: true})
 	}
 	return rules
 }
@@ -1035,6 +1046,9 @@ func (r SlotRule) matches(p *Problem, l Lesson) bool {
 // Allows checks each period in the block. Rules with Allow restrict the lesson
 // to the listed times. A rule scoped to particular weeks leaves other weeks free.
 func (l LessonPlan) Allows(a Assignment) bool {
+	if l.ExternalPEOnHold {
+		return false
+	}
 	if a.Slot.Day > domain.Saturday && l.Fixed == nil {
 		return false
 	}
@@ -1054,6 +1068,9 @@ func (l LessonPlan) Allows(a Assignment) bool {
 		for period := int(a.Slot.Period); period < int(a.Slot.Period)+a.Length(); period++ {
 			if r.matchesTime(a.Slot.Day, uint8(period)) == r.Allow {
 				continue
+			}
+			if r.groupVUCLock {
+				return false
 			}
 			for _, exception := range l.Rules {
 				if exception.Exception && (exception.Room == 0 || exception.roomIndex == a.Room) && exception.Policy == r.Policy && r.Policy != "" && exception.matchesTime(a.Slot.Day, uint8(period)) {

@@ -170,3 +170,87 @@ func TestCompilerKeepsAllowedWeekdayWhenFirstDateIsExcluded(t *testing.T) {
 		t.Fatalf("solver candidate fails independent hard check: %+v", issues)
 	}
 }
+
+func TestExternalPEUsesRealMinutesWeeksAndOldSnapshotStaysUnchanged(t *testing.T) {
+	in := fixture()
+	in.PeriodTimes = []engine.PeriodTime{{Period: 1, StartMinute: 500, EndMinute: 590}, {Period: 2, StartMinute: 600, EndMinute: 690}}
+	in.ExternalPE = []engine.ExternalPEInput{{SourceID: "synthetic", Day: domain.Monday, Weeks: 1, StartMinute: 589, EndMinute: 600, DeclaredPeriod: 2, Audience: domain.Audience{domain.WholeGroup(1)}}}
+	p, err := engine.NewProblem(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := engine.SemesterConfig{Weeks: []int{1}, FirstCycle: "A"}
+	old, err := Compile(t.Context(), p, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Semester.BlocksExternalPE(0, old.Tasks[0].Options[0].Assignments[0]) {
+		t.Fatal("old snapshot acquired new reservation")
+	}
+	engine.FreezeExternalPE(&cfg, p)
+	c, err := Compile(t.Context(), p, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range c.Tasks[0].Options {
+		a := x.Assignments[0]
+		if a.Slot.Day == domain.Monday && a.Slot.Period == 1 {
+			t.Fatal("external overlap survived compilation")
+		}
+	}
+	s := engine.NewSchedule(p)
+	s.Semester = c.Semester
+	plan := c.Semester.Plans[0]
+	a := plan.Assignment(domain.Slot{Day: domain.Monday, Period: 1}, 0, plan.Recurrence[0])
+	if reason := hard.SemesterPlacementIssue(s, 0, a); reason != "Пересечение с внешним занятием ОФП" {
+		t.Fatalf("wrong hard reason %q", reason)
+	}
+	a.Slot.Period = 2
+	if c.Semester.BlocksExternalPE(0, a) {
+		t.Fatal("event exactly ending at next bell blocks next period")
+	}
+	a.Slot.Period = 1
+	a.Weeks = 2
+	if c.Semester.BlocksExternalPE(0, a) {
+		t.Fatal("external event blocked unrelated exact week")
+	}
+	cfg.ExternalPE[0].Weeks = 0
+	tmp, err := Compile(t.Context(), p, cfg)
+	if err != nil || !tmp.Semester.ReviewRequired {
+		t.Fatalf("unresolved source weeks did not block readiness: %v", err)
+	}
+	if len(p.Lessons) != 1 || len(tmp.Tasks) != 1 {
+		t.Fatal("external event was counted as ordinary load")
+	}
+}
+
+func TestExternalPEHoldRetainsUnreconciledHours(t *testing.T) {
+	in := fixture()
+	in.Disciplines[0].Name = "Общая\tфизическая подготовка "
+	in.PeriodTimes = []engine.PeriodTime{{Period: 1, StartMinute: 500, EndMinute: 590}, {Period: 2, StartMinute: 600, EndMinute: 690}}
+	in.ExternalPE = []engine.ExternalPEInput{{SourceID: "synthetic", Day: domain.Monday, Weeks: 1, StartMinute: 589, EndMinute: 600, DeclaredPeriod: 2, Audience: domain.Audience{domain.WholeGroup(1)}}}
+	p, err := engine.NewProblem(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := engine.SemesterConfig{Weeks: []int{1}, FirstCycle: "A"}
+	engine.FreezeExternalPE(&cfg, p)
+	c, err := Compile(t.Context(), p, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := c.Semester.Plans[0]
+	if !plan.ExternalPEOnHold || !c.Semester.ReviewRequired || plan.Duration == 0 || len(c.Tasks[0].Options) != 0 {
+		t.Fatalf("expected held and still active: %+v", plan)
+	}
+	s := engine.NewSchedule(p)
+	s.Semester = c.Semester
+	m, _, n := hard.SemesterWorkloadCoverage(s)
+	if m != 2 || n != 1 {
+		t.Fatalf("held hours were lost or credited: missing=%d active=%d", m, n)
+	}
+	a := plan.Assignment(domain.Slot{Day: domain.Tuesday, Period: 1}, 0, plan.Recurrence[0])
+	if reason := hard.SemesterPlacementIssue(s, 0, a); !strings.Contains(reason, "оставлена на сверку") {
+		t.Fatalf("manual hard issue absent: %q", reason)
+	}
+}

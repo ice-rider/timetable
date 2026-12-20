@@ -8,6 +8,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 )
 
+// MissingDiagnostic reconciles uncovered academic hours for a semester layer.
 type MissingDiagnostic struct {
 	TotalHours int                      `json:"total_hours"`
 	Layer      engine.StudyFormLayer    `json:"layer,omitempty"`
@@ -15,17 +16,20 @@ type MissingDiagnostic struct {
 	ByReason   []MissingDiagnosticTotal `json:"by_reason"`
 }
 
+// MissingDiagnosticTotal aggregates uncovered hours for a diagnostic reason.
 type MissingDiagnosticTotal struct {
 	ReasonCode   string `json:"reason_code"`
 	MissingHours int    `json:"missing_hours"`
 }
 
+// MissingDiagnosticAudience describes a group or subgroup expected in an item.
 type MissingDiagnosticAudience struct {
 	Group    string `json:"group"`
 	Division string `json:"division,omitempty"`
 	Part     uint8  `json:"part,omitempty"`
 }
 
+// MissingDiagnosticItem describes the uncovered hours for a block or course term.
 type MissingDiagnosticItem struct {
 	Scope           string                      `json:"scope"`
 	LessonID        int64                       `json:"lesson_id,omitempty"`
@@ -109,7 +113,11 @@ func ExplainMissingHours(s *engine.Schedule, layer engine.StudyFormLayer, observ
 			if !ok {
 				l = -1
 			}
-			add("series", l, c.ItemID, h, "series_shortfall", "По учебной серии запланировано меньше часов, чем требуется по её учебному плану")
+			if l >= 0 && s.Semester.Plans[l].ExternalPEOnHold {
+				add("series", l, c.ItemID, h, "external_pe_reconciliation", externalPEReconciliation)
+			} else {
+				add("series", l, c.ItemID, h, "series_shortfall", "По учебной серии запланировано меньше часов, чем требуется по её учебному плану")
+			}
 		}
 	}
 	grouped := map[string]int{}
@@ -123,8 +131,13 @@ func ExplainMissingHours(s *engine.Schedule, layer engine.StudyFormLayer, observ
 	return out
 }
 
+const externalPEReconciliation = "ОФП уже есть во внешнем расписании; часы учебной нагрузки не зачтены без сверки, второе занятие не создаётся"
+
 func missingCode(s *engine.Schedule, l int32, observed bool) (string, string) {
 	p := s.Semester.Plans[l]
+	if p.ExternalPEOnHold {
+		return "external_pe_reconciliation", externalPEReconciliation
+	}
 	if s.LessonRequiresRoom(l) && len(p.Rooms) == 0 {
 		return "room_domain_empty", "Нет аудитории нужного типа, вместимости или оборудования"
 	}

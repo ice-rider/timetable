@@ -97,6 +97,10 @@ func candidates(ctx context.Context, s *engine.Schedule) ([]Task, error) {
 			task.Lessons[1], task.Count = j, 2
 			partner = s.Semester.Plans[j]
 		}
+		if plan.ExternalPEOnHold || task.Count == 2 && partner.ExternalPEOnHold {
+			tasks = append(tasks, task)
+			continue
+		}
 		for _, slot := range slots {
 			if slot.Day > domain.Saturday && !task.Fixed {
 				continue
@@ -146,7 +150,7 @@ func candidates(ctx context.Context, s *engine.Schedule) ([]Task, error) {
 
 func eligibleRooms(s *engine.Schedule, l int32, a engine.Assignment, fixed *int32) []int32 {
 	plan := s.Semester.Plans[l]
-	if s.CanSet(l, a) != nil {
+	if s.CanSet(l, a) != nil || s.Semester.BlocksExternalPE(l, a) {
 		return nil
 	}
 	cells := a.AvailabilityCells(s.P.Grid)

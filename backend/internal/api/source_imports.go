@@ -374,8 +374,10 @@ func (s *server) previewRoomWorkbook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parsed := roomingest.Parse(book)
+	warnings := make(map[string]int)
 	findings := make([]sourceImportFinding, 0, len(parsed.Issues)+len(parsed.Rooms))
 	for _, issue := range parsed.Issues {
+		warnings[issue.Code]++
 		findings = append(findings, sourceImportFinding{Sheet: issue.Sheet, Row: issue.Row, Code: issue.Code, Message: issue.Message, Status: "warning"})
 	}
 	buildingLabels := uniqueRoomValues(parsed.Rooms, func(row roomingest.Room) string { return row.Building })
@@ -428,6 +430,7 @@ func (s *server) previewRoomWorkbook(w http.ResponseWriter, r *http.Request) {
 			findings = append(findings, sourceImportFinding{Sheet: row.Sheet, Row: row.Row, Code: "room_type_mapping_required", Message: "Укажите соответствие типа аудитории справочнику набора.", Status: "unresolved"})
 		}
 	}
+	counts := map[string]any{"rows": len(parsed.Rooms), "eligible": eligible, "excluded": len(parsed.Rooms) - eligible, "warnings": warnings}
 	impact, err := s.currentReplacementImpact(r)
 	if err != nil {
 		s.writeError(w, err, opRead)
@@ -437,7 +440,7 @@ func (s *server) previewRoomWorkbook(w http.ResponseWriter, r *http.Request) {
 	if !canReplace {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"dataset": nil, "findings": findings, "source_buildings": buildingLabels, "source_room_types": typeLabels,
-			"can_replace": false, "replacement_impact": impact,
+			"can_replace": false, "replacement_impact": impact, "room_source_counts": counts,
 		})
 		return
 	}
@@ -462,7 +465,7 @@ func (s *server) previewRoomWorkbook(w http.ResponseWriter, r *http.Request) {
 	if hasUnresolvedImportFindings(findings) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"dataset": nil, "findings": findings, "source_buildings": buildingLabels, "source_room_types": typeLabels,
-			"can_replace": false, "replacement_impact": impact,
+			"can_replace": false, "replacement_impact": impact, "room_source_counts": counts,
 		})
 		return
 	}
@@ -511,7 +514,7 @@ func (s *server) previewRoomWorkbook(w http.ResponseWriter, r *http.Request) {
 	if hasUnresolvedImportFindings(findings) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"dataset": nil, "findings": findings, "source_buildings": buildingLabels, "source_room_types": typeLabels,
-			"can_replace": false, "replacement_impact": impact,
+			"can_replace": false, "replacement_impact": impact, "room_source_counts": counts,
 		})
 		return
 	}
@@ -523,13 +526,13 @@ func (s *server) previewRoomWorkbook(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"dataset":          nil,
 			"findings":         append(findings, sourceImportFinding{Code: "merged_dataset_invalid", Message: "Объединённый набор не прошёл проверку ссылок: " + err.Error(), Status: "unresolved"}),
-			"source_buildings": buildingLabels, "source_room_types": typeLabels, "can_replace": false, "replacement_impact": impact,
+			"source_buildings": buildingLabels, "source_room_types": typeLabels, "can_replace": false, "replacement_impact": impact, "room_source_counts": counts,
 		})
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"dataset": base, "findings": findings, "source_buildings": buildingLabels, "source_room_types": typeLabels,
-		"can_replace": true, "rooms_added": len(portable) - updated, "rooms_updated": updated, "replacement_impact": impact,
+		"can_replace": true, "rooms_added": len(portable) - updated, "rooms_updated": updated, "replacement_impact": impact, "room_source_counts": counts,
 	})
 }
 

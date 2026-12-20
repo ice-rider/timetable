@@ -34,6 +34,7 @@ type scheduleDetail struct {
 	CalendarsConfirmed    bool                       `json:"calendars_confirmed"`
 	SurplusHours          int                        `json:"surplus_hours,omitempty"`
 	CourseTerms           []engine.CourseTermSummary `json:"course_terms,omitempty"`
+	ExternalFacts         []scheduleExternalFact     `json:"external_facts,omitempty"`
 	MissingHours          int                        `json:"missing_hours"`
 	Warnings              []string                   `json:"warnings,omitempty"`
 	Layer                 engine.StudyFormLayer      `json:"layer,omitempty"`
@@ -202,7 +203,8 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 			CalendarsConfirmed: calendarsConfirmed,
 			MissingDiagnostics: hard.ExplainMissingHours(sch, layer, observedDiagnostics),
 			MissingHours:       missingHours, SurplusHours: surplusHours, CourseTerms: courseTerms, Warnings: warnings, Violations: edit.ConvertViolations(p, hardViolations),
-			ID: row.ID, Name: row.Name, CreatedAt: row.CreatedAt.Time,
+			ExternalFacts: scheduleExternalFacts(sch),
+			ID:            row.ID, Name: row.Name, CreatedAt: row.CreatedAt.Time,
 			Days: int(grid.Days), PeriodsPerDay: int(grid.PeriodsPerDay),
 			Periods: mapSlice(periodRows, toPeriod), Lessons: lessons, Placed: placed,
 			HardViolations:  hardCount,

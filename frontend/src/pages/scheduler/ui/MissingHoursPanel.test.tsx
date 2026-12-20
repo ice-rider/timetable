@@ -87,3 +87,19 @@ describe('MissingHoursPanel', () => {
     expect(screen.queryByText('Недобора часов нет')).toBeNull()
   })
 })
+
+it('does not report external OFP reconciliation as a missing classroom', () => {
+  render(
+    <MissingHoursPanel
+      breakdown={{
+        total_hours: 8,
+        by_reason: [{ reason_code: 'external_pe_reconciliation', missing_hours: 8 }],
+        items: [{ ...data.items[0]!, reason_code: 'external_pe_reconciliation' }],
+      }}
+    />,
+  )
+  expect(screen.getAllByText(/Внешняя ОФП есть.*вторая пара не создаётся/).length).toBeGreaterThan(
+    0,
+  )
+  expect(screen.queryByText('Не назначена аудитория')).not.toBeInTheDocument()
+})

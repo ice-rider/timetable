@@ -1,9 +1,10 @@
 package hard
 
 import (
+	"testing"
+
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
-	"testing"
 )
 
 func TestMissingDiagnosticDoesNotReuseObservationAfterDraftEdit(t *testing.T) {

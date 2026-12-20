@@ -436,11 +436,20 @@ func (s *Service) Generate(
 		if opt.Restore != nil {
 			cfg = checkpointCalendarConfig(p, cfg, opt, allowLegacyRules, importedCalendar)
 		}
+		if opt.Restore == nil {
+			engine.FreezeExternalPE(&cfg, p)
+		}
 		if err := s.prepareSearch(ctx, actor, p, &cfg, &opt); err != nil {
 			return Result{}, err
 		}
 		solved, err = solveSemester(ctx, p, cfg, opt, report)
 	} else {
+		if len(p.ExternalPE) > 0 {
+			return Result{}, fmt.Errorf("external PE requires exact-week generation")
+		}
+		if err := checkLegacyVUC(p); err != nil {
+			return Result{}, err
+		}
 		for _, teacher := range p.Teachers {
 			if len(teacher.DatedBlocks) > 0 {
 				return Result{}, fmt.Errorf("dated teacher availability requires exact-week generation")
@@ -579,6 +588,15 @@ func applyImportedCalendars(cfg *engine.SemesterConfig, p *engine.Problem) {
 	cfg.FirstCycle = firstCycle
 }
 
+var errLegacyVUC = errors.New("individual VUC days require exact-week generation")
+
+func checkLegacyVUC(p *engine.Problem) error {
+	if slices.ContainsFunc(p.Groups, func(g engine.Group) bool { return g.VUCDay != "" }) {
+		return errLegacyVUC
+	}
+	return nil
+}
+
 // Solve runs feasibility and optimization stages in memory, reporting the best-so-far result.
 //
 // Multistart: one job launches N independent solvers in goroutines (N = Options.Parallelism,
@@ -592,6 +610,12 @@ func applyImportedCalendars(cfg *engine.SemesterConfig, p *engine.Problem) {
 // Result.Cancelled reflects cancellation of the caller's context, not internal early stop.
 // Steps are summed across all solvers. With N=1 the result equals the single-solver output.
 func Solve(ctx context.Context, p *engine.Problem, opt Options, report func(Progress)) (*Solved, error) {
+	if len(p.ExternalPE) > 0 {
+		return nil, fmt.Errorf("external PE requires exact-week generation")
+	}
+	if err := checkLegacyVUC(p); err != nil {
+		return nil, err
+	}
 	if len(p.Lessons) == 0 {
 		return nil, ErrEmptyCurriculum
 	}

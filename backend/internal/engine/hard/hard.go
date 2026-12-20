@@ -473,6 +473,22 @@ func (c *checker) perLesson() {
 			}
 
 		}
+		if c.s.Semester == nil {
+			// Old weekly drafts lack an exact calendar; never let an edit
+			// add an ordinary class on an already recorded VUC weekday.
+			for _, u := range les.Units {
+				g := c.p.Units[u].Group
+				group := c.p.Groups[g]
+				if group.VUCDay == "" || group.VUCDay != a.Slot.Day.String() {
+					continue
+				}
+				c.add(Violation{
+					Rule: H4Availability, Lessons: []int32{l}, Kind: GroupResource, Resource: g, Slot: a.Slot,
+					Message: fmt.Sprintf("У группы %s день ВУЦ: %s (%s)", group.Name, when, name),
+				})
+				break
+			}
+		}
 		if !c.s.LessonRequiresRoom(l) {
 			continue
 		}

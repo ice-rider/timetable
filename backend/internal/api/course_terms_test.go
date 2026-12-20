@@ -27,7 +27,7 @@ func TestDatasetCourseEditorPinsSettingForNewScenariosAndForks(t *testing.T) {
 		ExactWeeks: true, SemesterWeeks: 2, TimeGrid: seed.PortableTimeGrid{Days: 6, PeriodsPerDay: 1},
 		Periods:         []seed.PortablePeriod{{Number: 1, Start: "08:30", End: "10:00"}},
 		Buildings:       []seed.PortableBuilding{{Key: "b", Name: "Building"}},
-		Rooms:           []seed.PortableRoom{{Key: "r", Building: "b", Name: "Room", Type: "lecture", Capacity: 40}},
+		Rooms:           []seed.PortableRoom{{Key: "r", Building: "b", Name: "Room", Type: "lecture", Capacity: 40, SourceStatus: "available"}},
 		RoomTypes:       []seed.PortableRoomType{{Code: "lecture", Name: "Lecture"}},
 		Teachers:        []seed.PortableTeacher{{Key: "t", FullName: "Synthetic Teacher"}},
 		Disciplines:     []seed.PortableDiscipline{{Key: "d", Name: "Synthetic subject"}},

@@ -24,7 +24,11 @@ ineligible until reconciliation. Empty equipment means no equipment.
 For the institutional catalogue, `Название` serves as the room identifier only when the same
 header also contains `Тип учебного помещения`, a capacity column and a status column.
 `Эксплуатируется` maps to `available` in both import and resource loading. A blank imported
-status remains unknown, whereas the database's blank source-status sentinel remains supported
-for manual catalog entries. A blank capacity is never given a default. Duplicate warnings
+status remains unknown, and so does a blank status on a manually created or legacy database row. A blank capacity is never given a default. Duplicate warnings
 are per source row, not per distinct key; duplicates receive that warning instead of further
 row-level field warnings.
+
+Only an explicit operational status and a positive recorded capacity pass the resource
+guard. Status must be verified at source; an estimated capacity in an older prototype or
+a room inferred from a historical schedule is not a substitute. The room API can record
+explicit status; changing other fields does not implicitly mark a room as available.

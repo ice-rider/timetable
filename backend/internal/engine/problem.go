@@ -28,6 +28,8 @@ const None int32 = -1
 // their requirements. Entities are addressed by dense int32 indices; the *ID fields keep the
 // database identifiers. A Problem is shared read-only by every Schedule and solver worker.
 type Problem struct {
+	ExternalPE        []ExternalPEInput
+	PeriodTimes       []PeriodTime
 	Grid              domain.Grid
 	Faculties         []domain.Faculty
 	Departments       []domain.Department
@@ -165,6 +167,8 @@ func (p *Problem) DivisionGroup(division int32) int32 {
 // Input describes a problem in terms of database identifiers. NewProblem validates it and
 // builds the indexed Problem.
 type Input struct {
+	ExternalPE        []ExternalPEInput
+	PeriodTimes       []PeriodTime
 	Grid              domain.Grid
 	Faculties         []domain.Faculty
 	Departments       []domain.Department
@@ -269,7 +273,7 @@ func NewProblem(in Input) (*Problem, error) {
 		subSizes:  map[domain.Member]int{},
 	}
 	steps := []func(Input) error{
-		b.addBuildings, b.addRooms, b.addTeachers, b.addGroups, b.addSubgroups, b.addDisciplines, b.addLessons,
+		b.addBuildings, b.addRooms, b.addTeachers, b.addGroups, b.addSubgroups, b.addDisciplines, b.addLessons, b.addExternalPE,
 	}
 	for _, step := range steps {
 		if err := step(in); err != nil {

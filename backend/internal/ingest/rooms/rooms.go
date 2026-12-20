@@ -99,7 +99,7 @@ func Parse(wb *sheet.Workbook) Result {
 			r.Eligible = false
 			continue
 		}
-		r.Eligible = r.Building != "" && r.Number != "" && r.Type != "" && r.Capacity != nil && r.StatusCode == "available"
+		r.Eligible = r.Building != "" && r.Number != "" && r.Type != "" && r.Capacity != nil && IsSchedulable(r.StatusCode, *r.Capacity)
 		if r.Building == "" || r.Number == "" || r.Type == "" {
 			missing := make([]string, 0, 3)
 			if r.Building == "" {
@@ -213,7 +213,7 @@ func NormalizeStatus(v string) string {
 		return "unknown"
 	case "ремонт", "на ремонте", "в ремонте", "капитальный ремонт", "закрыта на ремонт", "repair":
 		return "repair"
-	case "доступна", "доступен", "рабочее", "рабочая", "исправна", "исправный", "исправная", "в эксплуатации", "эксплуатация", "эксплуатируется", "available", "active", "operational":
+	case "в эксплуатации", "эксплуатация", "эксплуатируется", "available", "active", "operational":
 		return "available"
 	case "недоступна", "недоступен", "не рабочая", "не работает", "закрыта", "закрыт", "не используется", "выведена из эксплуатации", "unavailable", "closed":
 		return "unavailable"
@@ -244,4 +244,9 @@ func normalize(v string) string {
 
 func key(building, number string) string {
 	return fmt.Sprintf("%s\x00%s", normalize(building), normalize(number))
+}
+
+// IsSchedulable requires explicit operational status and a positive capacity.
+func IsSchedulable(status string, capacity int) bool {
+	return capacity > 0 && NormalizeStatus(status) == "available"
 }

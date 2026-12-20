@@ -1,3 +1,5 @@
+import type { ScheduleExternalFact } from '@/features/external-facts/model'
+
 export interface ScheduleCriterion {
   key: string
   title: string
@@ -43,6 +45,7 @@ export type MissingReasonCode =
   | 'search_cutoff'
   | 'missing_room'
   | 'series_shortfall'
+  | 'external_pe_reconciliation'
   | 'unknown'
 
 export interface MissingDiagnosticItem {
@@ -70,6 +73,7 @@ export interface MissingDiagnostics {
 }
 
 export interface Schedule {
+  external_facts?: ScheduleExternalFact[]
   id: number
   name: string
   created_at: string

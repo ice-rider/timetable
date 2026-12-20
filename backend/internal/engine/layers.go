@@ -123,7 +123,13 @@ func FilterStudyForms(p *Problem, forms ...string) (*Problem, error) {
 			RequiredEquipment: slices.Clone(lesson.RequiredEquipment), LocationKind: lesson.LocationKind, RoomType: lesson.RoomType,
 		})
 	}
-	return NewProblem(in)
+	filtered, err := NewProblem(in)
+	if err != nil {
+		return nil, err
+	}
+	filtered.ExternalPE = cloneExternalPE(p.ExternalPE)
+	filtered.PeriodTimes = slices.Clone(p.PeriodTimes)
+	return filtered, nil
 }
 
 func availabilityInput(grid domain.Grid, availability []Availability) []SlotAvailability {

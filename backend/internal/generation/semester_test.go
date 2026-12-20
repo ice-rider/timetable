@@ -65,7 +65,7 @@ func exactFixture() (*seed.Dataset, engine.SemesterConfig) {
 	d := &seed.Dataset{
 		Days: 6, PeriodsPerDay: 4, RoomTypes: []seed.RoomType{{Code: "lab", Name: "Labs"}},
 		Buildings: []seed.Building{{Name: "Building"}},
-		Rooms:     []seed.Room{{Name: "Room", Building: 0, Type: "lab", Capacity: 40}},
+		Rooms:     []seed.Room{{Name: "Room", Building: 0, Type: "lab", Capacity: 40, SourceStatus: "available"}},
 		Teachers:  []seed.Teacher{{FullName: "Teacher", ShortName: "T."}},
 		Groups:    []seed.Group{{Name: "G", Size: 20, Course: 1}, {Name: "H", Size: 20, Course: 1}},
 		Subgroups: []seed.Subgroup{

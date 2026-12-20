@@ -74,6 +74,18 @@ func TestGroupVUCWeekdayIsHardConstraintForManualPlacements(t *testing.T) {
 	if !slices.ContainsFunc(issues, func(issue Violation) bool { return issue.Rule == SemesterPlacement }) {
 		t.Fatalf("manual placement on group VUC day passed hard.Check: %+v", issues)
 	}
+
+	legacy := engine.NewSchedule(p)
+	blocked.Weeks = 0
+	if err := legacy.Set(0, blocked); err != nil {
+		t.Fatal(err)
+	}
+	issues = CheckInvolving(legacy, nil, 0)
+	if !slices.ContainsFunc(issues, func(issue Violation) bool {
+		return issue.Rule == H4Availability && issue.Kind == GroupResource
+	}) {
+		t.Fatalf("legacy draft edit on a recorded VUC day passed the hard check: %+v", issues)
+	}
 }
 
 func TestOutstandingLessonIDsIgnoreInactiveExactWeekProjections(t *testing.T) {

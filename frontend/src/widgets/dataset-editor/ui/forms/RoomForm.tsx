@@ -61,11 +61,26 @@ export function RoomForm({
             required
             type="number"
             min="1"
-            value={room.capacity}
+            step="1"
+            placeholder="Укажите число мест"
+            value={room.capacity || ''}
             onChange={(e) => setRoom({ ...room, capacity: Number(e.target.value) })}
           />
         </label>
       </div>
+      <label>
+        Статус аудитории
+        <select
+          value={room.source_status ?? 'unknown'}
+          onChange={(e) => setRoom({ ...room, source_status: e.target.value })}
+        >
+          <option value="unknown">Не подтверждён</option>
+          <option value="available">Эксплуатируется (подтверждено)</option>
+          <option value="repair">На ремонте</option>
+          <option value="unavailable">Недоступна</option>
+        </select>
+      </label>
+      <p>Аудитория без подтверждённого статуса эксплуатации не будет предложена для назначения.</p>
       <button className="primary-button" type="submit" disabled={!buildings.length}>
         Добавить аудиторию <span aria-hidden="true">＋</span>
       </button>

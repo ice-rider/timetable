@@ -36,6 +36,12 @@ func SemesterPlacementIssue(s *engine.Schedule, l int32, a engine.Assignment) st
 	if plan.Fixed != nil && a != *plan.Fixed {
 		return "Зафиксированное занятие перемещено"
 	}
+	if plan.ExternalPEOnHold {
+		return "ОФП оставлена на сверку с внешним расписанием; часы не засчитаны"
+	}
+	if s.Semester.BlocksExternalPE(l, a) {
+		return "Пересечение с внешним занятием ОФП"
+	}
 	if !plan.Allows(a) {
 		return "Слот запрещён правилами семестра"
 	}

@@ -129,7 +129,7 @@ func TestMCPLocalAgentReadsDomainAndCannotInterfereWithOtherOwners(t *testing.T)
 		ExactWeeks: true, SemesterWeeks: 2, TimeGrid: seed.PortableTimeGrid{Days: 5, PeriodsPerDay: 2},
 		Periods:         []seed.PortablePeriod{{Number: 1, Start: "08:30", End: "10:00"}, {Number: 2, Start: "10:10", End: "11:40"}},
 		Buildings:       []seed.PortableBuilding{{Key: "b", Name: "Building"}},
-		Rooms:           []seed.PortableRoom{{Key: "r", Building: "b", Name: "Room", Type: "lecture", Capacity: 40}},
+		Rooms:           []seed.PortableRoom{{Key: "r", Building: "b", Name: "Room", Type: "lecture", Capacity: 40, SourceStatus: "available"}},
 		RoomTypes:       []seed.PortableRoomType{{Code: "lecture", Name: "Lecture"}},
 		Teachers:        []seed.PortableTeacher{{Key: "t", FullName: "Synthetic Teacher"}},
 		Disciplines:     []seed.PortableDiscipline{{Key: "d", Name: "Synthetic subject"}},

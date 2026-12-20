@@ -206,6 +206,19 @@ func insert(ctx context.Context, q *db.Queries, d *Dataset) error {
 			return fmt.Errorf("external teacher availability: %w", err)
 		}
 	}
+	for _, pe := range d.ExternalPE {
+		ids := make([]int64, 0, len(pe.Teachers))
+		for _, teacher := range pe.Teachers {
+			ids = append(ids, teachers[teacher])
+		}
+		if err := q.AddExternalPE(ctx, db.ExternalPE{
+			SourceID: pe.SourceID, Sheet: pe.Sheet, Row: pe.Row, GroupID: groups[pe.Group],
+			Division: pe.Division, Part: int16(pe.Part), Day: int16(pe.Day), DeclaredPeriod: int16(pe.DeclaredPeriod),
+			StartMinute: int16(pe.StartMinute), EndMinute: int16(pe.EndMinute), Weeks: int64(pe.Weeks), TeacherIDs: ids,
+		}); err != nil {
+			return fmt.Errorf("external OFP block: %w", err)
+		}
+	}
 	for _, a := range d.RoomAvail {
 		if err := q.SetRoomAvailability(ctx, db.SetRoomAvailabilityParams{
 			RoomID: rooms[a.Room], Day: int16(a.Day), Period: int16(a.Period), Parity: a.Parity, Status: a.Status,

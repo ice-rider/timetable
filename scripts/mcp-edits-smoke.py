@@ -88,7 +88,7 @@ def main():
         "room_types": [{"code":"lecture", "name":"Lecture"}],
         "buildings": [{"key":"b", "name":"Building"}],
         "rooms": [{"key": f"r{i}", "name": f"Synthetic room {i}", "building":"b",
-                   "capacity": 25, "type": "lecture", "equipment": ["projector"] if i==1 else []} for i in range(1,4)],
+                   "capacity": 25, "type": "lecture", "source_status": "available", "equipment": ["projector"] if i==1 else []} for i in range(1,4)],
         "groups": [{"key":g, "size": 10, "course": 1, "study_form":"full_time"} for g in ["G1","G2"]],
         "subgroups": [],
         "teachers": [{"key":"T1", "full_name":"Teacher One"}, {"key":"T2", "full_name":"Teacher Two"}],

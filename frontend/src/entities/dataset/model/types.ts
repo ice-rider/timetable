@@ -1,3 +1,5 @@
+import type { PortableExternalPE } from '@/features/external-facts/model'
+
 export interface PortableDataset {
   format: 'timetable-dataset'
   version: 2
@@ -36,6 +38,7 @@ export interface PortableDataset {
   subgroups: { group: string; division: string; part: number; size: number }[]
   teachers: { key: string; full_name: string; short_name?: string }[]
   disciplines: { key: string; name: string }[]
+  external_pe?: PortableExternalPE[]
   external_teacher_blocks?: { teacher: string; day: number; period: number }[]
   teacher_availability?: {
     teacher: string

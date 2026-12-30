@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -52,9 +53,9 @@ func (s *server) importHistoryWorkbook(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid_request", "file is required")
 		return
 	}
-	defer f.Close()
 	data, err := io.ReadAll(f)
-	if err != nil {
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid_request", "cannot read workbook")
 		return
 	}
@@ -382,7 +383,7 @@ func (s *server) getHistoryMatch(w http.ResponseWriter, r *http.Request) {
 	var manual bool
 	var version int64
 	err = s.store.Pool().QueryRow(r.Context(), `SELECT historical_id,historical,activity_id,state,confidence,manual,dataset_version_id,provenance FROM historical_matches WHERE id=$1`, id).Scan(&historicalID, &historicalData, &activityID, &state, &confidence, &manual, &version, &provenance)
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "history match not found")
 		return
 	}
@@ -473,7 +474,7 @@ func (s *server) updateHistoryMatch(w http.ResponseWriter, r *http.Request) {
 	}
 	var historicalData json.RawMessage
 	err = tx.QueryRow(r.Context(), `SELECT historical FROM historical_matches WHERE id=$1 FOR UPDATE`, id).Scan(&historicalData)
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "history match not found")
 		return
 	}

@@ -22,6 +22,7 @@ bash scripts/start-local.sh
 
 - [Доработки, предыдущие результаты и план совместной приёмки](docs/dev/release-notes-pilot.md)
 - [Загрузка, перенос занятий и диагностика недобора в 0.2](docs/dev/dispatcher-ui-polish.md)
+- [Внешнее расписание ОФП и ВУЦ, проверка фонда аудиторий](docs/dev/external-source-reservations.md)
 - [Руководство диспетчера: проверка, резервная копия и восстановление](docs/dev/dispatcher-pilot.md)
 - [Воспроизводимые измерения производительности](docs/dev/semester-performance.md)
 - [Изолированная приёмка полной нагрузки](docs/dev/full-load-acceptance.md)

@@ -136,6 +136,7 @@ func (s *Schedule) Place(l int32, slot domain.Slot, room int32) error {
 	return s.Set(l, Assignment{Placed: true, Slot: slot, Room: room, Pinned: s.asg[l].Pinned})
 }
 
+// Set replaces a lesson's assignment and updates occupancy only after the new assignment passes CanSet.
 func (s *Schedule) Set(l int32, a Assignment) error {
 	if err := s.CanSet(l, a); err != nil {
 		return err
@@ -148,10 +149,12 @@ func (s *Schedule) Set(l int32, a Assignment) error {
 	return nil
 }
 
+// CanPlace checks whether a basic slot and room assignment is valid without changing the schedule.
 func (s *Schedule) CanPlace(l int32, slot domain.Slot, room int32) error {
 	return s.CanSet(l, Assignment{Placed: true, Slot: slot, Room: room})
 }
 
+// CanSet validates the assignment against the grid, room and calendar without checking other lessons for conflicts.
 func (s *Schedule) CanSet(l int32, a Assignment) error {
 	if !a.Placed {
 		return nil
@@ -191,11 +194,16 @@ func (s *Schedule) CanSet(l int32, a Assignment) error {
 	return nil
 }
 
+// AllWeeks selects every teaching week from 1 through 52.
 const AllWeeks uint64 = (1 << 52) - 1
+
+// OddWeeks selects odd-numbered teaching weeks from 1 through 51.
 const OddWeeks uint64 = AllWeeks & 0x5555555555555555
 
+// Length returns the duration in periods, defaulting to one when no duration was set.
 func (a Assignment) Length() int { return max(1, int(a.Duration)) }
 
+// WeekMask returns the explicit teaching weeks, or derives them from slot parity for a legacy assignment.
 func (a Assignment) WeekMask() uint64 {
 	if a.Weeks != 0 {
 		return a.Weeks
@@ -210,6 +218,7 @@ func (a Assignment) WeekMask() uint64 {
 	}
 }
 
+// TeachingWeeks lists explicitly assigned weeks in ascending order, starting at week one.
 func (a Assignment) TeachingWeeks() []int {
 	var weeks []int
 	for mask := a.Weeks; mask != 0; mask &= mask - 1 {
@@ -218,6 +227,7 @@ func (a Assignment) TeachingWeeks() []int {
 	return weeks
 }
 
+// Overlaps reports whether both assignments share a weekday, teaching week and period.
 func (a Assignment) Overlaps(b Assignment) bool {
 	return a.Slot.Day == b.Slot.Day && a.WeekMask()&b.WeekMask() != 0 &&
 		int(a.Slot.Period) < int(b.Slot.Period)+b.Length() &&

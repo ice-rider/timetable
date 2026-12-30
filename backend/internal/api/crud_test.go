@@ -234,6 +234,14 @@ func TestRoomTypesRoomsAvailability(t *testing.T) {
 	if rm.Name != "1a" || rm.Capacity != 12 {
 		t.Fatalf("room = %+v", rm)
 	}
+	if rm.SchedulingEligible || rm.SourceStatus != "unknown" {
+		t.Fatalf("unverified room became active: %+v", rm)
+	}
+	a.must(http.StatusOK, http.MethodPut, fmt.Sprintf("/api/rooms/%d", roomID),
+		map[string]any{"building_id": bID, "name": "1a", "room_type": "lab", "capacity": 12, "source_status": "Эксплуатируется"}).decode(t, &rm)
+	if !rm.SchedulingEligible || rm.SourceStatus != "available" {
+		t.Fatalf("explicit status was not saved: %+v", rm)
+	}
 	var rooms []room
 	a.must(http.StatusOK, http.MethodGet, fmt.Sprintf("/api/rooms?building_id=%d&room_type=lab", bID), nil).decode(t, &rooms)
 	if len(rooms) != 1 {

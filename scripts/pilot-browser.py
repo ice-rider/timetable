@@ -26,7 +26,7 @@ DATASET = {
     ],
     "room_types": [{"code": "lecture", "name": "Lecture"}],
     "buildings": [{"key": "b", "name": "Building"}],
-    "rooms": [{"key": "r", "building": "b", "name": "Room", "type": "lecture", "capacity": 40}],
+    "rooms": [{"key": "r", "building": "b", "name": "Room", "type": "lecture", "capacity": 40, "source_status": "available"}],
     "teachers": [{"key": "t", "full_name": "Synthetic Teacher"}],
     "disciplines": [{"key": "d", "name": "Synthetic subject"}],
     "subgroups": [],

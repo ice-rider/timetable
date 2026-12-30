@@ -19,6 +19,8 @@ import (
 // ErrNoTimeGrid is returned when the time grid has not been configured yet.
 var ErrNoTimeGrid = errors.New("time grid is not configured")
 
+var errAssignmentRoomNotInInput = errors.New("assignment room is not in timetable input")
+
 // LoadProblem reads reference data and lessons and builds the engine problem.
 func (s *Store) LoadProblem(ctx context.Context) (*engine.Problem, error) {
 	p, _, err := s.LoadActiveProblem(ctx)
@@ -26,6 +28,10 @@ func (s *Store) LoadProblem(ctx context.Context) (*engine.Problem, error) {
 }
 
 func (s *Store) loadInput(ctx context.Context) (engine.Input, error) {
+	return s.loadInputWithHistoricalRooms(ctx, false)
+}
+
+func (s *Store) loadInputWithHistoricalRooms(ctx context.Context, includeHistoricalRooms bool) (engine.Input, error) {
 	var in engine.Input
 	grid, err := s.GetTimeGrid(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -37,7 +43,9 @@ func (s *Store) loadInput(ctx context.Context) (engine.Input, error) {
 	in.Grid = domain.Grid{Days: uint8(grid.Days), PeriodsPerDay: uint8(grid.PeriodsPerDay)}
 
 	steps := []func(context.Context, *engine.Input) error{
-		s.loadOrganizations, s.loadBuildings, s.loadRooms, s.loadTeachers, s.loadGroups, s.loadDisciplines, s.loadLessons,
+		s.loadOrganizations, s.loadBuildings,
+		func(ctx context.Context, in *engine.Input) error { return s.loadRooms(ctx, in, includeHistoricalRooms) },
+		s.loadTeachers, s.loadGroups, s.loadDisciplines, s.loadLessons, s.loadExternalPE,
 	}
 	for _, step := range steps {
 		if err := step(ctx, &in); err != nil {
@@ -83,7 +91,7 @@ func (s *Store) loadBuildings(ctx context.Context, in *engine.Input) error {
 	return nil
 }
 
-func (s *Store) loadRooms(ctx context.Context, in *engine.Input) error {
+func (s *Store) loadRooms(ctx context.Context, in *engine.Input, includeHistoricalRooms bool) error {
 	rows, err := s.ListRoomDepartments(ctx)
 	if err != nil {
 		return fmt.Errorf("load rooms: %w", err)
@@ -101,7 +109,7 @@ func (s *Store) loadRooms(ctx context.Context, in *engine.Input) error {
 		byRoom[a.RoomID] = append(byRoom[a.RoomID], sa)
 	}
 	for _, r := range rows {
-		if !roomSourceStatusAllowsScheduling(r.SourceStatus) {
+		if !includeHistoricalRooms && !roomingest.IsSchedulable(r.SourceStatus, int(r.Capacity)) {
 			continue
 		}
 		in.Rooms = append(in.Rooms, engine.RoomInput{
@@ -111,13 +119,6 @@ func (s *Store) loadRooms(ctx context.Context, in *engine.Input) error {
 		})
 	}
 	return nil
-}
-
-// roomSourceStatusAllowsScheduling keeps explicitly unavailable source rooms out of the
-// engine candidate domain. Empty status remains valid for rooms created through the manual
-// catalog, which has no source-status field.
-func roomSourceStatusAllowsScheduling(status string) bool {
-	return strings.TrimSpace(status) == "" || roomingest.NormalizeStatus(status) == "available"
 }
 
 func (s *Store) loadTeachers(ctx context.Context, in *engine.Input) error {
@@ -341,7 +342,7 @@ func LoadSchedule(ctx context.Context, q *db.Queries, p *engine.Problem, schedul
 		if a.RoomID.Valid {
 			r, ok := p.RoomIndex(domain.RoomID(a.RoomID.Int64))
 			if !ok {
-				return nil, fmt.Errorf("assignment for unknown room %d", a.RoomID.Int64)
+				return nil, fmt.Errorf("%w: %d", errAssignmentRoomNotInInput, a.RoomID.Int64)
 			}
 			room = r
 		}
@@ -394,7 +395,7 @@ func restoreCompactedSchedule(sch *engine.Schedule, p *engine.Problem, raw []byt
 			var found bool
 			room, found = p.RoomIndex(domain.RoomID(*placement.RoomID))
 			if !found {
-				return fmt.Errorf("lesson %d references unknown room %d", id, *placement.RoomID)
+				return fmt.Errorf("lesson %d: %w: %d", id, errAssignmentRoomNotInInput, *placement.RoomID)
 			}
 		}
 		a := engine.Assignment{

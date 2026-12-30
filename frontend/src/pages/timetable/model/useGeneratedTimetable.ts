@@ -1,3 +1,4 @@
+import type { ScheduleExternalFact } from '@/features/external-facts/model'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { getSchedule, getScenarioDraft } from '@/entities/schedule'
@@ -18,7 +19,12 @@ export function useGeneratedTimetable(uploadFiles: (files: File[]) => Promise<vo
       : null
   const requested = params.get('generated') === '1' && scheduleParam === null
   const [attempt, setAttempt] = useState(0)
-  const [settled, setSettled] = useState<{ id: number; attempt: number; error?: string }>()
+  const [settled, setSettled] = useState<{
+    id: number
+    attempt: number
+    error?: string
+    externalFacts?: ScheduleExternalFact[]
+  }>()
   const settledCurrent = settled?.id === scheduleID && settled?.attempt === attempt
 
   const native = readNativeDraftHandoff(state, scheduleID)
@@ -70,7 +76,8 @@ export function useGeneratedTimetable(uploadFiles: (files: File[]) => Promise<vo
         await uploadFiles([
           new File([text], `schedule-${scheduleID}.ttx`, { type: 'application/x-ndjson' }),
         ])
-        if (!controller.signal.aborted) setSettled({ id: scheduleID, attempt })
+        if (!controller.signal.aborted)
+          setSettled({ id: scheduleID, attempt, externalFacts: schedule.external_facts })
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
@@ -112,6 +119,7 @@ export function useGeneratedTimetable(uploadFiles: (files: File[]) => Promise<vo
   }
   return {
     generatedFileMissing,
+    externalFacts: settledCurrent ? settled?.externalFacts : undefined,
     nativeDraft:
       native && nativeChecked?.key === nativeKey && nativeChecked.allowed ? native : undefined,
     draftEditorHref:

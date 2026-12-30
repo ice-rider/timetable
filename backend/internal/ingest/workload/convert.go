@@ -13,6 +13,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
+// RowReport records whether a source row was imported and which issues, if any, block replacement.
 type RowReport struct {
 	Sheet            string   `json:"sheet"`
 	Row              int      `json:"row"`
@@ -22,12 +23,14 @@ type RowReport struct {
 	Blocking         bool     `json:"blocking,omitempty"`
 }
 
+// Result pairs the proposed dataset with row diagnostics and its eligibility for replacement.
 type Result struct {
 	Dataset    seed.PortableDataset `json:"dataset"`
 	Rows       []RowReport          `json:"rows"`
 	CanReplace bool                 `json:"can_replace"`
 }
 
+// Options maps lesson kinds to room types and department names to dataset keys.
 type Options struct {
 	RoomTypes      map[db.LessonKind]string
 	DepartmentKeys map[string]string
@@ -46,6 +49,7 @@ type converter struct {
 
 var streamSuffix = regexp.MustCompile(`\s*\([^()]*\)\s*$`)
 
+// Convert rebuilds the workload-dependent parts of the base dataset and reports excluded or ambiguous rows.
 func Convert(wb *sheet.Workbook, base seed.PortableDataset, options Options) (Result, error) {
 	rows := readRows(wb)
 	if len(rows) == 0 {

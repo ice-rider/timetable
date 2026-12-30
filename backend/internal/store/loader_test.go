@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/domain"
@@ -37,6 +38,7 @@ func TestLoadProblemAndSchedule(t *testing.T) {
 	must(err)
 	lab, err := s.CreateRoom(ctx, db.CreateRoomParams{BuildingID: f.room.BuildingID, Name: "А-201", RoomType: "lab", Capacity: 15})
 	must(err)
+	must(s.SetRoomSource(ctx, db.SetRoomSourceParams{ID: lab.ID, SourceStatus: "available"}))
 	must(s.SetRoomAvailability(ctx, db.SetRoomAvailabilityParams{
 		RoomID: lab.ID, Day: 4, Period: 1, Parity: db.ParityEvery, Status: db.AvailabilityUnavailable,
 	}))
@@ -100,7 +102,7 @@ func TestLoadProblemExcludesExplicitlyInactiveRooms(t *testing.T) {
 	s := storetest.New(t)
 	ctx := t.Context()
 	f := newFixture(ctx, t, s.Queries)
-	statuses := []string{"repair", "unavailable", "unknown", "retired"}
+	statuses := []string{"", "repair", "unavailable", "unknown", "retired"}
 	var inactiveIDs []int64
 	for i, status := range statuses {
 		room, err := s.CreateRoom(ctx, db.CreateRoomParams{BuildingID: f.room.BuildingID, Name: fmt.Sprintf("inactive-%d", i), RoomType: "lecture", Capacity: 60})
@@ -116,7 +118,7 @@ func TestLoadProblemExcludesExplicitlyInactiveRooms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetRoomSource(ctx, db.SetRoomSourceParams{ID: available.ID, SourceStatus: "operational"}); err != nil {
+	if err := s.SetRoomSource(ctx, db.SetRoomSourceParams{ID: available.ID, SourceStatus: "Эксплуатируется"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,7 +127,7 @@ func TestLoadProblemExcludesExplicitlyInactiveRooms(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := p.RoomIndex(domain.RoomID(f.room.ID)); !ok {
-		t.Fatal("manually created room with no source status was dropped")
+		t.Fatal("fixture room with explicit status was dropped")
 	}
 	if _, ok := p.RoomIndex(domain.RoomID(available.ID)); !ok {
 		t.Fatal("explicitly operational room was dropped")
@@ -135,4 +137,39 @@ func TestLoadProblemExcludesExplicitlyInactiveRooms(t *testing.T) {
 			t.Errorf("inactive source room %d entered the solver domain", id)
 		}
 	}
+}
+
+func TestInvalidLegacyRoomIsReadOnlyHistoryNotActiveCandidate(t *testing.T) {
+	s := storetest.New(t)
+	ctx := t.Context()
+	f := newFixture(ctx, t, s.Queries)
+	if err := s.SetRoomSource(ctx, db.SetRoomSourceParams{ID: f.room.ID, SourceStatus: ""}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.LoadProblem(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.RoomIndex(domain.RoomID(f.room.ID)); ok {
+		t.Fatal("unverified room remains a scheduling candidate")
+	}
+	check := func(archived bool) {
+		t.Helper()
+		row, old, _, err := s.ReadSchedule(ctx, f.schedule.ID)
+		if err != nil || row.Archived != archived {
+			t.Fatalf("cannot read legacy schedule: archived=%t err=%v", row.Archived, err)
+		}
+		lesson, lok := old.P.LessonIndex(domain.LessonID(f.lesson.ID))
+		room, rok := old.P.RoomIndex(domain.RoomID(f.room.ID))
+		if !lok || !rok || old.Assignment(lesson).Room != room {
+			t.Fatal("historical placement lost its old room")
+		}
+	}
+	check(false)
+	if err := s.InTx(ctx, func(q *db.Queries, _ pgx.Tx) error {
+		return store.ArchiveWorkingSet(ctx, q, pgtype.Int8{})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
 }

@@ -14,12 +14,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Actor identifies a human, agent, or system participant in the run journal.
 type Actor struct {
 	Type        string `json:"type"`
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name,omitempty"`
 }
 
+// DatasetSummary contains available input counts; a nil field represents an unknown count, not zero.
 type DatasetSummary struct {
 	Groups          *int `json:"groups,omitempty"`
 	Teachers        *int `json:"teachers,omitempty"`
@@ -28,6 +30,7 @@ type DatasetSummary struct {
 	Lessons         *int `json:"lessons,omitempty"`
 }
 
+// Dataset identifies the dataset version used by a run and any available descriptive metadata.
 type Dataset struct {
 	ID             int64           `json:"id"`
 	AcademicPeriod string          `json:"academic_period,omitempty"`
@@ -35,6 +38,7 @@ type Dataset struct {
 	Summary        *DatasetSummary `json:"summary,omitempty"`
 }
 
+// Outcome summarizes placement completeness and constraint violations for a run's result.
 type Outcome struct {
 	Lessons        int     `json:"lessons"`
 	Placed         int     `json:"placed"`
@@ -43,6 +47,7 @@ type Outcome struct {
 	Ready          *bool   `json:"ready,omitempty"`
 }
 
+// Run is a journal view of one generation attempt, its inputs, lifecycle, and result.
 type Run struct {
 	ID                string             `json:"id"`
 	Name              string             `json:"name"`
@@ -74,6 +79,7 @@ type Run struct {
 	Outcome           *Outcome           `json:"outcome,omitempty"`
 }
 
+// Event records a timestamped change associated with a run or its scenario.
 type Event struct {
 	ID               string          `json:"id"`
 	Kind             string          `json:"kind"`
@@ -89,17 +95,20 @@ type Event struct {
 	Details          json.RawMessage `json:"details,omitempty"`
 }
 
+// Filter narrows the run list by scenario and selects a page before an optional run ID.
 type Filter struct {
 	ScenarioID int64
 	Before     string
 	Limit      int
 }
 
+// Page contains one page of runs and the cursor for the next page, if any.
 type Page struct {
 	Runs       []Run  `json:"runs"`
 	NextBefore string `json:"next_before,omitempty"`
 }
 
+// RunDetail pairs a run with a page of its events and a cursor for older events.
 type RunDetail struct {
 	Run              Run     `json:"run"`
 	Events           []Event `json:"events"`
@@ -107,6 +116,7 @@ type RunDetail struct {
 	NextEventsBefore string  `json:"next_events_before,omitempty"`
 }
 
+// ErrCursor means a pagination cursor does not identify a record in the selected scope.
 var ErrCursor = errors.New("unknown run pagination cursor")
 
 const runProjection = `
@@ -235,10 +245,12 @@ func List(ctx context.Context, st *store.Store, filter Filter) (Page, error) {
 	return page, nil
 }
 
+// Detail returns the run and its first page of events using the default page size.
 func Detail(ctx context.Context, st *store.Store, id string) (RunDetail, error) {
 	return DetailPage(ctx, st, id, "", 0)
 }
 
+// DetailPage returns the run and a bounded page of its events in chronological order.
 func DetailPage(ctx context.Context, st *store.Store, id, before string, limit int) (RunDetail, error) {
 	detail := RunDetail{Events: []Event{}}
 	run, err := readRun(st.Pool().QueryRow(ctx, runProjection+` WHERE j.id=$1`, id))

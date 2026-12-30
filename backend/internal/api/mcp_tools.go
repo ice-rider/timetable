@@ -30,15 +30,15 @@ const (
 	mcpReplyLimit = 384 << 10
 )
 
-func mcpInt(min, max int64) map[string]any {
-	return map[string]any{"type": "integer", "minimum": min, "maximum": max}
+func mcpInt(minimum, maximum int64) map[string]any {
+	return map[string]any{"type": "integer", "minimum": minimum, "maximum": maximum}
 }
 
 func mcpEnum(items ...string) map[string]any {
 	return map[string]any{"type": "string", "enum": items}
 }
 
-func mcpStr(max int64) map[string]any { return map[string]any{"type": "string", "maxLength": max} }
+func mcpStr(limit int64) map[string]any { return map[string]any{"type": "string", "maxLength": limit} }
 
 func mcpPage(fields mcpFields) mcpFields {
 	if fields == nil {
@@ -148,11 +148,11 @@ func mcpParseArgs(raw json.RawMessage, fields mcpFields, required []string) (mcp
 		case "integer":
 			var n int64
 			valid = json.Unmarshal(value, &n) == nil
-			if min, ok := field["minimum"].(int64); ok {
-				valid = valid && n >= min
+			if minimum, ok := field["minimum"].(int64); ok {
+				valid = valid && n >= minimum
 			}
-			if max, ok := field["maximum"].(int64); ok {
-				valid = valid && n <= max
+			if maximum, ok := field["maximum"].(int64); ok {
+				valid = valid && n <= maximum
 			}
 		case "string":
 			var valueStr string

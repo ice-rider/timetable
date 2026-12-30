@@ -14,8 +14,10 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/ingest/ttx"
 )
 
+// Format identifies the timetable layout detected in an archived worksheet.
 type Format string
 
+// Worksheet formats distinguish dated, compact, IE and weekly layouts from unrecognized sheets.
 const (
 	FormatDated   Format = "dated"
 	FormatCompact Format = "compact"
@@ -24,8 +26,10 @@ const (
 	FormatUnknown Format = "unknown"
 )
 
+// SheetStatus indicates whether a worksheet was parsed, skipped, or left for review.
 type SheetStatus string
 
+// Sheet statuses distinguish parsed sheets from those skipped or requiring manual review.
 const (
 	StatusParsed  SheetStatus = "parsed"
 	StatusReview  SheetStatus = "review"
@@ -56,6 +60,7 @@ type Entry struct {
 	Refs       []ttx.Ref  `json:"refs,omitempty"`
 }
 
+// SheetReport records the detected layout, parsing counts, and ambiguities for one worksheet.
 type SheetReport struct {
 	Sheet       string      `json:"sheet"`
 	Format      Format      `json:"format"`
@@ -65,6 +70,7 @@ type SheetReport struct {
 	Ambiguities []string    `json:"ambiguities,omitempty"`
 }
 
+// Result collects historical lessons alongside the inspection report for each worksheet.
 type Result struct {
 	Entries []Entry       `json:"entries,omitempty"`
 	Sheets  []SheetReport `json:"sheets"`

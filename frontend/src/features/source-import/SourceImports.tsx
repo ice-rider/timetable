@@ -10,6 +10,8 @@ import {
 import { ApiError, getJSON, postJSON, putJSON } from '@/shared/api'
 
 import { BulkSourceUpload } from './BulkSourceUpload'
+import { portablePERows } from '@/features/external-facts/model'
+import { ExternalFacts } from '@/features/external-facts/ExternalFacts'
 import type { ImportSource as Source } from './classifySources'
 type PreparedDataset = { dataset: PortableDataset; baseVersion?: number }
 type PreviewInput = { file: File; base: PortableDataset; baseVersion?: number }
@@ -45,6 +47,12 @@ type ReplacementImpact = {
   description: string
 }
 type RoomPreview = {
+  room_source_counts?: {
+    rows: number
+    eligible: number
+    excluded: number
+    warnings: Record<string, number>
+  }
   dataset: PortableDataset | null
   findings: SourceFinding[]
   source_buildings: string[]
@@ -186,14 +194,14 @@ const SOURCES: {
     id: 'vuc',
     title: 'Индивидуальные дни ВУЦ',
     description:
-      'Точное сопоставление групп с днями ВУЦ. Исходная пометка сохраняется в новой версии набора.',
+      'Точно сопоставляет группы с днями ВУЦ. День целиком закрыт для обычных пар; время занятий ВУЦ источник не задаёт.',
     mode: 'workbook',
   },
   {
     id: 'ofp',
     title: 'ОФП',
     description:
-      'Предпросмотр книги и замечаний. Результат применяется только после подтверждения замены набора.',
+      'Показывает исходное время и место ОФП перед активацией. «Зал» — внешнее место, а не аудитория для назначения.',
     mode: 'workbook',
   },
   {
@@ -223,6 +231,17 @@ function workbookBytes(file: File): Promise<string> {
   })
 }
 
+const ofpIssueLabel: Record<string, string> = {
+  weekly_recurrence_unconfirmed: 'Еженедельная отметка источника; фактические даты не подтверждены',
+  clock_differs_from_grid: 'Точное время отличается от сетки пар и сохранено без округления',
+  unmatched_workload:
+    'Внешнее занятие сохранено; соответствующая строка учебной нагрузки не найдена и требует сверки',
+  unmatched_group: 'Группа из книги не найдена в активном наборе',
+  outside_time_grid: 'Отметка не укладывается в сетку пар',
+  invalid_time: 'Не удалось прочитать исходное время',
+  ambiguous_attendance: 'Участники или строки заданы неоднозначно; требуется сверка',
+}
+
 function countsText(counts: ImportCounts) {
   return `${counts.groups} групп · ${counts.teachers} преподавателей · ${counts.rooms} аудиторий · ${counts.lessons} занятий`
 }
@@ -249,7 +268,7 @@ export function SourceImports({
   const [issues, setIssues] = useState<Partial<Record<Source, PreviewRow[]>>>({})
   const [messages, setMessages] = useState<Partial<Record<Source, string>>>({})
   const [period, setPeriod] = useState('')
-  const [disciplines, setDisciplines] = useState<string[]>([])
+  const [ofpRows, setOFPRows] = useState<NonNullable<PortableDataset['external_pe']>>([])
   const [prepared, setPrepared] = useState<Partial<Record<Source, PreparedDataset>>>({})
   const [councilFile, setCouncilFile] = useState<File>()
   const [councilSource, setCouncilSource] = useState('council-import')
@@ -271,6 +290,7 @@ export function SourceImports({
     buildings: [],
     types: [],
   })
+  const [roomCounts, setRoomCounts] = useState<RoomPreview['room_source_counts']>()
   const [roomFindings, setRoomFindings] = useState<SourceFinding[]>([])
   const [employmentFindings, setEmploymentFindings] = useState<SourceFinding[]>([])
   const [externalWindowFindings, setExternalWindowFindings] = useState<SourceFinding[]>([])
@@ -278,6 +298,7 @@ export function SourceImports({
   const [vucCorrections, setVUCCorrections] = useState<Record<string, VUCCorrection>>({})
   const [replacementImpact, setReplacementImpact] = useState<ReplacementImpact>()
   function startPreview(source: Source) {
+    if (source === 'ofp') setOFPRows([])
     setPrepared((current) => ({ ...current, [source]: undefined }))
     setMessages((current) => ({ ...current, [source]: 'Проверяем файл…' }))
   }
@@ -298,18 +319,21 @@ export function SourceImports({
           { workbook, base, room_types: roomTypes },
         )
       }
-      return postJSON<{ dataset: PortableDataset; issues: PreviewRow[] }>(
-        '/api/dataset/ofp/preview',
-        {
-          workbook,
-          dataset: base,
-          disciplines,
-        },
-      )
+      return postJSON<{
+        dataset: PortableDataset
+        issues: PreviewRow[]
+        can_replace: boolean
+        preview_external_pe?: PortableDataset['external_pe']
+      }>('/api/dataset/ofp/preview', {
+        workbook,
+        dataset: base,
+      })
     },
     onSuccess: (result, variables) => {
       const rows = 'rows' in result ? result.rows : result.issues
-      const canReplace = 'can_replace' in result ? result.can_replace : true
+      if ('issues' in result)
+        setOFPRows(result.preview_external_pe ?? result.dataset?.external_pe ?? [])
+      const canReplace = result.can_replace === true
       setPrepared((current) => ({
         ...current,
         [variables.source]: canReplace
@@ -321,7 +345,7 @@ export function SourceImports({
         ...current,
         [variables.source]: canReplace
           ? `Предпросмотр готов: ${rows.length} строк отчёта. Активные расписания останутся сохранёнными при замене.`
-          : `Требуют сверки ${rows.filter((row) => row.blocking).length} строк. Исправьте источник и повторите проверку.`,
+          : `Активация недоступна. Проверьте замечания, исправьте источник и повторите предпросмотр.`,
       }))
       void getJSON<ReplacementImpact>('/api/dataset/replacement-impact')
         .then(setReplacementImpact)
@@ -429,6 +453,7 @@ export function SourceImports({
         ),
       }))
       setRoomFindings(result.findings)
+      setRoomCounts(result.room_source_counts)
       setReplacementImpact(result.replacement_impact)
       setPrepared((current) => ({
         ...current,
@@ -637,6 +662,7 @@ export function SourceImports({
   })
 
   function assignFile(source: Source, file: File, appliedVersion?: number) {
+    if (source === 'ofp') setOFPRows([])
     setAppliedSources((current) => ({
       ...current,
       [source]: appliedVersion ? { file, version: appliedVersion } : undefined,
@@ -652,7 +678,10 @@ export function SourceImports({
     setFiles((current) => ({ ...current, [source]: file }))
     setPrepared((current) => ({ ...current, [source]: undefined }))
     setIssues((current) => ({ ...current, [source]: [] }))
-    if (source === 'rooms') setRoomFindings([])
+    if (source === 'rooms') {
+      setRoomFindings([])
+      setRoomCounts(undefined)
+    }
     if (source === 'employment') setEmploymentFindings([])
     if (source === 'external-windows') setExternalWindowFindings([])
     if (source === 'vuc') {
@@ -689,7 +718,7 @@ export function SourceImports({
   function selectBase(source: Source, base: PortableDataset, version?: number) {
     setBases((current) => ({ ...current, [source]: base }))
     setBaseVersions((current) => ({ ...current, [source]: version }))
-    if (source === 'ofp') setDisciplines(base.disciplines.map((item) => item.key))
+    if (source === 'ofp') setOFPRows([])
     setMessages((current) => ({
       ...current,
       [source]:
@@ -862,43 +891,24 @@ export function SourceImports({
                           </label>
                         </details>
                       )}
-                      {source.id === 'ofp' && base && (
-                        <fieldset>
-                          <legend>Дисциплины ОФП</legend>
-                          {base.disciplines.map((item) => (
-                            <label key={item.key}>
-                              <input
-                                type="checkbox"
-                                checked={disciplines.includes(item.key)}
-                                onChange={(event) => {
-                                  setDisciplines((current) =>
-                                    event.target.checked
-                                      ? [...current, item.key]
-                                      : current.filter((key) => key !== item.key),
-                                  )
-                                  setPrepared((current) => ({ ...current, ofp: undefined }))
-                                  setIssues((current) => ({ ...current, ofp: [] }))
-                                  setMessages((current) => ({
-                                    ...current,
-                                    ofp: 'Выбор дисциплин изменён. Выполните предпросмотр повторно.',
-                                  }))
-                                }}
-                              />{' '}
-                              {item.name}
-                            </label>
-                          ))}
-                        </fieldset>
+                      {source.id === 'ofp' && (
+                        <ExternalFacts
+                          title="Факты из книги ОФП"
+                          facts={portablePERows(
+                            ofpRows,
+                            new Set(
+                              rows
+                                .filter((row) => row.code === 'clock_differs_from_grid')
+                                .map((row) => `${row.sheet}:${row.row}`),
+                            ),
+                          )}
+                        />
                       )}
                       {['workload', 'ofp'].includes(source.id) && (
                         <>
                           <button
                             type="button"
-                            disabled={
-                              !file ||
-                              !base ||
-                              busy ||
-                              (source.id === 'ofp' && disciplines.length === 0)
-                            }
+                            disabled={!file || !base || busy}
                             onClick={() =>
                               preview.mutate({
                                 source: source.id,
@@ -981,6 +991,12 @@ export function SourceImports({
                           >
                             {previewRooms.isPending ? 'Проверяем…' : 'Предпросмотр аудиторий'}
                           </button>
+                          {roomCounts && (
+                            <p role="status">
+                              Строк в источнике: {roomCounts.rows} · пригодны для назначения:{' '}
+                              {roomCounts.eligible} · исключены: {roomCounts.excluded}.
+                            </p>
+                          )}
                           {roomFindings.length > 0 && (
                             <SourceFindingList
                               datasetEditorHref={datasetEditorHref}
@@ -1210,6 +1226,19 @@ export function SourceImports({
                                 </button>
                               </div>
                             )}
+                          {prepared.vuc && (
+                            <ExternalFacts
+                              title="Импортируемые дни ВУЦ"
+                              facts={prepared.vuc.dataset.groups
+                                .filter((group) => Boolean(group.vuc_day))
+                                .map((group) => ({
+                                  group: group.key,
+                                  label: 'ВУЦ',
+                                  weekday: group.vuc_day,
+                                  reason: 'Весь день; время не задано',
+                                }))}
+                            />
+                          )}
                           {vucFindings.length > 0 && (
                             <SourceFindingList
                               datasetEditorHref={datasetEditorHref}
@@ -1464,7 +1493,14 @@ export function SourceImports({
                                 {row.sheet ? `${row.sheet}, ` : ''}строка {row.row}
                               </a>{' '}
                               · {row.blocking && 'Требует сверки · '}
-                              {[row.status, row.code, ...(row.codes ?? [])]
+                              {[
+                                row.status,
+                                row.code &&
+                                  (source.id === 'ofp'
+                                    ? (ofpIssueLabel[row.code] ?? row.code)
+                                    : row.code),
+                                ...(row.codes ?? []),
+                              ]
                                 .filter(Boolean)
                                 .join(' · ') || 'Замечание'}{' '}
                               · <EditorLink href={datasetEditorHref} />{' '}

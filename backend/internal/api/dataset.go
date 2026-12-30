@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/istu-pro-dev/timetable/backend/internal/auth"
 	"github.com/istu-pro-dev/timetable/backend/internal/httpx"
@@ -203,19 +204,15 @@ func (s *server) previewOFP(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid_request", "Invalid OFP preview request.")
 		return
 	}
-	if len(in.Disciplines) == 0 {
-		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "Select the ordinary OFP discipline keys.")
-		return
-	}
-	known := make(map[string]bool)
-	for _, d := range in.Dataset.Disciplines {
-		known[d.Key] = true
-	}
-	for _, key := range in.Disciplines {
-		if !known[key] {
-			httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "Unknown discipline key.")
-			return
+	disciplines := physicaleducation.OrdinaryDisciplineKeys(in.Dataset)
+	if len(in.Disciplines) > 0 {
+		for _, key := range in.Disciplines {
+			if !slices.Contains(disciplines, key) {
+				httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "Select only an ordinary OFP discipline key.")
+				return
+			}
 		}
+		disciplines = in.Disciplines
 	}
 	book, err := sheet.Read(in.Workbook)
 	if err != nil {
@@ -227,13 +224,10 @@ func (s *server) previewOFP(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "No OFP timetable rows found.")
 		return
 	}
-	dataset, unmatched := physicaleducation.Apply(in.Dataset, in.Disciplines, prefs)
-	if _, err := dataset.ToDataset(); err != nil {
+	preview := physicaleducation.PreviewExact(in.Dataset, disciplines, prefs, issues)
+	if _, err := preview.Dataset.ToDataset(); err != nil {
 		httpx.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, struct {
-		Dataset seed.PortableDataset      `json:"dataset"`
-		Issues  []physicaleducation.Issue `json:"issues"`
-	}{dataset, append(append([]physicaleducation.Issue{}, issues...), unmatched...)})
+	httpx.WriteJSON(w, http.StatusOK, preview)
 }

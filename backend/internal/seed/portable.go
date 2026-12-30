@@ -37,6 +37,7 @@ type PortableDataset struct {
 	Teachers              []PortableTeacher              `json:"teachers"`
 	Disciplines           []PortableDiscipline           `json:"disciplines"`
 	TeacherAvail          []PortableTeacherAvailability  `json:"teacher_availability,omitempty"`
+	ExternalPE            []PortableExternalPE           `json:"external_pe,omitempty"`
 	ExternalTeacherBlocks []PortableExternalTeacherBlock `json:"external_teacher_blocks,omitempty"`
 	RoomAvail             []PortableRoomAvailability     `json:"room_availability,omitempty"`
 	CurriculumItems       []PortableCurriculumItem       `json:"curriculum_items"`
@@ -149,9 +150,10 @@ type PortableAudience struct {
 	Part     int    `json:"part,omitempty"`
 }
 
-// PortableCurriculumItem describes a subject's academic-hour load for one semester.
+// PreferredSlot identifies a preferred weekday and period in the portable dataset.
 type PreferredSlot = domain.PreferredSlot
 
+// PortableCurriculumItem describes a subject's academic-hour load for one semester.
 type PortableCurriculumItem struct {
 	PreferredSlots          []PreferredSlot    `json:"preferred_slots,omitempty"`
 	DisplayRoom             string             `json:"display_room,omitempty"`
@@ -324,6 +326,9 @@ func (p PortableDataset) ToDataset() (*Dataset, error) {
 			return nil, err
 		}
 		d.TeacherAvail = append(d.TeacherAvail, TeacherAvailability{Teacher: t, Day: v.Day, Period: v.Period, Parity: v.Parity, Status: v.Status})
+	}
+	if err := p.decodeExternalPE(d, groupIndex, subgroupIndex, teacherIndex); err != nil {
+		return nil, err
 	}
 	for _, v := range p.ExternalTeacherBlocks {
 		teacher, ok := teacherIndex[v.Teacher]
@@ -531,6 +536,7 @@ func PortableFromDataset(d *Dataset, name string) PortableDataset {
 			Parity: v.Parity, Status: v.Status,
 		})
 	}
+	p.encodeExternalPE(d)
 	for _, v := range d.ExternalTeacherBlocks {
 		p.ExternalTeacherBlocks = append(p.ExternalTeacherBlocks, PortableExternalTeacherBlock{Teacher: fmt.Sprintf("teacher-%d", v.Teacher+1), Day: v.Day, Period: v.Period})
 	}

@@ -344,6 +344,7 @@ func (m *jobManager) start(actor store.Actor, in generateInput) (jobView, error)
 		if in.RequestedLayer != "" && in.RequestedLayer != currentLayer {
 			return jobView{}, &apiError{http.StatusConflict, "run_state_changed", "Запрошенный слой больше не текущий."}
 		}
+		// The first full-time layer branches from the scenario root without a schedule parent.
 		if parent != nil {
 			in.parentScheduleID = *parent
 		}
@@ -356,9 +357,6 @@ func (m *jobManager) start(actor store.Actor, in generateInput) (jobView, error)
 			pinnedVUC = in.VUCVersionID
 		} else if pinnedVUC != nil {
 			in.vucVersionID = *pinnedVUC
-		}
-		if in.layer == "full_time" && parent == nil {
-			// The first layer branches from the scenario's root and has no schedule parent.
 		}
 		ownerTx, lockErr := m.ownSearch(context.Background(), id)
 		if lockErr != nil || ownerTx == nil {

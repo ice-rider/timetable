@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// Dataset activation is blocked while generation runs or teacher links and constraints still need reconciliation.
 var (
 	ErrRunningSearch      = errors.New("generation in progress")
 	ErrLinkedAccounts     = errors.New("account links require reconciliation")

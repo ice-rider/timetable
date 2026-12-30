@@ -13,7 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// ErrArchived indicates that a write targeted a read-only archived schedule.
 var ErrArchived = errors.New("archived schedule is read-only")
+
+// ErrDatasetChanged indicates that the active input changed during generation.
 var ErrDatasetChanged = errors.New("active dataset changed during generation")
 
 type inputSnapshot struct {
@@ -29,6 +32,21 @@ func currentSnapshot(ctx context.Context, q *db.Queries) (inputSnapshot, error) 
 	}
 	periods, err := q.ListPeriods(ctx)
 	return inputSnapshot{Input: in, Periods: periods}, err
+}
+
+// A legacy assignment may name a room whose operational status was never
+// confirmed. Preserve the historical reference without making that room a candidate.
+func historicalSnapshot(ctx context.Context, q *db.Queries) (inputSnapshot, error) {
+	in, err := (&Store{Queries: q}).loadInputWithHistoricalRooms(ctx, true)
+	if err != nil {
+		return inputSnapshot{}, err
+	}
+	periods, err := q.ListPeriods(ctx)
+	if err != nil {
+		return inputSnapshot{}, err
+	}
+	metadata, err := q.ProjectionMetadata(ctx)
+	return inputSnapshot{Input: in, Periods: periods, Metadata: metadata}, err
 }
 
 func snapshotForStorage(ctx context.Context, q *db.Queries) (inputSnapshot, error) {
@@ -88,6 +106,7 @@ func saveSnapshot(ctx context.Context, q *db.Queries, id int64, snap inputSnapsh
 	return q.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: id, Snapshot: data})
 }
 
+// SnapshotActiveInput validates the current scheduling input and stores its snapshot under the given dataset version.
 func SnapshotActiveInput(ctx context.Context, q *db.Queries, id int64) error {
 	snap, err := snapshotForStorage(ctx, q)
 	if err != nil {
@@ -109,6 +128,18 @@ func ArchiveWorkingSet(ctx context.Context, q *db.Queries, active pgtype.Int8) e
 	snap, err := snapshotForStorage(ctx, q)
 	if errors.Is(err, ErrNoTimeGrid) && len(ids) == 0 {
 		return nil
+	}
+	if err != nil {
+		return err
+	}
+	placements, err := archivePlacements(ctx, q, snap, ids)
+	if errors.Is(err, errAssignmentRoomNotInInput) {
+		// Only archival data can use this representation. The next active
+		// problem is built again through the strict room loader.
+		snap, err = historicalSnapshot(ctx, q)
+		if err == nil {
+			placements, err = archivePlacements(ctx, q, snap, ids)
+		}
 	}
 	if err != nil {
 		return err
@@ -141,22 +172,8 @@ func ArchiveWorkingSet(ctx context.Context, q *db.Queries, active pgtype.Int8) e
 		}
 		active = pgtype.Int8{Int64: id, Valid: true}
 	}
-	if len(ids) == 0 {
-		return nil
-	}
-	p, err := engine.NewProblem(snap.Input)
-	if err != nil {
-		return err
-	}
 	for _, id := range ids {
-		sch, err := LoadSchedule(ctx, q, p, id)
-		if err != nil {
-			return fmt.Errorf("archive schedule %d: %w", id, err)
-		}
-		data, err := json.Marshal(sch.Assignments())
-		if err != nil {
-			return err
-		}
+		data := placements[id]
 		if err = q.PutArchivedAssignments(ctx, db.PutArchivedAssignmentsParams{ScheduleID: id, Placements: data}); err != nil {
 			return err
 		}
@@ -165,6 +182,29 @@ func ArchiveWorkingSet(ctx context.Context, q *db.Queries, active pgtype.Int8) e
 		}
 	}
 	return nil
+}
+
+func archivePlacements(ctx context.Context, q *db.Queries, snap inputSnapshot, ids []int64) (map[int64][]byte, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	p, err := engine.NewProblem(snap.Input)
+	if err != nil {
+		return nil, err
+	}
+	placements := make(map[int64][]byte, len(ids))
+	for _, id := range ids {
+		sch, err := LoadSchedule(ctx, q, p, id)
+		if err != nil {
+			return nil, fmt.Errorf("archive schedule %d: %w", id, err)
+		}
+		raw, err := json.Marshal(sch.Assignments())
+		if err != nil {
+			return nil, err
+		}
+		placements[id] = raw
+	}
+	return placements, nil
 }
 
 // ReadSchedule takes a consistent read across the active/archive boundary.
@@ -193,6 +233,18 @@ func (s *Store) ReadSchedule(ctx context.Context, id int64) (row db.Schedule, sc
 		}
 		periods = snap.Periods
 		sch, e = LoadSchedule(ctx, q, p, id)
+		if !row.Archived && errors.Is(e, errAssignmentRoomNotInInput) {
+			snap, e = historicalSnapshot(ctx, q)
+			if e != nil {
+				return e
+			}
+			p, e = engine.NewProblem(snap.Input)
+			if e != nil {
+				return e
+			}
+			periods = snap.Periods
+			sch, e = LoadSchedule(ctx, q, p, id)
+		}
 		return e
 	})
 	return

@@ -1,3 +1,5 @@
+import { ExternalFacts } from '@/features/external-facts/ExternalFacts'
+import { externalScheduleRows } from '@/features/external-facts/model'
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import type { Schedule } from '@/entities/schedule'
@@ -123,6 +125,7 @@ export function SavedSchedule({
           визуализаторе.
         </p>
       )}
+      <ExternalFacts facts={externalScheduleRows(selected?.external_facts ?? [])} />
       {selected?.archived && (
         <p className="muted archived-schedule-notice" role="status">
           Архивное расписание · только просмотр. Его можно скачать или открыть в визуализаторе.

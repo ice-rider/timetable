@@ -11,11 +11,13 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 )
 
+// Candidate pairs the proposed times for a task with the eligible rooms for each lesson.
 type Candidate struct {
 	Assignments [2]engine.Assignment
 	Rooms       [2][]int32
 }
 
+// Task groups one lesson or an alternating pair with its available placement options.
 type Task struct {
 	Lessons [2]int32
 	Count   int
@@ -31,6 +33,7 @@ type CompiledProblem struct {
 	EmptyDomains []domain.LessonID
 }
 
+// Compile prepares semester search domains and reports lessons that have no candidate placements.
 func Compile(ctx context.Context, p *engine.Problem, cfg engine.SemesterConfig) (*CompiledProblem, error) {
 	semester, err := engine.BuildSemester(p, cfg)
 	if err != nil {
@@ -97,6 +100,10 @@ func candidates(ctx context.Context, s *engine.Schedule) ([]Task, error) {
 			task.Lessons[1], task.Count = j, 2
 			partner = s.Semester.Plans[j]
 		}
+		if plan.ExternalPEOnHold || task.Count == 2 && partner.ExternalPEOnHold {
+			tasks = append(tasks, task)
+			continue
+		}
 		for _, slot := range slots {
 			if slot.Day > domain.Saturday && !task.Fixed {
 				continue
@@ -146,7 +153,7 @@ func candidates(ctx context.Context, s *engine.Schedule) ([]Task, error) {
 
 func eligibleRooms(s *engine.Schedule, l int32, a engine.Assignment, fixed *int32) []int32 {
 	plan := s.Semester.Plans[l]
-	if s.CanSet(l, a) != nil {
+	if s.CanSet(l, a) != nil || s.Semester.BlocksExternalPE(l, a) {
 		return nil
 	}
 	cells := a.AvailabilityCells(s.P.Grid)

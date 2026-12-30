@@ -12,12 +12,14 @@ import (
 // StudyFormLayer identifies the cumulative audience of one generation layer.
 type StudyFormLayer string
 
+// Study-form layers progressively extend generation from full-time groups to all forms of study.
 const (
 	LayerFullTime            StudyFormLayer = "full_time"
 	LayerFullTimeAndPartTime StudyFormLayer = "full_time_part_time"
 	LayerAllForms            StudyFormLayer = "all_forms"
 )
 
+// Forms lists the study forms included in this layer and returns an error for an unknown layer.
 func (l StudyFormLayer) Forms() ([]string, error) {
 	switch l {
 	case LayerFullTime:
@@ -31,6 +33,7 @@ func (l StudyFormLayer) Forms() ([]string, error) {
 	}
 }
 
+// ErrNoLayerGroups indicates that the selected study forms contain no groups.
 var ErrNoLayerGroups = errors.New("study form layer contains no groups")
 
 // FilterStudyForms returns a new problem containing only groups in forms and the
@@ -123,7 +126,13 @@ func FilterStudyForms(p *Problem, forms ...string) (*Problem, error) {
 			RequiredEquipment: slices.Clone(lesson.RequiredEquipment), LocationKind: lesson.LocationKind, RoomType: lesson.RoomType,
 		})
 	}
-	return NewProblem(in)
+	filtered, err := NewProblem(in)
+	if err != nil {
+		return nil, err
+	}
+	filtered.ExternalPE = cloneExternalPE(p.ExternalPE)
+	filtered.PeriodTimes = slices.Clone(p.PeriodTimes)
+	return filtered, nil
 }
 
 func availabilityInput(grid domain.Grid, availability []Availability) []SlotAvailability {

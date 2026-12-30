@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 )
 
+// Supported MCP protocol revisions are negotiated at initialization; only the March 2025 revision allows batching.
 const (
 	Protocol20250326 = "2025-03-26"
 	Protocol20250618 = "2025-06-18"
@@ -53,12 +54,14 @@ type Content struct {
 	Text string `json:"text"`
 }
 
+// ToolResult carries a tool's content and distinguishes tool-reported failures from protocol errors.
 type ToolResult struct {
 	Content           []Content `json:"content"`
 	StructuredContent any       `json:"structuredContent,omitempty"`
 	IsError           bool      `json:"isError,omitempty"`
 }
 
+// TextResult wraps text as the sole content item in a successful tool result.
 func TextResult(text string) ToolResult {
 	return ToolResult{Content: []Content{{Type: "text", Text: text}}}
 }
@@ -83,6 +86,7 @@ type ToolAnnotations struct {
 	OpenWorld   bool `json:"openWorldHint"`
 }
 
+// Config supplies authentication, the tool registry, allowed origins, and the server identity.
 type Config struct {
 	Authenticate   func(context.Context, string) (Principal, error)
 	Tools          []Tool

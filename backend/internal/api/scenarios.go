@@ -303,7 +303,7 @@ func (s *server) advanceScenarioLayer(w http.ResponseWriter, r *http.Request) {
 		StoredScheduleID pgtype.Int8 `json:"-"`
 		Revision         int64       `json:"revision"`
 	}
-	err = s.store.InTx(r.Context(), func(q *db.Queries, tx pgx.Tx) error {
+	err = s.store.InTx(r.Context(), func(_ *db.Queries, tx pgx.Tx) error {
 		var owner int64
 		if err := tx.QueryRow(r.Context(), `SELECT st.current_layer,st.revision,sc.owner_id,st.vuc_version_id,st.active_job_id,st.parent_schedule_id,st.current_version_id FROM planning_layer_state st JOIN planning_scenarios sc ON sc.id=st.scenario_id WHERE st.scenario_id=$1 FOR UPDATE`, id).Scan(&state.CurrentLayer, &state.Revision, &owner, &state.VUCVersionID, &state.ActiveJobID, &state.StoredScheduleID, &state.CurrentVersionID); err != nil {
 			return err

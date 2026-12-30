@@ -1,3 +1,5 @@
+import { ExternalFacts } from '@/features/external-facts/ExternalFacts'
+import { externalScheduleRows, type ScheduleExternalFact } from '@/features/external-facts/model'
 import { useState, type Dispatch, type SetStateAction } from 'react'
 import { Link } from 'react-router'
 import type { MergedModel } from '../model/types.ts'
@@ -18,6 +20,7 @@ interface Props {
   errors: UploadError[]
   draftEditorHref?: string
   nativeDraft?: NativeDraftHandoff
+  externalFacts?: ScheduleExternalFact[]
   reset: () => void
   viewPreferences: ScheduleViewPreferences
   setViewPreferences: Dispatch<SetStateAction<ScheduleViewPreferences>>
@@ -30,6 +33,7 @@ export function TimetableWorkspace({
   errors,
   draftEditorHref,
   nativeDraft,
+  externalFacts = [],
   reset,
   viewPreferences,
   setViewPreferences,
@@ -100,6 +104,13 @@ export function TimetableWorkspace({
         teachingWeeks={teachingWeeks}
         actualWeek={actualWeek}
         setActualWeek={setActualWeek}
+      />
+      <ExternalFacts
+        facts={externalScheduleRows(
+          externalFacts,
+          view.screen === 'single-group' ? view.group : undefined,
+          actualWeek,
+        )}
       />
       <TimetableContent
         model={weekModel}

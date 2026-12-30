@@ -43,7 +43,7 @@ func TestSyntheticSemesterPersistedPhases(t *testing.T) {
 				data.Teachers = append(data.Teachers, seed.Teacher{FullName: label, ShortName: label})
 			}
 			for i := 1; i <= max(groups/4, 4); i++ {
-				data.Rooms = append(data.Rooms, seed.Room{Name: fmt.Sprintf("Room %d", i), Building: i % 2, Type: "seminar", Capacity: 32})
+				data.Rooms = append(data.Rooms, seed.Room{Name: fmt.Sprintf("Room %d", i), Building: i % 2, Type: "seminar", Capacity: 32, SourceStatus: "available"})
 			}
 			for i := 0; i < groups; i++ {
 				data.Groups = append(data.Groups, seed.Group{Name: fmt.Sprintf("Group %d", i+1), Size: 20, StudyForm: "full_time", CalendarKey: "synthetic", Course: i%4 + 1})

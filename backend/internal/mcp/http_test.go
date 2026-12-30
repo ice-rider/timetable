@@ -57,8 +57,8 @@ func exampleHandler(tb testing.TB, count *int) http.Handler {
 	return h
 }
 
-func postRequest(body string) *http.Request {
-	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+func postRequest(ctx context.Context, body string) *http.Request {
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer synthetic-secret")
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json, text/event-stream")
@@ -96,7 +96,7 @@ func TestStreamableHTTPNegotiationAndToolCall(t *testing.T) {
 	h := exampleHandler(t, &n)
 	for _, protocol := range []string{Protocol20250326, Protocol20250618, Protocol20251125, "unknown-version"} {
 		t.Run(protocol, func(t *testing.T) {
-			r := postRequest(strings.Replace(initRequest, Protocol20250618, protocol, 1))
+			r := postRequest(t.Context(), strings.Replace(initRequest, Protocol20250618, protocol, 1))
 			w := invoke(h, r)
 			requireCode(t, w, http.StatusOK)
 			var response struct {
@@ -121,18 +121,18 @@ func TestStreamableHTTPNegotiationAndToolCall(t *testing.T) {
 			}
 		})
 	}
-	w := invoke(h, postRequest(notifyRequest))
+	w := invoke(h, postRequest(t.Context(), notifyRequest))
 	requireCode(t, w, http.StatusAccepted)
 	if w.Body.Len() != 0 {
 		t.Fatalf("notification received response: %s", w.Body)
 	}
-	w = invoke(h, postRequest(listRequest))
+	w = invoke(h, postRequest(t.Context(), listRequest))
 	requireCode(t, w, http.StatusOK)
 	if !strings.Contains(w.Body.String(), `"inputSchema":{`) || strings.Contains(w.Body.String(), "synthetic-secret") {
 		t.Fatalf("invalid tool catalogue: %s", w.Body)
 	}
 	for _, protocol := range []string{Protocol20250326, Protocol20250618, Protocol20251125} {
-		r := postRequest(callRequest)
+		r := postRequest(t.Context(), callRequest)
 		r.Header.Set("MCP-Protocol-Version", protocol)
 		w := invoke(h, r)
 		requireCode(t, w, http.StatusOK)
@@ -173,7 +173,7 @@ func TestMCPRejectsBeforeToolDispatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			n := 0
 			h := exampleHandler(t, &n)
-			r := postRequest(callRequest)
+			r := postRequest(t.Context(), callRequest)
 			if tc.value == "" {
 				r.Header.Del(tc.header)
 			} else {
@@ -194,13 +194,13 @@ func TestMCPRejectsBeforeToolDispatch(t *testing.T) {
 	}
 	n := 0
 	h := exampleHandler(t, &n)
-	r := postRequest(callRequest)
+	r := postRequest(t.Context(), callRequest)
 	r.Header.Add("Authorization", "Bearer synthetic-secret")
 	requireCode(t, invoke(h, r), http.StatusUnauthorized)
-	r = postRequest(callRequest)
+	r = postRequest(t.Context(), callRequest)
 	r.Header.Set("Origin", "http://127.0.0.1:8080")
 	requireCode(t, invoke(h, r), http.StatusOK)
-	r = httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	r = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/mcp", nil)
 	r.Header.Set("Authorization", "Bearer synthetic-secret")
 	requireCode(t, invoke(h, r), http.StatusMethodNotAllowed)
 	if n != 1 {
@@ -224,17 +224,17 @@ func TestMCPBoundsAndJSONRPCFailures(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":0,"method":"tools/call","params":{"name":"unknown"}}`, "0", http.StatusOK, -32602},
 		{`{"jsonrpc":"2.0","id":0,"method":"tools/call","params":{"name":"example","arguments":[]}}`, "0", http.StatusOK, -32602},
 	} {
-		w := invoke(h, postRequest(tc.body))
+		w := invoke(h, postRequest(t.Context(), tc.body))
 		requireCode(t, w, tc.httpStatus)
 		requireRPCError(t, w, tc.jsonRPCCode, tc.id)
 	}
-	requireCode(t, invoke(h, postRequest(strings.Repeat("x", maxBody+1))), http.StatusRequestEntityTooLarge)
-	w := invoke(h, postRequest(`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"example","arguments":{"value":7}}}`))
+	requireCode(t, invoke(h, postRequest(t.Context(), strings.Repeat("x", maxBody+1))), http.StatusRequestEntityTooLarge)
+	w := invoke(h, postRequest(t.Context(), `{"jsonrpc":"2.0","method":"tools/call","params":{"name":"example","arguments":{"value":7}}}`))
 	requireCode(t, w, http.StatusAccepted)
 	if n != 0 || w.Body.Len() != 0 {
 		t.Fatal("notification executed a tool")
 	}
-	w = invoke(h, postRequest(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"example"}}`))
+	w = invoke(h, postRequest(t.Context(), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"example"}}`))
 	requireCode(t, w, http.StatusOK)
 	if !strings.Contains(w.Body.String(), `"isError":true`) || strings.Contains(w.Body.String(), "private") {
 		t.Fatalf("tool failure is not sanitized: %v", w.Body)
@@ -249,22 +249,22 @@ func TestMCPVersionsBatchRules(t *testing.T) {
 	n := 0
 	h := exampleHandler(t, &n)
 	batch := "[" + callRequest + "," + notifyRequest + "," + listRequest + "]"
-	r := postRequest(batch)
+	r := postRequest(t.Context(), batch)
 	r.Header.Set("MCP-Protocol-Version", Protocol20250618)
 	requireCode(t, invoke(h, r), http.StatusBadRequest)
-	w := invoke(h, postRequest("["+callRequest+","+initRequest+"]"))
+	w := invoke(h, postRequest(t.Context(), "["+callRequest+","+initRequest+"]"))
 	requireCode(t, w, http.StatusBadRequest)
 	if n != 0 {
 		t.Fatal("rejected batch invoked tool")
 	}
-	w = invoke(h, postRequest(batch))
+	w = invoke(h, postRequest(t.Context(), batch))
 	requireCode(t, w, http.StatusOK)
 	var out []rpcResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || len(out) != 2 || n != 1 {
 		t.Fatalf("bad legacy batch: %s (%v)", w.Body, err)
 	}
-	requireCode(t, invoke(h, postRequest("["+notifyRequest+"]")), http.StatusAccepted)
-	requireCode(t, invoke(h, postRequest("[]")), http.StatusBadRequest)
+	requireCode(t, invoke(h, postRequest(t.Context(), "["+notifyRequest+"]")), http.StatusAccepted)
+	requireCode(t, invoke(h, postRequest(t.Context(), "[]")), http.StatusBadRequest)
 }
 
 func TestMCPConfigurationAndRateLimit(t *testing.T) {
@@ -282,7 +282,7 @@ func TestMCPConfigurationAndRateLimit(t *testing.T) {
 	internal.rate.tokens = 0
 	internal.rate.last = time.Now()
 	internal.rate.mu.Unlock()
-	w := invoke(h, postRequest(callRequest))
+	w := invoke(h, postRequest(t.Context(), callRequest))
 	requireCode(t, w, http.StatusOK)
 	requireRPCError(t, w, -32000, `"42"`)
 	if n != 0 {

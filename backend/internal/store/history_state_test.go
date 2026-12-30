@@ -18,22 +18,22 @@ func TestPlanningVersionStateSnapshotsAndDeduplicates(t *testing.T) {
 	ctx := t.Context()
 	fixture := newFixture(ctx, t, s.Queries)
 
-	user, err := s.Queries.CreateUser(ctx, db.CreateUserParams{Login: "history-owner", PasswordHash: "synthetic", Role: db.UserRoleAdmin, DisplayName: "History Owner"})
+	user, err := s.CreateUser(ctx, db.CreateUserParams{Login: "history-owner", PasswordHash: "synthetic", Role: db.UserRoleAdmin, DisplayName: "History Owner"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile, err := s.Queries.CreateWeightProfile(ctx, db.CreateWeightProfileParams{Name: "history-profile", Weights: []byte(`{}`)})
+	profile, err := s.CreateWeightProfile(ctx, db.CreateWeightProfileParams{Name: "history-profile", Weights: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.EnsureAcademicPeriod(ctx, "history-test"); err != nil {
+	if err := s.EnsureAcademicPeriod(ctx, "history-test"); err != nil {
 		t.Fatal(err)
 	}
-	datasetID, err := s.Queries.CreateDatasetVersion(ctx, "history-test")
+	datasetID, err := s.CreateDatasetVersion(ctx, "history-test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: datasetID, Snapshot: []byte(`{}`)}); err != nil {
+	if err := s.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: datasetID, Snapshot: []byte(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	var scenarioID int64
@@ -41,7 +41,7 @@ func TestPlanningVersionStateSnapshotsAndDeduplicates(t *testing.T) {
 		VALUES($1,'history-test','History test',$2,$3,'{}',1) RETURNING id`, user.ID, datasetID, profile.ID).Scan(&scenarioID); err != nil {
 		t.Fatal(err)
 	}
-	rootID, err := s.Queries.CreateScenarioRoot(ctx, scenarioID)
+	rootID, err := s.CreateScenarioRoot(ctx, scenarioID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,17 +114,17 @@ func TestPlanningVersionStateSnapshotsAndDeduplicates(t *testing.T) {
 	if _, err := s.Pool().Exec(ctx, `UPDATE planning_state_records SET payload='{}' WHERE id=$1`, layerRecord); err == nil {
 		t.Fatal("immutable state record accepted an update")
 	}
-	calendarSchedule, err := s.Queries.CreateSchedule(ctx, "same placements, changed calendar")
+	calendarSchedule, err := s.CreateSchedule(ctx, "same placements, changed calendar")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.UpsertAssignment(ctx, db.UpsertAssignmentParams{
+	if err := s.UpsertAssignment(ctx, db.UpsertAssignmentParams{
 		ScheduleID: calendarSchedule.ID, LessonID: fixture.lesson.ID, Day: 1, Period: 3,
 		Parity: db.ParityEvery, RoomID: pgtype.Int8{Int64: fixture.room.ID, Valid: true},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.SetTeachingCalendar(ctx, db.SetTeachingCalendarParams{
+	if err := s.SetTeachingCalendar(ctx, db.SetTeachingCalendarParams{
 		ID: calendarSchedule.ID, TeachingCalendar: []byte(`{"Config":{"Weeks":[1,2],"FirstCycle":"B"}}`),
 	}); err != nil {
 		t.Fatal(err)
@@ -176,8 +176,8 @@ func TestPlanningStateDeltaRatioAndDepthBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for step := int16(1); step <= 21; step++ {
-		day := int16((step-1)/16 + 1)
-		period := int16((step-1)%16 + 1)
+		day := (step-1)/16 + 1
+		period := (step-1)%16 + 1
 		if _, err := s.Pool().Exec(ctx, `UPDATE assignments SET day=$2,period=$3 WHERE schedule_id=$1 AND lesson_id=$4`,
 			fixture.schedule.ID, day, period, fixture.lesson.ID); err != nil {
 			t.Fatal(err)
@@ -266,34 +266,34 @@ func createHistoryScenario(t *testing.T, s *store.Store, fixture fixture, suffix
 	t.Helper()
 	ctx := t.Context()
 	for seq := int16(2); seq <= int16(assignmentCount); seq++ {
-		lesson, err := s.Queries.CreateLesson(ctx, db.CreateLessonParams{CurriculumItemID: fixture.item.ID, Seq: seq})
+		lesson, err := s.CreateLesson(ctx, db.CreateLessonParams{CurriculumItemID: fixture.item.ID, Seq: seq})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Queries.UpsertAssignment(ctx, db.UpsertAssignmentParams{ScheduleID: fixture.schedule.ID, LessonID: lesson.ID,
+		if err := s.UpsertAssignment(ctx, db.UpsertAssignmentParams{ScheduleID: fixture.schedule.ID, LessonID: lesson.ID,
 			Day: 0, Period: seq, Parity: db.ParityEvery, RoomID: pgtype.Int8{Int64: fixture.room.ID, Valid: true}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.Queries.UpsertAssignment(ctx, db.UpsertAssignmentParams{ScheduleID: fixture.schedule.ID, LessonID: fixture.lesson.ID,
+	if err := s.UpsertAssignment(ctx, db.UpsertAssignmentParams{ScheduleID: fixture.schedule.ID, LessonID: fixture.lesson.ID,
 		Day: 0, Period: 1, Parity: db.ParityEvery, RoomID: pgtype.Int8{Int64: fixture.room.ID, Valid: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.EnsureAcademicPeriod(ctx, "history-"+suffix); err != nil {
+	if err := s.EnsureAcademicPeriod(ctx, "history-"+suffix); err != nil {
 		t.Fatal(err)
 	}
-	datasetID, err := s.Queries.CreateDatasetVersion(ctx, "history-"+suffix)
+	datasetID, err := s.CreateDatasetVersion(ctx, "history-"+suffix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: datasetID, Snapshot: []byte(`{}`)}); err != nil {
+	if err := s.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: datasetID, Snapshot: []byte(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	user, err := s.Queries.CreateUser(ctx, db.CreateUserParams{Login: "owner-" + suffix, PasswordHash: "synthetic", Role: db.UserRoleAdmin, DisplayName: "History Owner"})
+	user, err := s.CreateUser(ctx, db.CreateUserParams{Login: "owner-" + suffix, PasswordHash: "synthetic", Role: db.UserRoleAdmin, DisplayName: "History Owner"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile, err := s.Queries.CreateWeightProfile(ctx, db.CreateWeightProfileParams{Name: "profile-" + suffix, Weights: []byte(`{}`)})
+	profile, err := s.CreateWeightProfile(ctx, db.CreateWeightProfileParams{Name: "profile-" + suffix, Weights: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func createHistoryScenario(t *testing.T, s *store.Store, fixture fixture, suffix
 		VALUES($1,$2,$2,$3,$4,'{}',1) RETURNING id`, user.ID, "request-"+suffix, datasetID, profile.ID).Scan(&scenarioID); err != nil {
 		t.Fatal(err)
 	}
-	rootID, err = s.Queries.CreateScenarioRoot(ctx, scenarioID)
+	rootID, err = s.CreateScenarioRoot(ctx, scenarioID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,10 +312,10 @@ func TestCompactedHistoryRestoresScheduleAndProtectsCurrentLayer(t *testing.T) {
 	s := storetest.New(t)
 	ctx := t.Context()
 	fixture := newFixture(ctx, t, s.Queries)
-	if err := s.Queries.EnsureAcademicPeriod(ctx, "compaction-test"); err != nil {
+	if err := s.EnsureAcademicPeriod(ctx, "compaction-test"); err != nil {
 		t.Fatal(err)
 	}
-	datasetID, err := s.Queries.CreateDatasetVersion(ctx, "compaction-test")
+	datasetID, err := s.CreateDatasetVersion(ctx, "compaction-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,11 +325,11 @@ func TestCompactedHistoryRestoresScheduleAndProtectsCurrentLayer(t *testing.T) {
 	if _, err := s.Pool().Exec(ctx, `UPDATE schedules SET dataset_version_id=$2 WHERE id=$1`, fixture.schedule.ID, datasetID); err != nil {
 		t.Fatal(err)
 	}
-	user, err := s.Queries.CreateUser(ctx, db.CreateUserParams{Login: "compact-owner", PasswordHash: "synthetic", Role: db.UserRoleAdmin, DisplayName: "Compact Owner"})
+	user, err := s.CreateUser(ctx, db.CreateUserParams{Login: "compact-owner", PasswordHash: "synthetic", Role: db.UserRoleAdmin, DisplayName: "Compact Owner"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile, err := s.Queries.CreateWeightProfile(ctx, db.CreateWeightProfileParams{Name: "compact-profile", Weights: []byte(`{}`)})
+	profile, err := s.CreateWeightProfile(ctx, db.CreateWeightProfileParams{Name: "compact-profile", Weights: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestCompactedHistoryRestoresScheduleAndProtectsCurrentLayer(t *testing.T) {
 		VALUES($1,'compact-test','Compact test',$2,$3,'{}',1) RETURNING id`, user.ID, datasetID, profile.ID).Scan(&scenarioID); err != nil {
 		t.Fatal(err)
 	}
-	rootID, err := s.Queries.CreateScenarioRoot(ctx, scenarioID)
+	rootID, err := s.CreateScenarioRoot(ctx, scenarioID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,22 +397,22 @@ func TestArchivedPlanningStateSkipsUnplacedOccurrences(t *testing.T) {
 	s := storetest.New(t)
 	ctx := t.Context()
 	fixture := newFixture(ctx, t, s.Queries)
-	second, err := s.Queries.CreateLesson(ctx, db.CreateLessonParams{CurriculumItemID: fixture.item.ID, Seq: 2})
+	second, err := s.CreateLesson(ctx, db.CreateLessonParams{CurriculumItemID: fixture.item.ID, Seq: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, err := s.Queries.CreateUser(ctx, db.CreateUserParams{Login: "archived-history-owner", PasswordHash: "synthetic", Role: db.UserRoleAdmin, DisplayName: "Archived History Owner"})
+	user, err := s.CreateUser(ctx, db.CreateUserParams{Login: "archived-history-owner", PasswordHash: "synthetic", Role: db.UserRoleAdmin, DisplayName: "Archived History Owner"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile, err := s.Queries.CreateWeightProfile(ctx, db.CreateWeightProfileParams{Name: "archived-history-profile", Weights: []byte(`{}`)})
+	profile, err := s.CreateWeightProfile(ctx, db.CreateWeightProfileParams{Name: "archived-history-profile", Weights: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.EnsureAcademicPeriod(ctx, "archived-history-test"); err != nil {
+	if err := s.EnsureAcademicPeriod(ctx, "archived-history-test"); err != nil {
 		t.Fatal(err)
 	}
-	datasetID, err := s.Queries.CreateDatasetVersion(ctx, "archived-history-test")
+	datasetID, err := s.CreateDatasetVersion(ctx, "archived-history-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,10 +423,10 @@ func TestArchivedPlanningStateSkipsUnplacedOccurrences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: datasetID, Snapshot: snapshot}); err != nil {
+	if err := s.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: datasetID, Snapshot: snapshot}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.ArchiveSchedule(ctx, db.ArchiveScheduleParams{ID: fixture.schedule.ID, DatasetVersionID: pgtype.Int8{Int64: datasetID, Valid: true}}); err != nil {
+	if err := s.ArchiveSchedule(ctx, db.ArchiveScheduleParams{ID: fixture.schedule.ID, DatasetVersionID: pgtype.Int8{Int64: datasetID, Valid: true}}); err != nil {
 		t.Fatal(err)
 	}
 	placements := []engine.Assignment{
@@ -437,10 +437,10 @@ func TestArchivedPlanningStateSkipsUnplacedOccurrences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.PutArchivedAssignments(ctx, db.PutArchivedAssignmentsParams{ScheduleID: fixture.schedule.ID, Placements: archived}); err != nil {
+	if err := s.PutArchivedAssignments(ctx, db.PutArchivedAssignmentsParams{ScheduleID: fixture.schedule.ID, Placements: archived}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Queries.ClearActivePlacements(ctx); err != nil {
+	if err := s.ClearActivePlacements(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var scenarioID int64
@@ -448,7 +448,7 @@ func TestArchivedPlanningStateSkipsUnplacedOccurrences(t *testing.T) {
 		VALUES($1,'archived-history-test','Archived history',$2,$3,'{}',1) RETURNING id`, user.ID, datasetID, profile.ID).Scan(&scenarioID); err != nil {
 		t.Fatal(err)
 	}
-	rootID, err := s.Queries.CreateScenarioRoot(ctx, scenarioID)
+	rootID, err := s.CreateScenarioRoot(ctx, scenarioID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 )
 
+// Historical describes an imported timetable entry and the source cells from which it was read.
 type Historical struct {
 	ID         string      `json:"id"`
 	Format     string      `json:"format,omitempty"`
@@ -41,6 +42,7 @@ type SourceRef struct {
 	Column string `json:"column,omitempty"`
 }
 
+// Activity is a current curriculum lesson projected into the fields used for historical matching.
 type Activity struct {
 	ID         string   `json:"activity_id"`
 	Name       string   `json:"name"`
@@ -52,14 +54,17 @@ type Activity struct {
 	Teachers   []string `json:"teachers"`
 }
 
+// State distinguishes a proposed match from a confirmed link or an unmatched entry.
 type State string
 
+// Match states distinguish candidate links awaiting review from confirmed and unmatched entries.
 const (
 	Proposed  State = "proposed"
 	Confirmed State = "confirmed"
 	Unmatched State = "unmatched"
 )
 
+// Proposal records a historical entry's match state, candidate activity, and confidence.
 type Proposal struct {
 	HistoricalID string  `json:"historical_id"`
 	ActivityID   string  `json:"activity_id,omitempty"`

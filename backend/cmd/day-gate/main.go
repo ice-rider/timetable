@@ -52,13 +52,16 @@ type report struct {
 	FinalSoftPenalty    float64 `json:"final_soft_penalty"`
 }
 
-func main() {
+func main() { os.Exit(commandExitCode()) }
+
+func commandExitCode() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if err := run(ctx, os.Stdin, os.Stdout, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func run(ctx context.Context, input io.Reader, output io.Writer, args []string) error {

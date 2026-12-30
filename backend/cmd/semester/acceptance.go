@@ -28,8 +28,11 @@ func acceptanceDB(ctx context.Context) (*store.Store, func(), error) {
 	name := fmt.Sprintf("tt_accept_%x", rand.Text())
 	nameSQL := pgx.Identifier{name}.Sanitize()
 	if _, err := conn.Exec(ctx, "CREATE DATABASE "+nameSQL); err != nil {
-		conn.Close(ctx)
-		return nil, nil, errors.New("cannot allocate an isolated acceptance database")
+		allocationErr := errors.New("cannot allocate an isolated acceptance database")
+		if closeErr := conn.Close(ctx); closeErr != nil {
+			allocationErr = errors.Join(allocationErr, errors.New("cannot close the local PostgreSQL connection"))
+		}
+		return nil, nil, allocationErr
 	}
 	cleanup := func() {
 		end, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -56,5 +59,8 @@ func peakRSS() int64 {
 	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
 		return 0
 	}
-	return int64(usage.Maxrss)
+	return widenRSS(usage.Maxrss)
 }
+
+// Rusage.Maxrss is a native long: 32 bits on linux/386 and 64 bits on linux/amd64.
+func widenRSS[T ~int32 | ~int64](native T) int64 { return int64(native) }

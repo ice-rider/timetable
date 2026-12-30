@@ -25,6 +25,7 @@ type Meeting struct {
 	End          int
 }
 
+// Slot identifies a teaching period blocked by a council meeting on a specific date.
 type Slot struct {
 	Date   string
 	Period uint8

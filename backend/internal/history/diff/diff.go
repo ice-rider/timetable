@@ -57,12 +57,10 @@ func Compare(before, after []Placement) Result {
 		next, hasNext := b[id]
 		switch {
 		case !hadOld:
-			copy := next
-			out.Changes = append(out.Changes, Change{LessonID: id, Kind: "added", After: &copy})
+			out.Changes = append(out.Changes, Change{LessonID: id, Kind: "added", After: &next})
 			out.Added++
 		case !hasNext:
-			copy := old
-			out.Changes = append(out.Changes, Change{LessonID: id, Kind: "removed", Before: &copy})
+			out.Changes = append(out.Changes, Change{LessonID: id, Kind: "removed", Before: &old})
 			out.Removed++
 		default:
 			fields := changedFields(old, next)

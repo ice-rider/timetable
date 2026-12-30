@@ -43,6 +43,7 @@ type Dataset struct {
 	Disciplines           []string
 	TeacherAvail          []TeacherAvailability
 	ExternalTeacherBlocks []ExternalTeacherBlock
+	ExternalPE            []ExternalPE
 	RoomAvail             []RoomAvailability
 	Items                 []Item
 }
@@ -251,7 +252,7 @@ func (b *builder) rooms() {
 		{"Корпус В", "ул. Спортивная, 7"},
 	}
 	add := func(building int, name, typ string, capacity int) {
-		d.Rooms = append(d.Rooms, Room{Building: building, Name: name, Type: typ, Capacity: capacity})
+		d.Rooms = append(d.Rooms, Room{Building: building, Name: name, Type: typ, Capacity: capacity, SourceStatus: "available"})
 	}
 	add(0, "А-101", RoomLecture, 150)
 	add(0, "А-201", RoomLecture, 120)

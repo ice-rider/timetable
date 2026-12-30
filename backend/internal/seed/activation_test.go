@@ -26,7 +26,7 @@ func TestActivationRollsBackWorkingSetAndSchedule(t *testing.T) {
 	if schedule.DatasetVersionID.Valid || schedule.Archived {
 		t.Fatalf("fixture schedule unexpectedly versioned: %+v", schedule)
 	}
-	if err := st.Queries.UpsertAssignment(ctx, db.UpsertAssignmentParams{
+	if err := st.UpsertAssignment(ctx, db.UpsertAssignmentParams{
 		ScheduleID: schedule.ID, LessonID: 1, Day: 1, Period: 1,
 		Parity: db.ParityEvery, RoomID: pgtype.Int8{Int64: 1, Valid: true},
 	}); err != nil {
@@ -72,7 +72,7 @@ func TestActivationRollsBackWorkingSetAndSchedule(t *testing.T) {
 	if err := st.Pool().QueryRow(ctx, "SELECT dataset_version_id FROM active_dataset WHERE singleton").Scan(&afterActive); err != nil {
 		t.Fatal(err)
 	}
-	rolledBackSchedule, err := st.Queries.GetSchedule(ctx, schedule.ID)
+	rolledBackSchedule, err := st.GetSchedule(ctx, schedule.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestSeedReplacementRefusesImmutableScenarioHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Queries.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: versionID, Snapshot: []byte(`{}`)}); err != nil {
+	if err := st.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: versionID, Snapshot: []byte(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	user, err := st.CreateUser(ctx, db.CreateUserParams{Login: "history-seed-guard", PasswordHash: "synthetic", Role: db.UserRoleAdmin, DisplayName: "History Seed Guard"})
@@ -156,7 +156,7 @@ func TestSeedReplacementRefusesImmutableScenarioHistory(t *testing.T) {
 		SELECT $1,'seed-guard','Seed guard',$2,id,weights,11 FROM weight_profiles WHERE id=$3 RETURNING id`, user.ID, versionID, profileID).Scan(&scenarioID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Queries.CreateScenarioRoot(ctx, scenarioID); err != nil {
+	if _, err := st.CreateScenarioRoot(ctx, scenarioID); err != nil {
 		t.Fatal(err)
 	}
 	before := tableCounts(ctx, t, st)

@@ -38,7 +38,7 @@ func TestSyntheticPilotThreeForms(t *testing.T) {
 		ExactWeeks: true, SemesterWeeks: 2, TimeGrid: seed.PortableTimeGrid{Days: 6, PeriodsPerDay: 2},
 		Periods:     []seed.PortablePeriod{{Number: 1, Start: "17:20", End: "18:50"}, {Number: 2, Start: "19:00", End: "20:30"}},
 		Buildings:   []seed.PortableBuilding{{Key: "b", Name: "Building"}},
-		Rooms:       []seed.PortableRoom{{Key: "r", Building: "b", Name: "Room", Type: "lecture", Capacity: 40}},
+		Rooms:       []seed.PortableRoom{{Key: "r", Building: "b", Name: "Room", Type: "lecture", Capacity: 40, SourceStatus: "available"}},
 		RoomTypes:   []seed.PortableRoomType{{Code: "lecture", Name: "Lecture"}},
 		Teachers:    []seed.PortableTeacher{{Key: "t", FullName: "Synthetic Teacher"}, {Key: "t2", FullName: "Synthetic Co-teacher"}},
 		Disciplines: []seed.PortableDiscipline{{Key: "d", Name: "Synthetic subject"}},

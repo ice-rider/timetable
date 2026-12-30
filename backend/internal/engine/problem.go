@@ -28,6 +28,8 @@ const None int32 = -1
 // their requirements. Entities are addressed by dense int32 indices; the *ID fields keep the
 // database identifiers. A Problem is shared read-only by every Schedule and solver worker.
 type Problem struct {
+	ExternalPE        []ExternalPEInput
+	PeriodTimes       []PeriodTime
 	Grid              domain.Grid
 	Faculties         []domain.Faculty
 	Departments       []domain.Department
@@ -165,6 +167,8 @@ func (p *Problem) DivisionGroup(division int32) int32 {
 // Input describes a problem in terms of database identifiers. NewProblem validates it and
 // builds the indexed Problem.
 type Input struct {
+	ExternalPE        []ExternalPEInput
+	PeriodTimes       []PeriodTime
 	Grid              domain.Grid
 	Faculties         []domain.Faculty
 	Departments       []domain.Department
@@ -198,12 +202,13 @@ type RoomInput struct {
 	Avail          []SlotAvailability
 }
 
-// TeacherInput describes a teacher.
+// DatedTeacherBlock excludes one period on a specific calendar date for a teacher.
 type DatedTeacherBlock struct {
 	Date   string `json:"date"`
 	Period uint8  `json:"period"`
 }
 
+// TeacherInput supplies a teacher's identity, departments and recurring or date-specific availability.
 type TeacherInput struct {
 	DatedBlocks    []DatedTeacherBlock
 	ID             domain.TeacherID
@@ -269,7 +274,7 @@ func NewProblem(in Input) (*Problem, error) {
 		subSizes:  map[domain.Member]int{},
 	}
 	steps := []func(Input) error{
-		b.addBuildings, b.addRooms, b.addTeachers, b.addGroups, b.addSubgroups, b.addDisciplines, b.addLessons,
+		b.addBuildings, b.addRooms, b.addTeachers, b.addGroups, b.addSubgroups, b.addDisciplines, b.addLessons, b.addExternalPE,
 	}
 	for _, step := range steps {
 		if err := step(in); err != nil {
@@ -394,7 +399,7 @@ func (b *problemBuilder) addLessons(in Input) error {
 			return invalid("duplicate lesson %d", x.ID)
 		}
 		ids := x.TeacherIDs
-		if len(ids) == 0 && !(x.Kind == "curator" && x.Teacher == 0) {
+		if len(ids) == 0 && (x.Kind != "curator" || x.Teacher != 0) {
 			ids = []domain.TeacherID{x.Teacher}
 		} else if x.Teacher != 0 && x.Teacher != ids[0] {
 			return invalid("lesson %d: inconsistent first teacher", x.ID)

@@ -85,8 +85,9 @@ func run(logger *slog.Logger) error {
 	// Acquire both sockets before serving either handler. This also guarantees
 	// that a conflict between API/MCP ports cannot silently disable one.
 	listeners := make([]net.Listener, 0, len(servers))
+	var listenConfig net.ListenConfig
 	for _, server := range servers {
-		ln, err := net.Listen("tcp", server.Addr)
+		ln, err := listenConfig.Listen(ctx, "tcp", server.Addr)
 		if err != nil {
 			for _, opened := range listeners {
 				_ = opened.Close()
@@ -125,7 +126,8 @@ func mcpListenerConfig(addr string, containerBind bool, allowed string) ([]strin
 		return nil, nil
 	}
 	host, port, err := net.SplitHostPort(addr)
-	if err != nil || port == "" || (!net.ParseIP(host).IsLoopback() && !(containerBind && addr == "0.0.0.0:8081")) {
+	allowedBind := net.ParseIP(host).IsLoopback() || containerBind && addr == "0.0.0.0:8081"
+	if err != nil || port == "" || !allowedBind {
 		return nil, errors.New("MCP_HTTP_ADDR must be a numeric loopback address, e.g. 127.0.0.1:8081; use the local Docker Compose override for containers")
 	}
 	var origins []string

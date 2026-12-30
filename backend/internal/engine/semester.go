@@ -15,6 +15,8 @@ import (
 // SemesterConfig is the reviewed local input for exact-week generation.
 // Rules can describe a teacher, a group, a curriculum item, or an intersection of them.
 type SemesterConfig struct {
+	ExternalPE          []ExternalPEInput                 `json:"external_pe,omitempty"`
+	PeriodTimes         []PeriodTime                      `json:"period_times,omitempty"`
 	RuleVersion         int                               `json:"rule_version,omitempty"`
 	Weeks               []int                             `json:"weeks"`
 	FirstCycle          string                            `json:"first_cycle"`
@@ -36,20 +38,24 @@ type SemesterConfig struct {
 	StandaloneLabs      []int64                           `json:"standalone_labs,omitempty"`
 }
 
+// SlotRule allows or excludes slots for the specified participants, room or curriculum item.
 type SlotRule struct {
 	Room      domain.RoomID `json:"room_id,omitempty"`
 	roomIndex int32
-	Teacher   domain.TeacherID `json:"teacher_id,omitempty"`
-	Group     domain.GroupID   `json:"group_id,omitempty"`
-	Item      int64            `json:"item_id,omitempty"`
-	Days      []string         `json:"days,omitempty"`
-	Periods   []uint8          `json:"periods,omitempty"`
-	Weeks     []int            `json:"weeks,omitempty"`
-	Policy    string           `json:"policy,omitempty"`
-	Exception bool             `json:"exception,omitempty"`
-	Allow     bool             `json:"allow"`
+	// groupVUCLock marks a dataset-wide reservation, not a configurable policy exception.
+	groupVUCLock bool
+	Teacher      domain.TeacherID `json:"teacher_id,omitempty"`
+	Group        domain.GroupID   `json:"group_id,omitempty"`
+	Item         int64            `json:"item_id,omitempty"`
+	Days         []string         `json:"days,omitempty"`
+	Periods      []uint8          `json:"periods,omitempty"`
+	Weeks        []int            `json:"weeks,omitempty"`
+	Policy       string           `json:"policy,omitempty"`
+	Exception    bool             `json:"exception,omitempty"`
+	Allow        bool             `json:"allow"`
 }
 
+// FixedLesson pins a lesson to a day, period and room for the listed teaching weeks.
 type FixedLesson struct {
 	Kind   string          `json:"kind,omitempty"`
 	Lesson domain.LessonID `json:"lesson_id"`
@@ -59,24 +65,27 @@ type FixedLesson struct {
 	Weeks  []int           `json:"weeks"`
 }
 
+// Recurrence identifies a set of exact teaching weeks and its slot parity.
 type Recurrence struct {
 	Weeks  uint64
 	Parity domain.Parity
 }
 
+// LessonPlan collects an occurrence's workload, recurrence options and placement restrictions.
 type LessonPlan struct {
-	DatedBlocks  map[[2]uint8]uint64
-	OccurrenceID domain.LessonID
-	SeriesID     int64
-	EventKind    string
-	Duration     uint8
-	Hours        int
-	Recurrence   []Recurrence
-	Partner      domain.LessonID
-	Fixed        *Assignment
-	LocationKind domain.LocationKind
-	Rules        []SlotRule
-	Rooms        []int32
+	ExternalPEOnHold bool
+	DatedBlocks      map[[2]uint8]uint64
+	OccurrenceID     domain.LessonID
+	SeriesID         int64
+	EventKind        string
+	Duration         uint8
+	Hours            int
+	Recurrence       []Recurrence
+	Partner          domain.LessonID
+	Fixed            *Assignment
+	LocationKind     domain.LocationKind
+	Rules            []SlotRule
+	Rooms            []int32
 }
 
 // LessonSeries groups stable lesson occurrence IDs under one source curriculum item.
@@ -88,7 +97,9 @@ type LessonSeries struct {
 	Warnings      []string
 }
 
+// Semester holds the derived lesson plans, teaching cycles and rules used for exact-week scheduling.
 type Semester struct {
+	externalPE          map[int32]*externalPEPeriods
 	Config              SemesterConfig
 	Mask                uint64
 	Plans               []LessonPlan
@@ -112,6 +123,7 @@ func weekMask(weeks []int) (uint64, error) {
 	return mask, nil
 }
 
+// Policies for VUC workload without an explicit individual day.
 const (
 	VUCReviewUnassigned          = "review"
 	VUCTreatNonFullTimeAsRegular = "non_full_time_regular"
@@ -153,6 +165,7 @@ func spreadWeeks(weeks []int, count, offset int) Recurrence {
 	return r
 }
 
+// BuildSemester validates the semester configuration and derives placement plans from the scheduling problem.
 func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 	groupVUCDays := hasGroupVUCDays(p)
 	if cfg.VUCUnassignedPolicy != "" && cfg.VUCUnassignedPolicy != VUCReviewUnassigned && cfg.VUCUnassignedPolicy != VUCTreatNonFullTimeAsRegular {
@@ -304,11 +317,12 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 					if needsReview && !vucWarned[g.ID] {
 						s.ReviewRequired = true
 						vucWarned[g.ID] = true
-						if conflict || mixedForms || explicit > 0 {
+						switch {
+						case conflict || mixedForms || explicit > 0:
 							s.Warnings = append(s.Warnings, fmt.Sprintf("Группа %s: неоднозначный поток по ВУЦ; нагрузка сохранена, требуется сверка.", g.Name))
-						} else if ordinaryNonFullTime {
+						case ordinaryNonFullTime:
 							s.Warnings = append(s.Warnings, fmt.Sprintf("Группа %s: нет индивидуального дня ВУЦ; обычное размещение в черновике требует подтверждения.", g.Name))
-						} else {
+						default:
 							s.Warnings = append(s.Warnings, fmt.Sprintf("Группа %s: не указан индивидуальный день ВУЦ; требуется ручная сверка.", g.Name))
 						}
 					}
@@ -450,9 +464,10 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 				plan.Hours = 2 * int(plan.Duration) * bits.OnesCount64(plan.Fixed.Weeks)
 			} else {
 				plan.Hours = 2 * duration * blocks
-				if template != nil {
+				switch {
+				case template != nil:
 					plan.Recurrence = template[position]
-				} else if cfg.CalendarWeekSubsets && lab && first.SemesterHours == 16 {
+				case cfg.CalendarWeekSubsets && lab && first.SemesterHours == 16:
 					var phaseWeeks [2][]int
 					for _, week := range itemWeeks {
 						phase := slices.Index(cfg.Weeks, week) % 2
@@ -461,18 +476,19 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 						}
 						phaseWeeks[phase] = append(phaseWeeks[phase], week)
 					}
-					if len(phaseWeeks[0]) >= blocks && len(phaseWeeks[1]) >= blocks {
+					switch {
+					case len(phaseWeeks[0]) >= blocks && len(phaseWeeks[1]) >= blocks:
 						for phase, parity := range []domain.Parity{domain.OddWeek, domain.EvenWeek} {
 							recurrence := spreadWeeks(phaseWeeks[phase], blocks, 0)
 							recurrence.Parity = parity
 							plan.Recurrence = append(plan.Recurrence, recurrence)
 						}
-					} else if blocks <= len(itemWeeks) {
+					case blocks <= len(itemWeeks):
 						plan.Recurrence = []Recurrence{spreadWeeks(itemWeeks, blocks, 0)}
-					} else {
+					default:
 						return nil, fmt.Errorf("curriculum item %d needs more occurrence records for its teaching weeks", item)
 					}
-				} else if lab && first.SemesterHours == 16 && len(itemWeeks) >= 16 && slices.Equal(itemWeeks, cfg.Weeks) {
+				case lab && first.SemesterHours == 16 && len(itemWeeks) >= 16 && slices.Equal(itemWeeks, cfg.Weeks):
 					for phase, parity := range []domain.Parity{domain.OddWeek, domain.EvenWeek} {
 						var r Recurrence
 						for k := range blocks {
@@ -481,7 +497,7 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 						r.Parity = parity
 						plan.Recurrence = append(plan.Recurrence, r)
 					}
-				} else {
+				default:
 					if blocks > len(itemWeeks) {
 						return nil, fmt.Errorf("curriculum item %d needs more occurrence records for its teaching weeks", item)
 					}
@@ -629,6 +645,9 @@ func BuildSemester(p *Problem, cfg SemesterConfig) (*Semester, error) {
 	if cfg.CalendarWeekSubsets && len(cfg.GroupCalendars) != 0 {
 		addCalendarRecurrences(p, s)
 	}
+	if err := s.buildExternalPE(p); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -649,7 +668,7 @@ func groupVUCDayRules(p *Problem, cfg SemesterConfig, lesson Lesson) []SlotRule 
 		if calendar, ok := cfg.GroupCalendars[group.CalendarKey]; ok {
 			weeks = calendar.Weeks
 		}
-		rules = append(rules, SlotRule{Group: group.ID, Days: []string{group.VUCDay}, Weeks: slices.Clone(weeks), Policy: "group-vuc-day"})
+		rules = append(rules, SlotRule{Group: group.ID, Days: []string{group.VUCDay}, Weeks: slices.Clone(weeks), Policy: "group-vuc-day", groupVUCLock: true})
 	}
 	return rules
 }
@@ -679,7 +698,7 @@ func applySpecialCoursePlans(p *Problem, s *Semester) error {
 			}
 		}
 		if s.Config.SecondHalf && isPhysicalEducation(p.Disciplines[lesson.Discipline].Name) {
-			allTarget := len(groups) > 0 && slices.ContainsFunc(groups, func(g int32) bool { return !peGroups[g] }) == false
+			allTarget := len(groups) > 0 && !slices.ContainsFunc(groups, func(g int32) bool { return !peGroups[g] })
 			if allTarget {
 				if p.Grid.Days <= uint8(domain.Saturday) || p.Grid.PeriodsPerDay < 7 {
 					return fmt.Errorf("spring online PE requires Saturday period 7 in the time grid")
@@ -1035,6 +1054,9 @@ func (r SlotRule) matches(p *Problem, l Lesson) bool {
 // Allows checks each period in the block. Rules with Allow restrict the lesson
 // to the listed times. A rule scoped to particular weeks leaves other weeks free.
 func (l LessonPlan) Allows(a Assignment) bool {
+	if l.ExternalPEOnHold {
+		return false
+	}
 	if a.Slot.Day > domain.Saturday && l.Fixed == nil {
 		return false
 	}
@@ -1054,6 +1076,9 @@ func (l LessonPlan) Allows(a Assignment) bool {
 		for period := int(a.Slot.Period); period < int(a.Slot.Period)+a.Length(); period++ {
 			if r.matchesTime(a.Slot.Day, uint8(period)) == r.Allow {
 				continue
+			}
+			if r.groupVUCLock {
+				return false
 			}
 			for _, exception := range l.Rules {
 				if exception.Exception && (exception.Room == 0 || exception.roomIndex == a.Room) && exception.Policy == r.Policy && r.Policy != "" && exception.matchesTime(a.Slot.Day, uint8(period)) {
@@ -1111,6 +1136,7 @@ func (r SlotRule) matchesTime(day domain.Day, period uint8) bool {
 		(len(r.Periods) == 0 || slices.Contains(r.Periods, period))
 }
 
+// Assignment combines a chosen slot, room and recurrence with the lesson's duration and alternating partner.
 func (l LessonPlan) Assignment(slot domain.Slot, room int32, r Recurrence) Assignment {
 	slot.Parity = r.Parity
 	return Assignment{Placed: true, Slot: slot, Room: room, Weeks: r.Weeks, Duration: l.Duration, AlternatingWith: l.Partner}

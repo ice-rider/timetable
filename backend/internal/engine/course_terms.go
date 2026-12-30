@@ -2,8 +2,9 @@ package engine
 
 import (
 	"fmt"
-	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"slices"
+
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 )
 
 const assumedCourseWeeks = 12
@@ -19,6 +20,7 @@ type CourseTerm struct {
 	DraftSurplusHours int  `json:"draft_surplus_hours,omitempty"`
 }
 
+// CourseTermSummary compares required and planned hours for a curriculum item over its available weeks.
 type CourseTermSummary struct {
 	CourseTerm
 	ItemID         int64 `json:"item_id"`

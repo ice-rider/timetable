@@ -64,6 +64,7 @@ func newFixture(ctx context.Context, t *testing.T, q *db.Queries) fixture {
 	must(err)
 	f.room, err = q.CreateRoom(ctx, db.CreateRoomParams{BuildingID: b.ID, Name: "А-101", RoomType: "lecture", Capacity: 60})
 	must(err)
+	must(q.SetRoomSource(ctx, db.SetRoomSourceParams{ID: f.room.ID, SourceStatus: "available"}))
 	f.group, err = q.CreateGroup(ctx, db.CreateGroupParams{Name: "Б24-782-3", Course: 2, Size: 25})
 	must(err)
 	_, err = q.CreateSubgroup(ctx, db.CreateSubgroupParams{GroupID: f.group.ID, Division: "english", Part: 1, Size: 12})

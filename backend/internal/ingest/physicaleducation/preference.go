@@ -11,8 +11,10 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/ingest/sheet"
 )
 
+// DisplayRoom is the label shown for the shared physical education facility, not a reservable room.
 const DisplayRoom = "3-2__"
 
+// Preference records a group's requested physical education period and the row supplying it.
 type Preference struct {
 	Sheet  string     `json:"sheet"`
 	Row    int        `json:"row"`
@@ -23,6 +25,7 @@ type Preference struct {
 	End    string     `json:"end"`
 }
 
+// Issue locates a workbook row whose group or time requires review.
 type Issue struct {
 	Sheet string `json:"sheet"`
 	Row   int    `json:"row"`
@@ -36,6 +39,7 @@ var weekdays = map[string]domain.Day{
 	"четверг": domain.Thursday, "пятница": domain.Friday, "суббота": domain.Saturday, "воскресенье": domain.Sunday,
 }
 
+// Parse reads group preferences and returns row-level issues separately from usable time slots.
 func Parse(wb *sheet.Workbook) ([]Preference, []Issue) {
 	var rows []Preference
 	var issues []Issue

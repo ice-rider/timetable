@@ -20,6 +20,7 @@ func RoomDepartmentRank(lesson engine.Lesson, room engine.Room) int {
 	return 3
 }
 
+// RoomDepartmentPenalty sums departmental room-preference costs across placed lessons with assigned rooms.
 func RoomDepartmentPenalty(s *engine.Schedule) int {
 	var total int
 	for i, lesson := range s.P.Lessons {

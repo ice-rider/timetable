@@ -52,7 +52,18 @@ describe('DatasetEditor', () => {
     fireEvent.change(form('Аудитория').getByLabelText('Номер аудитории'), {
       target: { value: '1-101' },
     })
+    const room = form('Аудитория')
+    expect(room.getByRole('spinbutton', { name: 'Вместимость' })).toHaveValue(null)
+    expect(room.getByLabelText('Статус аудитории')).toHaveValue('unknown')
     fireEvent.click(screen.getByRole('button', { name: 'Добавить аудиторию' }))
+    expect(room.getByLabelText('Номер аудитории')).toHaveValue('1-101')
+    fireEvent.change(room.getByRole('spinbutton', { name: 'Вместимость' }), {
+      target: { value: '48' },
+    })
+    fireEvent.change(room.getByLabelText('Статус аудитории'), { target: { value: 'available' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить аудиторию' }))
+    expect(room.getByRole('spinbutton', { name: 'Вместимость' })).toHaveValue(null)
+    expect(room.getByLabelText('Статус аудитории')).toHaveValue('unknown')
 
     fireEvent.click(screen.getByRole('button', { name: /Учебная нагрузка/ }))
     fireEvent.change(screen.getByLabelText('Дисциплина'), { target: { value: 'discipline-1' } })
@@ -82,6 +93,7 @@ describe('DatasetEditor', () => {
       version: 2,
       semester_weeks: 18,
       groups: [{ key: 'Б26-071-1' }],
+      rooms: [{ name: '1-101', capacity: 48, source_status: 'available' }],
       curriculum_items: [
         {
           discipline: 'discipline-1',

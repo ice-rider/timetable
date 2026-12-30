@@ -200,12 +200,13 @@ func analyzeRooms(b *ttx.Batch) RoomAnalytics {
 				departmentComplete = false
 			}
 			var available *int
-			if conflictingRows[key] {
+			switch {
+			case conflictingRows[key]:
 				availabilityComplete = false
-			} else if r.Status == "repair" || r.Status == "retired" {
+			case r.Status == "repair" || r.Status == "retired":
 				zero := 0
 				available = &zero
-			} else if r.Status == "operational" && r.AvailabilityKnown {
+			case r.Status == "operational" && r.AvailabilityKnown:
 				slots := roomSlots[roomWeekKey{r.Building, r.Key, week}]
 				valid := true
 				for slot := range occupied {
@@ -225,7 +226,7 @@ func analyzeRooms(b *ttx.Batch) RoomAnalytics {
 						available = &n
 					}
 				}
-			} else if candidate {
+			case candidate:
 				availabilityComplete = false
 			}
 			a.Rooms = append(a.Rooms, RoomUsage{Building: r.Building, Department: department, Room: r.Key, Week: week,

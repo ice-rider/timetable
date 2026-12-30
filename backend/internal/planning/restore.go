@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// Restore errors distinguish stale requests, busy scenarios, incompatible source versions, and constraint conflicts.
 var (
 	ErrRestoreStale      = errors.New("scenario revision changed")
 	ErrRestoreActiveJob  = errors.New("scenario generation is still active")
@@ -26,11 +27,13 @@ var (
 	ErrRestoreConflicts  = errors.New("restored placements would violate current hard constraints")
 )
 
+// RestoreInput identifies the owner's source version and the scenario revision it may restore against.
 type RestoreInput struct {
 	OwnerID, ScenarioID, SourceVersionID int64
 	ExpectedRevision                     int64
 }
 
+// RestoreResult identifies the new version and schedule and records which saved version supplied them.
 type RestoreResult struct {
 	ScenarioID            int64                 `json:"scenario_id"`
 	VersionID             int64                 `json:"version_id"`

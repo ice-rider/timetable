@@ -16,6 +16,10 @@ const REASONS: Record<
   blocked_observed: { label: 'Занято в этом варианте', kind: 'observed' },
   search_cutoff: { label: 'Поиск остановился', kind: 'observed' },
   missing_room: { label: 'Не назначена аудитория', kind: 'observed' },
+  external_pe_reconciliation: {
+    label: 'Внешняя ОФП есть: часы требуют сверки и не зачтены; вторая пара не создаётся',
+    kind: 'observed',
+  },
   series_shortfall: { label: 'Недобор по нагрузке курса', kind: 'unknown' },
   unknown: { label: 'Причина не зафиксирована', kind: 'unknown' },
 }

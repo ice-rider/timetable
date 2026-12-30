@@ -36,7 +36,7 @@ type Difference struct {
 // ChangeCost scores a candidate assignment against its prior-layer placement.
 // New lessons without a prior placement have no change cost. Removing previously
 // placed teaching is charged by the same weekly cost used for a changed week.
-func ChangeCost(p *engine.Problem, lesson int32, before, after engine.Assignment) float64 {
+func ChangeCost(p *engine.Problem, _ int32, before, after engine.Assignment) float64 {
 	if !before.Placed {
 		return 0
 	}
@@ -47,7 +47,7 @@ func ChangeCost(p *engine.Problem, lesson int32, before, after engine.Assignment
 		if samePlacement(before, after) {
 			return 0
 		}
-		return movementCost(p, lesson, before, after)
+		return movementCost(p, before, after)
 	}
 
 	beforeWeeks, afterWeeks := before.WeekMask(), after.WeekMask()
@@ -55,7 +55,7 @@ func ChangeCost(p *engine.Problem, lesson int32, before, after engine.Assignment
 	changedWeekSet := bits.OnesCount64(beforeWeeks ^ afterWeeks)
 	cost := weekCost * float64(changedWeekSet)
 	if !samePlacement(before, after) {
-		cost += movementCost(p, lesson, before, after) * float64(commonWeeks)
+		cost += movementCost(p, before, after) * float64(commonWeeks)
 	}
 	return cost
 }
@@ -141,11 +141,12 @@ func samePlacement(a, b engine.Assignment) bool {
 	return a.Placed == b.Placed && (!a.Placed || a.Slot == b.Slot && a.Room == b.Room && a.Duration == b.Duration)
 }
 
-func movementCost(p *engine.Problem, lesson int32, before, after engine.Assignment) float64 {
+func movementCost(p *engine.Problem, before, after engine.Assignment) float64 {
 	cost := 0.0
-	if before.Slot.Day != after.Slot.Day {
+	switch {
+	case before.Slot.Day != after.Slot.Day:
 		cost += dayCost
-	} else if before.Slot.Period != after.Slot.Period {
+	case before.Slot.Period != after.Slot.Period:
 		distance := int(before.Slot.Period) - int(after.Slot.Period)
 		if distance < 0 {
 			distance = -distance
@@ -155,7 +156,7 @@ func movementCost(p *engine.Problem, lesson int32, before, after engine.Assignme
 		} else {
 			cost += fartherPeriodCost
 		}
-	} else if before.Slot.Parity != after.Slot.Parity {
+	case before.Slot.Parity != after.Slot.Parity:
 		cost += weekCost
 	}
 	if before.Room != after.Room {

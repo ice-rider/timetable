@@ -38,8 +38,8 @@ func TestRoomDepartmentsSurviveCatalogReplacement(t *testing.T) {
 	if ra.Confirmed || ra.SourcePrefix != "01" || ra.SuggestedDepartment != "alpha" || rb.SuggestedDepartment != "" || rb.SourcePrefix != "02" {
 		t.Fatalf("unexpected suggestions: %+v %+v", ra, rb)
 	}
-	update := func(ids []int64, keys []string, shared, clear bool) {
-		a.must(http.StatusOK, http.MethodPut, "/api/room-departments", roomDepartmentUpdate{RoomIDs: ids, DepartmentKeys: keys, Shared: shared, Clear: clear})
+	update := func(ids []int64, keys []string, shared, clearExisting bool) {
+		a.must(http.StatusOK, http.MethodPut, "/api/room-departments", roomDepartmentUpdate{RoomIDs: ids, DepartmentKeys: keys, Shared: shared, Clear: clearExisting})
 	}
 	update([]int64{ra.ID, rc.ID}, []string{"alpha", "beta"}, true, false)
 	update([]int64{rb.ID}, []string{"beta"}, false, false)

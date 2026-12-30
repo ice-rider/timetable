@@ -6,6 +6,7 @@ import (
 	"strings"
 )
 
+// Issue codes identify teacher findings; severity and resolution state determine whether a layer remains blocked.
 const (
 	SeverityBlocking = "blocking"
 	SeverityWarning  = "warning"

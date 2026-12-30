@@ -11,6 +11,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/ingest/sheet"
 )
 
+// Record captures both positions from one employment row, with the rate and status of the primary position.
 type Record struct {
 	Sheet         string
 	Row           int
@@ -22,8 +23,10 @@ type Record struct {
 	Status        string
 }
 
+// Category classifies a primary position for the purpose of teacher availability.
 type Category string
 
+// Employment categories distinguish administrative and support staff from unclassified roles.
 const (
 	CategoryUnknown Category = ""
 	CategoryAUP     Category = "aup"
@@ -90,6 +93,7 @@ func AvailabilityRules(record Record, teacher domain.TeacherID, days, periods ui
 	return rules
 }
 
+// Parse reads employment rows, deriving each category from the primary position rather than the secondary one.
 func Parse(wb *sheet.Workbook) ([]Record, error) {
 	var result []Record
 	for _, s := range wb.Sheets {

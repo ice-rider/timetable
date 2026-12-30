@@ -87,13 +87,16 @@ var requiredSources = []string{
 	"part_time", "employment", "council", "pe", "military", "history", "pe_semester_6", "advisory",
 }
 
-func main() {
+func main() { os.Exit(commandExitCode()) }
+
+func commandExitCode() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func run(ctx context.Context, args []string) error {
@@ -123,9 +126,9 @@ func run(ctx context.Context, args []string) error {
 	var portable seed.PortableDataset
 	var cal engine.SemesterConfig
 	var findings []json.RawMessage
-	evidenceOK := readJSON(in, "acceptance-evidence.json", &e, true) != nil && e.Version == 1
-	portableHash := readJSON(in, "dataset.json", &portable, true)
-	calendarHash := readJSON(in, "calendar.json", &cal, true)
+	evidenceOK := readJSON(in, "acceptance-evidence.json", &e) != nil && e.Version == 1
+	portableHash := readJSON(in, "dataset.json", &portable)
+	calendarHash := readJSON(in, "calendar.json", &cal)
 	if !evidenceOK {
 		r.block("reviewed_evidence_missing_or_invalid")
 	}
@@ -140,7 +143,7 @@ func run(ctx context.Context, args []string) error {
 	if calendarHash == nil {
 		r.block("prepared_calendar_missing_or_invalid")
 	}
-	if readJSON(in, "reconciliation.json", &findings, true) == nil || findings == nil {
+	if readJSON(in, "reconciliation.json", &findings) == nil || findings == nil {
 		r.block("reconciliation_report_missing_or_invalid")
 	} else {
 		count := len(findings)
@@ -215,13 +218,17 @@ func privateDir(path string) (string, error) {
 	}
 }
 
-func readJSON(dir, name string, value any, strict bool) []byte {
+func readJSON(dir, name string, value any) (digest []byte) {
 	const maxBytes = 128 << 20
 	f, err := os.Open(filepath.Join(dir, name))
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			digest = nil
+		}
+	}()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return nil
@@ -231,9 +238,7 @@ func readJSON(dir, name string, value any, strict bool) []byte {
 		return nil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
-	if strict {
-		decoder.DisallowUnknownFields()
-	}
+	decoder.DisallowUnknownFields()
 	if decoder.Decode(value) != nil || decoder.Decode(new(any)) != io.EOF {
 		return nil
 	}
@@ -241,17 +246,20 @@ func readJSON(dir, name string, value any, strict bool) []byte {
 	return sum[:]
 }
 
-func saveReport(target string, r report) error {
+func saveReport(target string, r report) (resultErr error) {
 	f, err := os.CreateTemp(filepath.Dir(target), ".semester-audit-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() {
+		if err := os.Remove(f.Name()); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("remove temporary audit report: %w", err))
+		}
+	}()
 	encoder := json.NewEncoder(f)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(r); err != nil {
-		_ = f.Close()
-		return err
+		return errors.Join(err, f.Close())
 	}
 	if err := f.Close(); err != nil {
 		return err

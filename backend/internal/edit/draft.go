@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// Draft operations distinguish unavailable drafts, revision conflicts, exhausted history, and stale bases.
 var (
 	ErrDraftNotFound = errors.New("schedule draft not found")
 	ErrDraftConflict = errors.New("draft revision changed")
@@ -48,6 +49,7 @@ type draftRecord struct {
 	materializedScheduleID int64
 }
 
+// ReadDraft returns the owner's changes relative to the base schedule, or an empty draft if none were saved.
 func (s *Service) ReadDraft(ctx context.Context, owner, scheduleID int64) (Draft, error) {
 	var out Draft
 	err := s.st.InTx(ctx, func(q *db.Queries, tx pgx.Tx) error {
@@ -291,9 +293,12 @@ func (s *Service) MoveDraft(ctx context.Context, owner, scheduleID, expectedRevi
 	return out, ev, mapDraftError(err)
 }
 
+// UndoDraft moves the draft history back one operation if its revision still matches.
 func (s *Service) UndoDraft(ctx context.Context, owner, scheduleID, expectedRevision int64, actors ...store.Actor) (Draft, error) {
 	return s.stepDraft(ctx, owner, scheduleID, expectedRevision, -1, actors...)
 }
+
+// RedoDraft reapplies the next undone operation if the draft revision still matches.
 func (s *Service) RedoDraft(ctx context.Context, owner, scheduleID, expectedRevision int64, actors ...store.Actor) (Draft, error) {
 	return s.stepDraft(ctx, owner, scheduleID, expectedRevision, 1, actors...)
 }
@@ -381,6 +386,7 @@ func (s *Service) stepDraft(ctx context.Context, owner, scheduleID, expectedRevi
 	return out, mapDraftError(err)
 }
 
+// RejectDraft discards the owner's draft for this schedule without changing the saved version.
 func (s *Service) RejectDraft(ctx context.Context, owner, scheduleID, expectedRevision int64, actors ...store.Actor) error {
 	return mapDraftError(s.st.InTx(ctx, func(_ *db.Queries, tx pgx.Tx) error {
 		var scenarioID, currentVersion, layerRevision int64

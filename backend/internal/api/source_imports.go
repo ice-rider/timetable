@@ -192,9 +192,10 @@ func (s *server) previewVUCWorkbook(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, issue := range parsed.Issues {
 		message := "Строка не содержит идентификатор группы или день; требуется сверка."
-		if issue.Code == "day_unknown" {
+		switch issue.Code {
+		case "day_unknown":
 			message = "Не удалось определить день ВУЦ; исходную пометку нужно сверить."
-		} else if issue.Code == "day_missing" {
+		case "day_missing":
 			message = "Для строки группы не указан день ВУЦ."
 		}
 		findings = append(findings, sourceImportFinding{Sheet: issue.Sheet, Row: issue.Row, Code: issue.Code, Message: message, Status: "unresolved"})
@@ -585,11 +586,12 @@ func (s *server) previewEmploymentWorkbook(w http.ResponseWriter, r *http.Reques
 				finding.Code, finding.Message, finding.Status = "employment_status_review", "Статус требует ручной сверки и не меняет доступность автоматически.", "unresolved"
 			default:
 				category := employment.ClassifyRole(record.PrimaryRole)
-				if category == employment.CategoryUnknown {
+				switch {
+				case category == employment.CategoryUnknown:
 					finding.Code, finding.Message, finding.Status = "employment_role_review", "Основная должность не содержит подтверждённой метки АУП/УВП.", "unresolved"
-				} else if hasManual[teacher.Key] {
+				case hasManual[teacher.Key]:
 					finding.Code, finding.Message, finding.Status = "manual_availability_precedence", "Существующие ручные ограничения сохранены; автоматические окна не добавлены.", "warning"
-				} else {
+				default:
 					rules := employment.AvailabilityRules(record, domain.TeacherID(ids[0]+1), uint8(dataset.Days), uint8(dataset.PeriodsPerDay))
 					for _, rule := range rules {
 						day, parseErr := domain.ParseDay(rule.Days[0])

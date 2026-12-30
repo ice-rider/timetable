@@ -8,12 +8,14 @@ import (
 	"time"
 )
 
+// Period defines the start and end times of a numbered teaching period.
 type Period struct {
 	Number int
 	Start  string
 	End    string
 }
 
+// Window specifies a weekly availability interval for one external teacher.
 type Window struct {
 	Teacher string `json:"teacher"`
 	Day     int    `json:"day"`
@@ -21,11 +23,13 @@ type Window struct {
 	End     string `json:"end"`
 }
 
+// Issue identifies a window needing review by its zero-based index, or -1 when availability is missing.
 type Issue struct {
 	Index int
 	Code  string
 }
 
+// Block marks a teacher as unavailable for one period on a given weekday.
 type Block struct {
 	Teacher string
 	Day     int

@@ -20,6 +20,7 @@ import (
 
 const searchVersion = 1
 
+// ErrIncompatibleSearch indicates that a saved search cannot resume with the requested input or algorithm.
 var ErrIncompatibleSearch = errors.New("search input or algorithm changed; start a new branch")
 
 // SearchState is private to a running job. It never creates a user schedule.
@@ -68,7 +69,7 @@ func (c WorkflowContext) valid() bool {
 	return err == nil
 }
 
-// Semester attempts restart at a batch boundary with disjoint PCG seeds.
+// SemesterState checkpoints an attempt at a batch boundary with the next seed and best assignments.
 type SemesterState struct {
 	Best        []engine.Assignment
 	NextSeed    uint64
@@ -89,6 +90,7 @@ func inputDigest(p *engine.Problem, cfg *engine.SemesterConfig, opt Options) ([3
 	return sha256.Sum256(raw), err
 }
 
+// ReadSearch loads the newest intact search checkpoint, falling back to the previous copy if damaged.
 func (s *Service) ReadSearch(ctx context.Context, id string) (*SearchState, error) {
 	row, err := s.st.ReadSearchCheckpoints(ctx, id)
 	if err != nil {

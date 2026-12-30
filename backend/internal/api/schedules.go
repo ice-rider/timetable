@@ -88,7 +88,7 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, err, opRead)
 		return
 	}
-	s.read(w, r, func(ctx context.Context, q *db.Queries) (any, error) {
+	s.read(w, r, func(ctx context.Context, _ *db.Queries) (any, error) {
 		row, sch, periodRows, err := s.store.ReadSchedule(ctx, id)
 		if err != nil {
 			return nil, orNotFound(err, "schedule")
@@ -105,15 +105,16 @@ func (s *server) getSchedule(w http.ResponseWriter, r *http.Request) {
 		var complete bool
 		var changesFromPrevious, changesFromFirstLayer *generationLayerDifference
 		layerErr := s.store.Pool().QueryRow(ctx, `SELECT layer,remaining_lesson_ids,warnings,complete FROM planning_versions WHERE schedule_id=$1 AND layer IS NOT NULL ORDER BY id DESC LIMIT 1`, id).Scan(&layerRaw, &remainingRaw, &layerWarningsRaw, &complete)
-		if layerErr == nil {
+		switch {
+		case layerErr == nil:
 			layer = engine.StudyFormLayer(layerRaw)
 			includedForms, _ = layer.Forms()
 			_ = json.Unmarshal(remainingRaw, &remainingLessonIDs)
 			_ = json.Unmarshal(layerWarningsRaw, &warnings)
 			layerComplete = &complete
-		} else if !errors.Is(layerErr, pgx.ErrNoRows) {
+		case !errors.Is(layerErr, pgx.ErrNoRows):
 			return nil, layerErr
-		} else {
+		default:
 			var resultRaw []byte
 			jobErr := s.store.Pool().QueryRow(ctx, `SELECT layer,result FROM schedule_jobs WHERE schedule_id=$1 AND layer IS NOT NULL ORDER BY updated_at DESC LIMIT 1`, id).Scan(&layerRaw, &resultRaw)
 			if jobErr == nil {

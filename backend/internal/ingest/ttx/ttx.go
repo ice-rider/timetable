@@ -15,6 +15,8 @@ import (
 
 // Format is the value of Source.Format.
 const Format = "ttx/1"
+
+// TeachingFormat identifies batches with explicit teaching weeks rather than odd/even parity.
 const TeachingFormat = "ttx/2"
 
 // Days are the day codes used by lessons, Monday first.

@@ -6,6 +6,7 @@ import (
 	"unicode"
 )
 
+// NormalizeStudyForm maps supported study-form labels to canonical keys and preserves an empty value.
 func NormalizeStudyForm(raw string) (string, error) {
 	value := strings.ToLower(strings.TrimSpace(raw))
 	value = strings.NewReplacer("–", "-", "‑", "-", "—", "-", " ", "", ".", "").Replace(value)
@@ -22,6 +23,7 @@ func NormalizeStudyForm(raw string) (string, error) {
 	return "", errors.New("unknown study form")
 }
 
+// NormalizeEducationLevel maps supported qualification labels to canonical levels and preserves an empty value.
 func NormalizeEducationLevel(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "":

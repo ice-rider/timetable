@@ -202,12 +202,13 @@ type RoomInput struct {
 	Avail          []SlotAvailability
 }
 
-// TeacherInput describes a teacher.
+// DatedTeacherBlock excludes one period on a specific calendar date for a teacher.
 type DatedTeacherBlock struct {
 	Date   string `json:"date"`
 	Period uint8  `json:"period"`
 }
 
+// TeacherInput supplies a teacher's identity, departments and recurring or date-specific availability.
 type TeacherInput struct {
 	DatedBlocks    []DatedTeacherBlock
 	ID             domain.TeacherID
@@ -398,7 +399,7 @@ func (b *problemBuilder) addLessons(in Input) error {
 			return invalid("duplicate lesson %d", x.ID)
 		}
 		ids := x.TeacherIDs
-		if len(ids) == 0 && !(x.Kind == "curator" && x.Teacher == 0) {
+		if len(ids) == 0 && (x.Kind != "curator" || x.Teacher != 0) {
 			ids = []domain.TeacherID{x.Teacher}
 		} else if x.Teacher != 0 && x.Teacher != ids[0] {
 			return invalid("lesson %d: inconsistent first teacher", x.ID)

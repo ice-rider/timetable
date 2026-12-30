@@ -150,9 +150,10 @@ type PortableAudience struct {
 	Part     int    `json:"part,omitempty"`
 }
 
-// PortableCurriculumItem describes a subject's academic-hour load for one semester.
+// PreferredSlot identifies a preferred weekday and period in the portable dataset.
 type PreferredSlot = domain.PreferredSlot
 
+// PortableCurriculumItem describes a subject's academic-hour load for one semester.
 type PortableCurriculumItem struct {
 	PreferredSlots          []PreferredSlot    `json:"preferred_slots,omitempty"`
 	DisplayRoom             string             `json:"display_room,omitempty"`

@@ -29,6 +29,7 @@ type StudentDayGate struct {
 	supported bool
 }
 
+// NewStudentDayGate indexes an exact-week schedule for incremental student daily-limit checks.
 func NewStudentDayGate(s *engine.Schedule) *StudentDayGate {
 	g := new(StudentDayGate)
 	if s == nil || s.P == nil || s.Semester == nil || len(s.Semester.Plans) != len(s.P.Lessons) {

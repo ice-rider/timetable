@@ -156,7 +156,7 @@ func TestScenarioLayerAdvanceIsIdempotentAndPreservesLineage(t *testing.T) {
 	vucPath := fmt.Sprintf("/api/scenarios/%d/vuc-day-versions", scenario.ID)
 	var vucVersion scenarioVersionDTO
 	a.must(http.StatusCreated, http.MethodPost, vucPath, map[string]any{"parent_version_id": scenario.RootVersionID, "day": "MO"}).decode(t, &vucVersion)
-	schedule, err := a.st.Queries.CreateSchedule(t.Context(), "synthetic incomplete layer result")
+	schedule, err := a.st.CreateSchedule(t.Context(), "synthetic incomplete layer result")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestScenarioLayerAdvanceIsIdempotentAndPreservesLineage(t *testing.T) {
 	}
 	defer rows.Close()
 	wantLayers := []string{"full_time", "full_time_part_time", "all_forms"}
-	var previous int64 = vucVersion.ID
+	previous := vucVersion.ID
 	for i, wantLayer := range wantLayers {
 		if !rows.Next() {
 			t.Fatalf("missing layer version %s", wantLayer)
@@ -308,7 +308,7 @@ func TestScenarioForkBranchesAndConcurrentApprovalAreIndependent(t *testing.T) {
 	vucPath := fmt.Sprintf("/api/scenarios/%d/vuc-day-versions", scenario.ID)
 	var vucVersion scenarioVersionDTO
 	a.must(http.StatusCreated, http.MethodPost, vucPath, map[string]any{"parent_version_id": scenario.RootVersionID, "day": "MO"}).decode(t, &vucVersion)
-	schedule, err := a.st.Queries.CreateSchedule(t.Context(), "synthetic approved layer")
+	schedule, err := a.st.CreateSchedule(t.Context(), "synthetic approved layer")
 	if err != nil {
 		t.Fatal(err)
 	}

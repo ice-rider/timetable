@@ -195,10 +195,6 @@ func (o *Optimizer) assignmentChangeCost(l int32, before, after engine.Assignmen
 	return 0
 }
 
-func (o *Optimizer) cost(b soft.Breakdown, changes, conflicts int) float64 {
-	return b.Total(o.w) + o.opt.ChangePenalty*float64(changes) + hardWeight*float64(conflicts)
-}
-
 func differs(a, b engine.Assignment) bool {
 	return a.Placed != b.Placed || a.Placed && (a.Slot != b.Slot || a.Room != b.Room)
 }

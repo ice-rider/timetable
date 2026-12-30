@@ -2,9 +2,10 @@ package api
 
 import (
 	"fmt"
-	"github.com/istu-pro-dev/timetable/backend/internal/seed"
 	"net/http"
 	"testing"
+
+	"github.com/istu-pro-dev/timetable/backend/internal/seed"
 )
 
 func TestCouncilReplacementPreservesManualBlocks(t *testing.T) {

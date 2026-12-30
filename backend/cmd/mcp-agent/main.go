@@ -19,16 +19,19 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
-func main() {
+func main() { os.Exit(commandExitCode()) }
+
+func commandExitCode() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
-func run(ctx context.Context, args []string, out, stderr io.Writer) error {
+func run(ctx context.Context, args []string, out, stderr io.Writer) (resultErr error) {
 	if len(args) == 0 || args[0] != "create" && args[0] != "rotate" && args[0] != "revoke" {
 		return errors.New("usage: mcp-agent create|rotate|revoke -login <login> (create/rotate: -token-file <new-file>)")
 	}
@@ -88,7 +91,14 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if err != nil {
 		return errors.New("open a precreated private directory for the token file")
 	}
-	defer dir.Close()
+	defer func() {
+		if err := dir.Close(); err != nil {
+			// The token file and parent directory are explicitly synced before the grant commits.
+			if _, writeErr := fmt.Fprintln(stderr, "warning: could not close the token directory"); writeErr != nil {
+				resultErr = errors.Join(resultErr, errors.New("could not report token-directory close failure"))
+			}
+		}
+	}()
 	parent, err := dir.Stat()
 	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0022 != 0 {
 		return errors.New("the token directory must not be writable by group or others")

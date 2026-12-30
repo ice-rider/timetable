@@ -205,7 +205,7 @@ func TestGroupEducationLoad(t *testing.T) {
 	}
 	for i, sub := range subs {
 		want := p.Subgroups[i]
-		if sub.Division != want.Division || int(sub.Part) != int(want.Part) || int(sub.Size) != int(want.Size) {
+		if sub.Division != want.Division || int(sub.Part) != want.Part || int(sub.Size) != want.Size {
 			t.Fatalf("subgroup changed at %d", i)
 		}
 	}

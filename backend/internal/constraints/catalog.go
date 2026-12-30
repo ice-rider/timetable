@@ -1,8 +1,10 @@
 // Package constraints records scheduling rule semantics by snapshot version.
 package constraints
 
+// Kind distinguishes hard constraints, weighted preferences and diagnostic rules.
 type Kind string
 
+// Rule kinds determine enforcement; Current is the snapshot version used for new schedules.
 const (
 	Mandatory  Kind = "hard"
 	Preference Kind = "heavy_soft"
@@ -11,6 +13,7 @@ const (
 	Current = 1
 )
 
+// Rule identifies a constraint and its enforcement level in a catalog version.
 type Rule struct {
 	Code     string
 	Kind     Kind
@@ -18,11 +21,13 @@ type Rule struct {
 	Source   string
 }
 
+// Lesson order is a weighted preference in the current rule catalog.
 const (
 	LessonOrder        = "lesson_order"
 	LessonOrderPenalty = 20
 )
 
+// Catalog returns the rules and priorities used by the given snapshot version.
 func Catalog(version int) []Rule {
 	order := Mandatory
 	if version >= Current {

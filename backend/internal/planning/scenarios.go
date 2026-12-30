@@ -13,13 +13,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// ErrRequestConflict indicates that an idempotency key was reused with different request parameters.
 var ErrRequestConflict = errors.New("request_id already used with different parameters")
 var errReplay = errors.New("scenario already created")
 var errForkReplay = errors.New("scenario branch already created")
 var errApprovalReplay = errors.New("scenario version already approved")
+
+// ErrSurplusConfirmation means approval needs explicit confirmation of the computed surplus hours.
 var ErrSurplusConfirmation = errors.New("review and explicitly confirm the exact academic-hour surplus")
+
+// ErrIncompleteVersion means the saved version is not complete enough to approve.
 var ErrIncompleteVersion = errors.New("only a complete saved version can be approved")
 
+// Scenario binds a planning run's dataset, academic period, weight profile, and seed to a version tree.
 type Scenario struct {
 	ID               int64  `json:"id"`
 	Name             string `json:"name"`
@@ -30,6 +36,7 @@ type Scenario struct {
 	RootVersionID    int64  `json:"root_version_id"`
 }
 
+// Version describes one node in a scenario's planning history, including its parent and saved result.
 type Version struct {
 	ID                    int64     `json:"id"`
 	ScenarioID            int64     `json:"scenario_id"`
@@ -54,6 +61,7 @@ type Version struct {
 	BestRevision          string    `json:"best_revision,omitempty"`
 }
 
+// ForkInput identifies the owner's source version and names the new branch.
 type ForkInput struct {
 	OwnerID    int64
 	RequestID  string
@@ -62,11 +70,13 @@ type ForkInput struct {
 	VersionID  int64
 }
 
+// Read returns the scenario identified by id, scoped to its owner.
 func Read(ctx context.Context, q *db.Queries, owner, id int64) (Scenario, error) {
 	row, err := q.ReadScenario(ctx, db.ReadScenarioParams{OwnerID: owner, ID: id})
 	return Scenario(row), err
 }
 
+// Versions lists the saved versions of an owner's scenario and returns pgx.ErrNoRows for an empty result.
 func Versions(ctx context.Context, q *db.Queries, owner, id int64) ([]Version, error) {
 	rows, err := q.ListScenarioVersions(ctx, db.ListScenarioVersionsParams{OwnerID: owner, ID: id})
 	if err != nil {
@@ -408,14 +418,15 @@ func Create(ctx context.Context, st *store.Store, actor store.Actor, in db.Inser
 		}
 		id, err := q.InsertScenario(ctx, in)
 		replay := errors.Is(err, pgx.ErrNoRows)
-		if replay {
+		switch {
+		case replay:
 			id, err = q.GetScenarioByRequest(ctx, db.GetScenarioByRequestParams{OwnerID: in.OwnerID, RequestID: in.RequestID})
 			if err != nil {
 				return err
 			}
-		} else if err != nil {
+		case err != nil:
 			return err
-		} else {
+		default:
 			if _, err := tx.Exec(ctx, `INSERT INTO planning_course_terms(scenario_id,draft_revision,terms)
 				SELECT s.id,COALESCE(d.revision,0),COALESCE(d.terms,'{}'::jsonb)
 				FROM planning_scenarios s LEFT JOIN dataset_course_term_drafts d USING (dataset_version_id)

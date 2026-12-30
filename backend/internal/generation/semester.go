@@ -25,13 +25,16 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/solver/layered"
 )
 
-func readSemester(path string) (engine.SemesterConfig, error) {
-	var cfg engine.SemesterConfig
+func readSemester(path string) (cfg engine.SemesterConfig, resultErr error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return cfg, fmt.Errorf("open local semester configuration: %w", err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("close local semester configuration: %w", err))
+		}
+	}()
 	d := json.NewDecoder(f)
 	d.DisallowUnknownFields()
 	if err := d.Decode(&cfg); err != nil {
@@ -936,6 +939,7 @@ type VUCDayCandidate struct {
 	Result           Result               `json:"result"`
 }
 
+// VUCTeacherCapacity compares required and available teaching periods for an instructor under a candidate VUC day.
 type VUCTeacherCapacity struct {
 	TeacherID      int64  `json:"teacher_id"`
 	Teacher        string `json:"teacher"`
@@ -944,6 +948,7 @@ type VUCTeacherCapacity struct {
 	Deficit        int    `json:"deficit"`
 }
 
+// VUCDayComparison records both Monday and Thursday evaluations and the selected VUC day.
 type VUCDayComparison struct {
 	Selected string          `json:"selected,omitempty"`
 	Monday   VUCDayCandidate `json:"monday"`
@@ -993,15 +998,16 @@ func CompareVUCDays(ctx context.Context, p *engine.Problem, cfg engine.SemesterC
 		choice.out.Feasible = solved.Result.Ready && !solved.Result.Cancelled
 		choice.out.TimedOut = !choice.out.Feasible && !choice.out.ProvenImpossible && !solved.Result.Cancelled
 	}
-	if comparison.Monday.Feasible && comparison.Thursday.Feasible {
+	switch {
+	case comparison.Monday.Feasible && comparison.Thursday.Feasible:
 		if betterVUCCandidate(comparison.Thursday, comparison.Monday) {
 			comparison.Selected = "TH"
 		} else {
 			comparison.Selected = "MO"
 		}
-	} else if comparison.Monday.Feasible {
+	case comparison.Monday.Feasible:
 		comparison.Selected = "MO"
-	} else if comparison.Thursday.Feasible {
+	case comparison.Thursday.Feasible:
 		comparison.Selected = "TH"
 	}
 	return comparison, nil

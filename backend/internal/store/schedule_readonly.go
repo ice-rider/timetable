@@ -22,11 +22,12 @@ func ReadScheduleSnapshot(ctx context.Context, q *db.Queries, active pgtype.Int8
 		return row, nil, nil, fmt.Errorf("schedule is not bound to a dataset")
 	}
 	var snap inputSnapshot
-	if row.Archived {
+	switch {
+	case row.Archived:
 		snap, err = readSnapshot(ctx, q, row.DatasetVersionID.Int64)
-	} else if !active.Valid || active.Int64 != row.DatasetVersionID.Int64 {
+	case !active.Valid || active.Int64 != row.DatasetVersionID.Int64:
 		return row, nil, nil, ErrDatasetChanged
-	} else {
+	default:
 		snap, err = currentSnapshot(ctx, q)
 	}
 	if err != nil {

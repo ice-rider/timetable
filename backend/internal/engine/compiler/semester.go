@@ -11,11 +11,13 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/engine/hard"
 )
 
+// Candidate pairs the proposed times for a task with the eligible rooms for each lesson.
 type Candidate struct {
 	Assignments [2]engine.Assignment
 	Rooms       [2][]int32
 }
 
+// Task groups one lesson or an alternating pair with its available placement options.
 type Task struct {
 	Lessons [2]int32
 	Count   int
@@ -31,6 +33,7 @@ type CompiledProblem struct {
 	EmptyDomains []domain.LessonID
 }
 
+// Compile prepares semester search domains and reports lessons that have no candidate placements.
 func Compile(ctx context.Context, p *engine.Problem, cfg engine.SemesterConfig) (*CompiledProblem, error) {
 	semester, err := engine.BuildSemester(p, cfg)
 	if err != nil {

@@ -8,17 +8,21 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
+// Entry pairs a stored finding with its resolution mapping and author, when available.
 type Entry struct {
 	Issue
 	ID       int64  `json:"id"`
 	Mapping  string `json:"mapping,omitempty"`
 	AuthorID int64  `json:"author_id,omitempty"`
 }
+
+// Journal lists a dataset's current findings and the layers still blocked by them.
 type Journal struct {
 	Issues        []Entry  `json:"issues"`
 	BlockedLayers []string `json:"blocked_layers"`
 }
 
+// Read builds the journal for a dataset version and returns its blocked layers in sorted order.
 func Read(ctx context.Context, q *db.Queries, id int64) (Journal, error) {
 	out := Journal{Issues: []Entry{}, BlockedLayers: []string{}}
 	if _, err := q.IssueDataset(ctx, id); err != nil {

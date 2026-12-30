@@ -886,6 +886,7 @@ func resolveParallelism(opt int) int {
 // DefaultParallelism is the multistart width when nothing is configured.
 const maxParallelSolvers = 8
 
+// DefaultParallelism selects the default solver count from GOMAXPROCS, reserving one processor when possible.
 func DefaultParallelism() int { return min(max(1, runtime.GOMAXPROCS(0)-1), maxParallelSolvers) }
 
 // progressAggregator merges per-solver stage-B progress: best-so-far across all solvers and

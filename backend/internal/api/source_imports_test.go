@@ -18,10 +18,10 @@ import (
 
 func TestReplacementImpactExcludesMaterializedDrafts(t *testing.T) {
 	a := newTestAPI(t)
-	if _, err := a.st.Queries.CreateSchedule(t.Context(), "visible schedule"); err != nil {
+	if _, err := a.st.CreateSchedule(t.Context(), "visible schedule"); err != nil {
 		t.Fatal(err)
 	}
-	draft, err := a.st.Queries.CreateSchedule(t.Context(), "hidden draft")
+	draft, err := a.st.CreateSchedule(t.Context(), "hidden draft")
 	if err != nil {
 		t.Fatal(err)
 	}

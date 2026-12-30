@@ -9,7 +9,7 @@ import (
 
 func TestInspectMixedSheetsReportsPerSheet(t *testing.T) {
 	wb := &sheet.Workbook{Sheets: []*sheet.Sheet{
-		datedSheet("dated", false),
+		datedSheet("dated"),
 		compactSheet("compact"),
 		ieSheet("ie"),
 		weeklySheet("weekly"),
@@ -67,7 +67,7 @@ func TestSingleHeadingDoesNotIdentifyFormat(t *testing.T) {
 }
 
 func TestDateIsNotParity(t *testing.T) {
-	s := datedSheet("date-parity", false)
+	s := datedSheet("date-parity")
 	r, entries := inspectSheet(s)
 	if r.Status != StatusParsed || len(entries) != 2 {
 		t.Fatalf("report=%+v entries=%v", r, entries)
@@ -95,7 +95,7 @@ func TestPeriodNumbersDoNotConsumeHyphenatedTimes(t *testing.T) {
 	}
 }
 
-func datedSheet(name string, merged bool) *sheet.Sheet {
+func datedSheet(name string) *sheet.Sheet {
 	return tableSheet(name, [][]string{
 		{"Дата", "День", "Номер пары", "Группа", "Дисциплина", "Преподаватель", "Чётность", "Исключения"},
 		{"04.10.2026", "пн", "2", "Б1", "Алгебра", "Иванов", "odd", "замена"},

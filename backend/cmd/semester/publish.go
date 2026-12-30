@@ -153,13 +153,17 @@ func previewCandidateDB(ctx context.Context, control *url.URL) (*store.Store, st
 		return nil, "", nil, errors.New("cannot create an isolated preview candidate; local PostgreSQL role needs CREATEDB")
 	}
 	var st *store.Store
-	cleanup := func(keep bool) error {
+	cleanup := func(keep bool) (resultErr error) {
 		if st != nil {
 			st.Close()
 		}
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		defer conn.Close(cleanupCtx)
+		defer func() {
+			if err := conn.Close(cleanupCtx); err != nil {
+				resultErr = errors.Join(resultErr, errors.New("could not close local preview connection"))
+			}
+		}()
 		if !keep {
 			if _, err := conn.Exec(cleanupCtx, "DROP DATABASE "+identifier+" WITH (FORCE)"); err != nil {
 				return fmt.Errorf("could not clean up isolated candidate %s", name)

@@ -2,14 +2,15 @@ package api
 
 import (
 	"errors"
+	"net/http"
+	"strconv"
+
 	"github.com/istu-pro-dev/timetable/backend/internal/auth"
 	"github.com/istu-pro-dev/timetable/backend/internal/httpx"
 	"github.com/istu-pro-dev/timetable/backend/internal/reconciliation"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 	"github.com/jackc/pgx/v5"
-	"net/http"
-	"strconv"
 )
 
 type analysisInput struct {

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// ErrInvalidDataset indicates that the supplied dataset or its version metadata failed validation.
 var ErrInvalidDataset = errors.New("invalid dataset")
 
 const portableSource = "portable_dataset"

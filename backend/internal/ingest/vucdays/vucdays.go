@@ -9,6 +9,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/ingest/sheet"
 )
 
+// Record links a group to its normalized military-training weekday and retains the source note.
 type Record struct {
 	GroupKey string
 	Day      string
@@ -17,12 +18,14 @@ type Record struct {
 	Row      int
 }
 
+// Issue locates a row whose group or military-training weekday could not be read.
 type Issue struct {
 	Sheet string
 	Row   int
 	Code  string
 }
 
+// RowRef identifies a physical workbook row by sheet name and one-based row number.
 type RowRef struct {
 	Sheet string `json:"sheet"`
 	Row   int    `json:"row"`
@@ -36,6 +39,7 @@ type Correction struct {
 	Exclude bool   `json:"exclude,omitempty"`
 }
 
+// Result separates usable group weekdays from source rows that need review.
 type Result struct {
 	Records []Record
 	Issues  []Issue
@@ -49,6 +53,7 @@ func Parse(wb *sheet.Workbook) (Result, error) {
 	return ParseReviewed(wb, nil)
 }
 
+// ParseReviewed applies row-specific corrections or exclusions before parsing group weekdays.
 func ParseReviewed(wb *sheet.Workbook, corrections []Correction) (Result, error) {
 	if wb == nil || len(wb.Sheets) == 0 {
 		return Result{}, fmt.Errorf("VUC workbook has no worksheets")

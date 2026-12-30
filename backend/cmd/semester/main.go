@@ -21,10 +21,12 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
-func main() {
+func main() { os.Exit(commandExitCode()) }
+
+func commandExitCode() int {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: semester prepare|verify|publish")
-		os.Exit(2)
+		return 2
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -41,8 +43,9 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func decodeLocal(path string, value any) error {
@@ -50,23 +53,29 @@ func decodeLocal(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	decoder := json.NewDecoder(f)
 	decoder.DisallowUnknownFields()
-	return decoder.Decode(value)
+	decodeErr := decoder.Decode(value)
+	return errors.Join(decodeErr, f.Close())
 }
 
-func saveLocal(dir, name string, value any) error {
+func saveLocal(dir, name string, value any) (resultErr error) {
 	f, err := os.CreateTemp(dir, ".semester-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() {
+		// A successful rename transfers the file; only an unsuccessful write leaves a temporary file.
+		if resultErr != nil {
+			if err := os.Remove(f.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
+				resultErr = errors.Join(resultErr, fmt.Errorf("remove temporary semester file: %w", err))
+			}
+		}
+	}()
 	encoder := json.NewEncoder(f)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(value); err != nil {
-		f.Close()
-		return err
+		return errors.Join(err, f.Close())
 	}
 	if err := f.Close(); err != nil {
 		return err

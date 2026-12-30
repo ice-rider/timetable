@@ -7,6 +7,7 @@ import (
 	"time"
 )
 
+// GroupCalendar maps a group's teaching weeks to dates, excluding days when teaching is suspended.
 type GroupCalendar struct {
 	Key       string `json:"key"`
 	StartDate string `json:"start_date"`
@@ -21,6 +22,7 @@ type GroupCalendar struct {
 	Confirmed     bool           `json:"confirmed"`
 }
 
+// Validate checks the term bounds, cycle, teaching weeks, week starts and exclusions.
 func (c GroupCalendar) Validate() error {
 	start, err := time.Parse(time.DateOnly, c.StartDate)
 	if err != nil {
@@ -119,6 +121,7 @@ func CommonDates(calendars []GroupCalendar) ([]string, error) {
 	return common, nil
 }
 
+// CanApprove reports whether the calendar has been confirmed and passes validation.
 func (c GroupCalendar) CanApprove() bool { return c.Confirmed && c.Validate() == nil }
 
 // HasTeachingDay checks an actual date for one numbered teaching week.

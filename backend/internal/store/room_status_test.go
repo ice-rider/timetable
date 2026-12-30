@@ -1,8 +1,9 @@
 package store
 
 import (
-	roomingest "github.com/istu-pro-dev/timetable/backend/internal/ingest/rooms"
 	"testing"
+
+	roomingest "github.com/istu-pro-dev/timetable/backend/internal/ingest/rooms"
 )
 
 func TestRoomEligibilityRequiresExplicitOperationalStatusAndPositiveCapacity(t *testing.T) {

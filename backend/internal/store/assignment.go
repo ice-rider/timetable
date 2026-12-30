@@ -9,6 +9,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
 )
 
+// WriteAssignment upserts a legacy placement when no teaching weeks are set; otherwise it stores the week mask and duration.
 func WriteAssignment(ctx context.Context, q *db.Queries, row db.UpsertAssignmentParams, a engine.Assignment) error {
 	if a.Weeks == 0 {
 		return q.UpsertAssignment(ctx, row)

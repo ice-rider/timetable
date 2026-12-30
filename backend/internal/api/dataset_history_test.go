@@ -25,7 +25,7 @@ func TestDatasetImportKeepsHistoricalSchedules(t *testing.T) {
 	if firstImport.Counts != wantCounts.Counts() {
 		t.Fatalf("first import counts = %+v, want %+v", firstImport.Counts, wantCounts.Counts())
 	}
-	if firstImport.Counts.Lessons == 0 {
+	if firstImport.Lessons == 0 {
 		t.Fatal("first import returned no lessons")
 	}
 	if firstImport.DatasetVersionID == 0 {

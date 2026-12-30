@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// DraftEvaluation compares placements and constraint penalties before and after a proposed edit without saving it.
 type DraftEvaluation struct {
 	Valid           bool        `json:"valid"`
 	ScenarioID      int64       `json:"scenario_id"`
@@ -55,8 +56,7 @@ func WeightsForSchedule(row db.Schedule) soft.Weights {
 // It uses a read-only consistent transaction and never creates a draft,
 // checkpoint, audit entry, or new schedule. A modeled hard conflict is
 // returned as a successful evaluation with Valid=false, not persisted.
-func (s *Service) EvaluateDraft(ctx context.Context, owner, scenarioID, scheduleID, revision, layerRevision int64, changes []Change) (DraftEvaluation, error) {
-	var out DraftEvaluation
+func (s *Service) EvaluateDraft(ctx context.Context, owner, scenarioID, scheduleID, revision, layerRevision int64, changes []Change) (out DraftEvaluation, resultErr error) {
 	if len(changes) == 0 || len(changes) > 64 {
 		return out, ErrInvalidChange
 	}
@@ -64,7 +64,11 @@ func (s *Service) EvaluateDraft(ctx context.Context, owner, scenarioID, schedule
 	if err != nil {
 		return out, err
 	}
-	defer tx.Rollback(context.Background())
+	defer func() {
+		if err := tx.Rollback(context.Background()); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			resultErr = errors.Join(resultErr, err)
+		}
+	}()
 	var scenarioDataset int64
 	var activeDataset, parent pgtype.Int8
 	var currentVersion, currentLayerRevision int64

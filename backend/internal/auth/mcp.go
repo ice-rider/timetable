@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// MCPTokenMinTTL and MCPTokenMaxTTL bound the lifetime of issued MCP credentials.
 const (
 	mcpTokenPrefix = "tt_mcp_"
 	mcpTokenBytes  = 32
@@ -26,6 +27,7 @@ const (
 	MCPTokenMaxTTL = 90 * 24 * time.Hour
 )
 
+// MCP authentication and account-management errors distinguish rejected credentials from account state and storage failures.
 var (
 	ErrMCPInvalidCredential = errors.New("invalid or expired MCP credential")
 	ErrMCPAccountNotFound   = errors.New("dedicated MCP account not found")

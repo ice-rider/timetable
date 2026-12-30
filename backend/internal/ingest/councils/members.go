@@ -8,6 +8,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/ingest/sheet"
 )
 
+// Member pairs a teacher with one council and identifies the workbook row that named them.
 type Member struct {
 	Sheet   string
 	Row     int

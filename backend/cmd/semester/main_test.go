@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -29,5 +32,28 @@ func TestSemesterPreflightSeparatesBlockersFromWarnings(t *testing.T) {
 	if report.Status != "blocked" || report.CalendarsConfirmed || !slices.Equal(report.EmptyDomains, []int64{42}) ||
 		!slices.Equal(report.Blocking, []string{"unconfirmed_calendar", "semester_review_required", "empty_domains"}) {
 		t.Fatalf("preflight failed to expose all independent blockers: %+v", report)
+	}
+}
+
+func TestSaveLocalRemovesFailedWriteAndKeepsPreviousFile(t *testing.T) {
+	dir := t.TempDir()
+	const name = "report.json"
+	if err := saveLocal(dir, name, "original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveLocal(dir, name, make(chan int)); err == nil {
+		t.Fatal("unencodable report was accepted")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil || string(data) != "\"original\"\n" {
+		t.Fatalf("previous report not preserved: %q, %v", data, err)
+	}
+	// A missing destination subdirectory also forces cleanup after a successful encode.
+	if err := saveLocal(dir, filepath.Join("missing", name), "new"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected destination error, got %v", err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 || files[0].Name() != name {
+		t.Fatalf("unexpected files: %v, %v", files, err)
 	}
 }

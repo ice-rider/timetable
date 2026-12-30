@@ -10,6 +10,7 @@ import (
 	"github.com/istu-pro-dev/timetable/backend/internal/engine"
 )
 
+// Semester rules extend the base rules with calendar placement, student load, lesson order and part-time days.
 const (
 	SemesterPlacement Rule = 9 + iota
 	StudentDailyLimit
@@ -24,6 +25,7 @@ func init() {
 	ruleCodes[PartTimeDays] = "part_time_days"
 }
 
+// SemesterPlacementIssue explains the first conflict with the lesson plan, or returns an empty string.
 func SemesterPlacementIssue(s *engine.Schedule, l int32, a engine.Assignment) string {
 	plan := s.Semester.Plans[l]
 	if err := s.CanSet(l, a); err != nil {
@@ -380,11 +382,13 @@ func SemesterWorkloadCoverage(s *engine.Schedule) (missing, surplus, active int)
 	return
 }
 
+// MissingSemesterHours returns the uncovered academic hours and number of active lesson plans.
 func MissingSemesterHours(s *engine.Schedule) (hours int, active int) {
 	hours, _, active = SemesterWorkloadCoverage(s)
 	return
 }
 
+// MissingReason describes why the lesson remains unplaced and how many hours it represents.
 func MissingReason(s *engine.Schedule, l int32) string {
 	plan := s.Semester.Plans[l]
 	if reason := s.MissingReasons[s.P.Lessons[l].ID]; reason != "" {

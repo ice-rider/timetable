@@ -13,7 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// ErrArchived indicates that a write targeted a read-only archived schedule.
 var ErrArchived = errors.New("archived schedule is read-only")
+
+// ErrDatasetChanged indicates that the active input changed during generation.
 var ErrDatasetChanged = errors.New("active dataset changed during generation")
 
 type inputSnapshot struct {
@@ -103,6 +106,7 @@ func saveSnapshot(ctx context.Context, q *db.Queries, id int64, snap inputSnapsh
 	return q.PutDatasetSnapshot(ctx, db.PutDatasetSnapshotParams{DatasetVersionID: id, Snapshot: data})
 }
 
+// SnapshotActiveInput validates the current scheduling input and stores its snapshot under the given dataset version.
 func SnapshotActiveInput(ctx context.Context, q *db.Queries, id int64) error {
 	snap, err := snapshotForStorage(ctx, q)
 	if err != nil {

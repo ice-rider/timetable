@@ -2,15 +2,14 @@ package api
 
 import (
 	"context"
-	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	"net/http"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
+	"github.com/istu-pro-dev/timetable/backend/internal/domain"
 	roomingest "github.com/istu-pro-dev/timetable/backend/internal/ingest/rooms"
 	"github.com/istu-pro-dev/timetable/backend/internal/store"
 	"github.com/istu-pro-dev/timetable/backend/internal/store/db"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // Limits of reference data values.
